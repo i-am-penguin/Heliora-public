@@ -8,11 +8,12 @@ Designed for RTX 3090 (24 GB VRAM) with PyTorch mixed precision (bf16/fp16) and 
 from __future__ import annotations
 
 import argparse
-import os
+import hashlib
 import json
 import math
-from pathlib import Path
+import os
 import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -25,6 +26,7 @@ from training.data.comma2k19 import (
   iter_comma2k19_segment,
   iter_synthetic_samples,
 )
+from training.metrics import trajectory_metrics
 from training.models.scarab_policy import (
   FeatureExtractorONNX,
   SafetyFirstLoss,
@@ -32,13 +34,40 @@ from training.models.scarab_policy import (
 )
 
 
+LOSS_TERM_KEYS = (
+  "total", "pos", "vel", "acc", "euler", "nll",
+  "act_lat", "act_lon", "anchor_plan", "anchor_act", "anchor", "distill",
+)
+
+
+def _cache_tag(cfg: dict[str, Any]) -> str:
+  use_syn = bool(cfg["data"].get("use_synthetic", False))
+  if use_syn:
+    return "synthetic"
+  payload = {
+    "dir": str(cfg["data"].get("comma2k19_dir", "")),
+    "extra": list(cfg["data"].get("extra_data_dirs") or []),
+    "max_frames": int(cfg["data"]["max_frames_per_segment"]),
+    "stride": int(cfg["data"]["frame_stride"]),
+    "max_segments": int(cfg["data"].get("max_segments") or 0),
+    "temporal": "fullrate_v2",
+  }
+  digest = hashlib.sha1(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:10]
+  return (
+    f"c2k19_m{payload['max_frames']}_s{payload['stride']}"
+    f"_n{payload['max_segments']}_{digest}"
+  )
+
+
+def _segment_part_path(parts_dir: Path, seg_dir: Path) -> Path:
+  key = hashlib.sha1(str(seg_dir.resolve()).encode()).hexdigest()[:16]
+  return parts_dir / f"{key}.npz"
+
+
 def extract_or_load_features(cfg: dict[str, Any], force_reextract: bool = False) -> Path:
   cache_dir = Path(os.environ.get("HELIORA_CACHE_DIR") or cfg["data"]["feature_cache_dir"])
   cache_dir.mkdir(parents=True, exist_ok=True)
-  use_syn = bool(cfg["data"].get("use_synthetic", False))
-  tag = "synthetic" if use_syn else f"c2k19_m{cfg['data']['max_frames_per_segment']}_s{cfg['data']['frame_stride']}"
-  if not use_syn and cfg["data"].get("extra_data_dirs"):
-    tag += "_x" + str(len(cfg["data"]["extra_data_dirs"]))
+  tag = _cache_tag(cfg)
   cache_file = cache_dir / f"features_{tag}.npz"
 
   if cache_file.exists() and not force_reextract:
@@ -52,8 +81,18 @@ def extract_or_load_features(cfg: dict[str, Any], force_reextract: bool = False)
 
   tc = tuple(cfg["model"]["traffic_convention"])
   at = tuple(cfg["model"]["action_t"])
+  use_syn = bool(cfg["data"].get("use_synthetic", False))
 
   s4_list, s7_list, sp_list, sa_list, tp_list, ta_list, seg_list = [], [], [], [], [], [], []
+
+  def _keep(sample, out) -> None:
+    s4_list.append(out["select_4"])
+    s7_list.append(out["select_7"])
+    sp_list.append(out["plan_raw"])
+    sa_list.append(out["action_raw"])
+    tp_list.append(sample.target_plan)
+    ta_list.append(sample.target_action)
+    seg_list.append(sample.segment_id)
 
   if use_syn:
     samples = list(iter_synthetic_samples(
@@ -68,13 +107,8 @@ def extract_or_load_features(cfg: dict[str, Any], force_reextract: bool = False)
         extractor.reset_state()
         prev_seg = sample.segment_id
       out = extractor.step(sample.new_img, sample.desire, sample.traffic_convention, sample.action_t)
-      s4_list.append(out["select_4"])
-      s7_list.append(out["select_7"])
-      sp_list.append(out["plan_raw"])
-      sa_list.append(out["action_raw"])
-      tp_list.append(sample.target_plan)
-      ta_list.append(sample.target_action)
-      seg_list.append(sample.segment_id)
+      if sample.emit:
+        _keep(sample, out)
   else:
     segs = find_comma2k19_segments(Path(cfg["data"]["comma2k19_dir"]))
     for extra in cfg["data"].get("extra_data_dirs") or []:
@@ -89,39 +123,105 @@ def extract_or_load_features(cfg: dict[str, Any], force_reextract: bool = False)
         "Run 'python -m training.data.download_sample' or pass '--synthetic'."
       )
     print(f"[train] Found {len(segs)} comma2k19 segment(s).")
-    for seg_dir in segs:
+    parts_dir = cache_dir / f"parts_{tag}"
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    n_kept = 0
+    for i, seg_dir in enumerate(segs, start=1):
+      part = _segment_part_path(parts_dir, seg_dir)
+      if part.exists() and not force_reextract:
+        d = np.load(part, allow_pickle=False)
+        s4_list.append(d["select_4"])
+        s7_list.append(d["select_7"])
+        sp_list.append(d["stock_plan_raw"])
+        sa_list.append(d["stock_action_raw"])
+        tp_list.append(d["target_plan"])
+        ta_list.append(d["target_action"])
+        seg_list.append(d["segment_id"])
+        n_kept += int(len(d["segment_id"]))
+        print(f"[train] resume {i}/{len(segs)} {seg_dir} ({len(d['segment_id'])} frames, cached)")
+        continue
+
       extractor.reset_state()
-      for sample in iter_comma2k19_segment(
-        seg_dir,
-        max_frames=int(cfg["data"]["max_frames_per_segment"]),
-        frame_stride=int(cfg["data"]["frame_stride"]),
-        traffic_convention=tc,
-        action_t=at,
-      ):
-        out = extractor.step(sample.new_img, sample.desire, sample.traffic_convention, sample.action_t)
-        s4_list.append(out["select_4"])
-        s7_list.append(out["select_7"])
-        sp_list.append(out["plan_raw"])
-        sa_list.append(out["action_raw"])
-        tp_list.append(sample.target_plan)
-        ta_list.append(sample.target_action)
-        seg_list.append(sample.segment_id)
+      ps4, ps7, psp, psa, ptp, pta, pseg = [], [], [], [], [], [], []
+      try:
+        for sample in iter_comma2k19_segment(
+          seg_dir,
+          max_frames=int(cfg["data"]["max_frames_per_segment"]),
+          frame_stride=int(cfg["data"]["frame_stride"]),
+          traffic_convention=tc,
+          action_t=at,
+        ):
+          out = extractor.step(sample.new_img, sample.desire, sample.traffic_convention, sample.action_t)
+          if not sample.emit:
+            continue
+          ps4.append(out["select_4"])
+          ps7.append(out["select_7"])
+          psp.append(out["plan_raw"])
+          psa.append(out["action_raw"])
+          ptp.append(sample.target_plan)
+          pta.append(sample.target_action)
+          pseg.append(sample.segment_id)
+      except Exception as e:  # noqa: BLE001
+        print(f"[train] SKIP segment {seg_dir}: {e}")
+        continue
+      if not ps4:
+        print(f"[train] SKIP segment {seg_dir}: zero usable frames")
+        continue
+      np.savez_compressed(
+        part,
+        select_4=np.stack(ps4).astype(np.float32),
+        select_7=np.stack(ps7).astype(np.float32),
+        stock_plan_raw=np.stack(psp).astype(np.float32),
+        stock_action_raw=np.stack(psa).astype(np.float32),
+        target_plan=np.stack(ptp).astype(np.float32),
+        target_action=np.stack(pta).astype(np.float32),
+        segment_id=np.array(pseg),
+      )
+      s4_list.append(np.stack(ps4).astype(np.float32))
+      s7_list.append(np.stack(ps7).astype(np.float32))
+      sp_list.append(np.stack(psp).astype(np.float32))
+      sa_list.append(np.stack(psa).astype(np.float32))
+      tp_list.append(np.stack(ptp).astype(np.float32))
+      ta_list.append(np.stack(pta).astype(np.float32))
+      seg_list.append(np.array(pseg))
+      n_kept += len(ps4)
+      elapsed = time.time() - t0
+      rate = n_kept / max(elapsed, 1e-3)
+      eta = (len(segs) - i) * (elapsed / i)
+      print(
+        f"[train] extract {i}/{len(segs)} {seg_dir.name}: +{len(ps4)} frames "
+        f"(total {n_kept}, {rate:.1f} kept/s, ETA {eta/60:.1f} min)",
+        flush=True,
+      )
 
   extractor.close()
   if not s4_list:
     raise RuntimeError("Zero frames extracted.")
 
-  np.savez_compressed(
-    cache_file,
-    select_4=np.stack(s4_list).astype(np.float32),
-    select_7=np.stack(s7_list).astype(np.float32),
-    stock_plan_raw=np.stack(sp_list).astype(np.float32),
-    stock_action_raw=np.stack(sa_list).astype(np.float32),
-    target_plan=np.stack(tp_list).astype(np.float32),
-    target_action=np.stack(ta_list).astype(np.float32),
-    segment_id=np.array(seg_list),
-  )
-  print(f"[train] Extracted {len(s4_list)} frames in {time.time() - t0:.1f}s -> {cache_file}")
+  # Synthetic extraction still appends per-frame 1-D rows; real extraction appends per-segment blocks.
+  if use_syn:
+    packed = {
+      "select_4": np.stack(s4_list).astype(np.float32),
+      "select_7": np.stack(s7_list).astype(np.float32),
+      "stock_plan_raw": np.stack(sp_list).astype(np.float32),
+      "stock_action_raw": np.stack(sa_list).astype(np.float32),
+      "target_plan": np.stack(tp_list).astype(np.float32),
+      "target_action": np.stack(ta_list).astype(np.float32),
+      "segment_id": np.array(seg_list),
+    }
+  else:
+    packed = {
+      "select_4": np.concatenate(s4_list).astype(np.float32),
+      "select_7": np.concatenate(s7_list).astype(np.float32),
+      "stock_plan_raw": np.concatenate(sp_list).astype(np.float32),
+      "stock_action_raw": np.concatenate(sa_list).astype(np.float32),
+      "target_plan": np.concatenate(tp_list).astype(np.float32),
+      "target_action": np.concatenate(ta_list).astype(np.float32),
+      "segment_id": np.concatenate(seg_list),
+    }
+
+  np.savez_compressed(cache_file, **packed)
+  print(f"[train] Extracted {len(packed['segment_id'])} frames in {time.time() - t0:.1f}s -> {cache_file}")
   return cache_file
 
 
@@ -142,6 +242,79 @@ def split_train_val_indices(segment_ids: np.ndarray, val_fraction: float) -> tup
   return train_idx, val_idx
 
 
+def _mean_parts(acc: dict[str, float], n: int) -> dict[str, float]:
+  return {k: (acc.get(k, 0.0) / max(1, n)) for k in LOSS_TERM_KEYS}
+
+
+def _eval_loader(
+  model: ScarabPolicyHeads,
+  loader: DataLoader,
+  criterion: SafetyFirstLoss,
+  device: torch.device,
+  has_teacher: bool,
+  use_amp: bool,
+  amp_dtype: torch.dtype,
+) -> tuple[float, dict[str, float], dict[str, float]]:
+  model.eval()
+  loss_sum = 0.0
+  n = 0
+  parts_acc = {k: 0.0 for k in LOSS_TERM_KEYS}
+  pred_plans, tgt_plans = [], []
+  with torch.no_grad():
+    for batch in loader:
+      batch = [t.to(device) for t in batch]
+      s4, s7, sp, sa, tp, ta = batch[:6]
+      t_args = batch[6:9] if has_teacher else (None, None, None)
+      with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
+        pred_p, pred_a = model(s4, s7)
+        loss, parts = criterion(pred_p, pred_a, tp, ta, sp, sa, *t_args)
+      bs = len(s4)
+      loss_sum += float(loss.item()) * bs
+      n += bs
+      for k in LOSS_TERM_KEYS:
+        parts_acc[k] += float(parts.get(k, 0.0)) * bs
+      pred_plans.append(pred_p.detach().float().cpu().numpy())
+      tgt_plans.append(tp.detach().float().cpu().numpy())
+  metrics = trajectory_metrics(np.concatenate(pred_plans), np.concatenate(tgt_plans)) if pred_plans else {}
+  return loss_sum / max(1, n), _mean_parts(parts_acc, n), metrics
+
+
+def _plot_history(history: list[dict[str, Any]], out_dir: Path) -> None:
+  try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+  except Exception as e:  # noqa: BLE001
+    print(f"[train] plot skipped: {e}")
+    return
+  if not history:
+    return
+  epochs = [h["epoch"] for h in history]
+  fig, axes = plt.subplots(2, 2, figsize=(11, 8))
+  axes[0, 0].plot(epochs, [h["train_loss"] for h in history], label="train")
+  axes[0, 0].plot(epochs, [h["val_loss"] for h in history], label="val")
+  axes[0, 0].set_title("SafetyFirstLoss")
+  axes[0, 0].legend()
+  axes[0, 1].plot(epochs, [h["val_ade_m"] for h in history], label="ADE")
+  axes[0, 1].plot(epochs, [h["val_fde_m"] for h in history], label="FDE")
+  axes[0, 1].set_title("Val ADE / FDE (m)")
+  axes[0, 1].legend()
+  axes[1, 0].plot(epochs, [h["val_p99_lat_m"] for h in history], label="p99 lat")
+  axes[1, 0].plot(epochs, [h["val_lat_near_m"] for h in history], label="near lat MAE")
+  axes[1, 0].set_title("Val lateral error (m)")
+  axes[1, 0].legend()
+  for key in ("pos", "act_lat", "act_lon", "anchor", "distill"):
+    axes[1, 1].plot(epochs, [h["val_loss_terms"].get(key, 0.0) for h in history], label=key)
+  axes[1, 1].set_title("Val safety-loss terms")
+  axes[1, 1].legend()
+  for ax in axes.ravel():
+    ax.set_xlabel("epoch")
+    ax.grid(True, alpha=0.3)
+  fig.tight_layout()
+  fig.savefig(out_dir / "training_curves.png", dpi=120)
+  plt.close(fig)
+
+
 def train(cfg: dict[str, Any], force_reextract: bool = False, teacher_pack: Path | None = None) -> Path:
   seed = int(cfg["training"]["seed"])
   torch.manual_seed(seed)
@@ -154,6 +327,13 @@ def train(cfg: dict[str, Any], force_reextract: bool = False, teacher_pack: Path
   scaler = torch.amp.GradScaler("cuda", enabled=(use_amp and amp_dtype == torch.float16))
 
   cache_file = extract_or_load_features(cfg, force_reextract=force_reextract)
+  epochs = int(cfg["training"]["epochs"])
+  out_dir = Path(cfg["training"]["output_dir"])
+  out_dir.mkdir(parents=True, exist_ok=True)
+  if epochs <= 0:
+    print("[train] epochs=0: feature extraction only")
+    return cache_file
+
   data = np.load(cache_file, allow_pickle=False)
   train_idx, val_idx = split_train_val_indices(data["segment_id"], float(cfg["data"]["val_fraction"]))
 
@@ -165,7 +345,11 @@ def train(cfg: dict[str, Any], force_reextract: bool = False, teacher_pack: Path
     t_plan_all = td["teacher_plan"].astype(np.float32)
     t_act_all = td["teacher_action"].astype(np.float32)
     t_conf_all = td["teacher_confidence"].astype(np.float32)
-    teacher_name = str(td["teacher_name"])
+    teacher_name = str(np.asarray(td["teacher_name"]).reshape(-1)[0])
+    if len(t_plan_all) != len(data["segment_id"]):
+      raise RuntimeError(
+        f"teacher pack length {len(t_plan_all)} != feature cache {len(data['segment_id'])}"
+      )
     print(f"[train] Loaded offline teacher pack: {teacher_name} ({teacher_pack})")
 
   print(f"[train] Device={device}, AMP={amp_pref if use_amp else 'off'} | train={len(train_idx)} val={len(val_idx)}")
@@ -197,7 +381,6 @@ def train(cfg: dict[str, Any], force_reextract: bool = False, teacher_pack: Path
   criterion = SafetyFirstLoss(cfg["loss"]).to(device)
   lr = float(cfg["training"]["lr"])
   min_lr = float(cfg["training"]["min_lr"])
-  epochs = int(cfg["training"]["epochs"])
   warmup = int(cfg["training"]["warmup_epochs"])
 
   optimizer = torch.optim.AdamW(
@@ -215,16 +398,21 @@ def train(cfg: dict[str, Any], force_reextract: bool = False, teacher_pack: Path
 
   scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
 
-  out_dir = Path(cfg["training"]["output_dir"])
-  out_dir.mkdir(parents=True, exist_ok=True)
   best_ckpt = out_dir / "best_policy.pt"
   best_val_loss = float("inf")
-  history = []
+  history: list[dict[str, Any]] = []
+
+  stock_val = trajectory_metrics(data["stock_plan_raw"][val_idx], data["target_plan"][val_idx])
+  print(
+    f"[train] stock val ADE={stock_val['plan_ade_m']:.3f}m FDE={stock_val['plan_fde_m']:.3f}m "
+    f"p99_lat={stock_val['max_lat_err_p99_m']:.3f}m"
+  )
 
   for epoch in range(epochs):
     model.train()
     tr_loss = 0.0
     n_tr = 0
+    tr_parts = {k: 0.0 for k in LOSS_TERM_KEYS}
     for batch in train_loader:
       batch = [t.to(device) for t in batch]
       s4, s7, sp, sa, tp, ta = batch[:6]
@@ -232,35 +420,43 @@ def train(cfg: dict[str, Any], force_reextract: bool = False, teacher_pack: Path
       optimizer.zero_grad(set_to_none=True)
       with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
         pred_p, pred_a = model(s4, s7)
-        loss, _ = criterion(pred_p, pred_a, tp, ta, sp, sa, *t_args)
+        loss, parts = criterion(pred_p, pred_a, tp, ta, sp, sa, *t_args)
       scaler.scale(loss).backward()
       scaler.unscale_(optimizer)
       torch.nn.utils.clip_grad_norm_(model.parameters(), float(cfg["training"]["grad_clip_norm"]))
       scaler.step(optimizer)
       scaler.update()
-      tr_loss += float(loss.item()) * len(s4)
-      n_tr += len(s4)
+      bs = len(s4)
+      tr_loss += float(loss.item()) * bs
+      n_tr += bs
+      for k in LOSS_TERM_KEYS:
+        tr_parts[k] += float(parts.get(k, 0.0)) * bs
     scheduler.step()
 
-    model.eval()
-    va_loss = 0.0
-    n_va = 0
-    with torch.no_grad():
-      for batch in val_loader:
-        batch = [t.to(device) for t in batch]
-        s4, s7, sp, sa, tp, ta = batch[:6]
-        t_args = batch[6:9] if has_teacher else (None, None, None)
-        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
-          pred_p, pred_a = model(s4, s7)
-          loss, _ = criterion(pred_p, pred_a, tp, ta, sp, sa, *t_args)
-        va_loss += float(loss.item()) * len(s4)
-        n_va += len(s4)
-
+    va_avg, va_parts, va_metrics = _eval_loader(
+      model, val_loader, criterion, device, has_teacher, use_amp, amp_dtype,
+    )
     tr_avg = tr_loss / max(1, n_tr)
-    va_avg = va_loss / max(1, n_va)
     cur_lr = optimizer.param_groups[0]["lr"]
-    history.append({"epoch": epoch + 1, "train_loss": tr_avg, "val_loss": va_avg, "lr": cur_lr})
-    print(f"Epoch {epoch+1:3d}/{epochs} | train_loss={tr_avg:.4f} | val_loss={va_avg:.4f} | lr={cur_lr:.2e}")
+    row = {
+      "epoch": epoch + 1,
+      "train_loss": tr_avg,
+      "val_loss": va_avg,
+      "lr": cur_lr,
+      "val_ade_m": va_metrics.get("plan_ade_m"),
+      "val_fde_m": va_metrics.get("plan_fde_m"),
+      "val_p99_lat_m": va_metrics.get("max_lat_err_p99_m"),
+      "val_lat_near_m": va_metrics.get("plan_lat_near_mae_m"),
+      "train_loss_terms": _mean_parts(tr_parts, n_tr),
+      "val_loss_terms": va_parts,
+    }
+    history.append(row)
+    print(
+      f"Epoch {epoch+1:3d}/{epochs} | train_loss={tr_avg:.4f} | val_loss={va_avg:.4f} | "
+      f"ADE={row['val_ade_m']:.3f}m FDE={row['val_fde_m']:.3f}m p99_lat={row['val_p99_lat_m']:.3f}m | "
+      f"pos={va_parts['pos']:.3f} latA={va_parts['act_lat']:.3f} lonA={va_parts['act_lon']:.3f} "
+      f"anchor={va_parts['anchor']:.3f} distill={va_parts['distill']:.3f} | lr={cur_lr:.2e}"
+    )
 
     if va_avg < best_val_loss:
       best_val_loss = va_avg
@@ -271,6 +467,7 @@ def train(cfg: dict[str, Any], force_reextract: bool = False, teacher_pack: Path
         "config": cfg,
         "feature_cache": str(cache_file),
         "teacher_name": teacher_name,
+        "val_metrics": va_metrics,
       }, best_ckpt)
 
   metrics_path = out_dir / "train_metrics.json"
@@ -282,8 +479,10 @@ def train(cfg: dict[str, Any], force_reextract: bool = False, teacher_pack: Path
     "teacher_name": teacher_name,
     "device": str(device),
     "feature_cache": str(cache_file),
+    "stock_val": stock_val,
     "history": history,
   }, indent=2))
+  _plot_history(history, out_dir)
   print(f"[train] Best checkpoint saved to {best_ckpt} (val_loss={best_val_loss:.4f})")
   return best_ckpt
 

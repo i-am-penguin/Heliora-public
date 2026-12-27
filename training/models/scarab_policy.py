@@ -17,6 +17,7 @@ with zero structural changes, guaranteeing 100% tinygrad / comma four QCOM:IR3 c
 from __future__ import annotations
 
 import base64
+import os
 from pathlib import Path
 import pickle
 import tempfile
@@ -31,6 +32,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from training.data.comma2k19 import IDX_N, PLAN_WIDTH, T_IDXS
+
+
+def os_cpu_count() -> int:
+  return int(os.cpu_count() or 4)
 
 
 PARAM_MAP: dict[str, str] = {
@@ -211,8 +216,11 @@ class FeatureExtractorONNX:
     providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if (use_cuda and "CUDAExecutionProvider" in avail) else ["CPUExecutionProvider"]
     opts = ort.SessionOptions()
     opts.log_severity_level = 3
+    opts.intra_op_num_threads = max(1, (os_cpu_count()))
+    opts.inter_op_num_threads = 1
     self.sess = ort.InferenceSession(self._tmp.name, sess_options=opts, providers=providers)
     self.provider = self.sess.get_providers()[0]
+    self.output_names = [o.name for o in self.sess.get_outputs()]
     self.reset_state()
 
   def close(self) -> None:
@@ -239,10 +247,13 @@ class FeatureExtractorONNX:
       "state_desire_q": self.state_desire_q,
       "state_feat_q": self.state_feat_q,
     }
-    outputs, next_img_q, next_des_q, next_feat_q, select_4, select_7 = self.sess.run(None, feed)
-    self.state_img_q = next_img_q
-    self.state_desire_q = next_des_q
-    self.state_feat_q = next_feat_q
+    named = dict(zip(self.output_names, self.sess.run(self.output_names, feed)))
+    outputs = named["outputs"]
+    self.state_img_q = named["next_state_img_q"]
+    self.state_desire_q = named["next_state_desire_q"]
+    self.state_feat_q = named["next_state_feat_q"]
+    select_4 = named["select_4"]
+    select_7 = named["select_7"]
     return {
       "outputs": outputs[0].astype(np.float32),
       "plan_raw": outputs[0, self.output_slices["plan"]].astype(np.float32),
@@ -335,8 +346,14 @@ class SafetyFirstLoss(nn.Module):
     parts = {
       "total": float(total.item()),
       "pos": float(loss_pos.item()),
+      "vel": float(loss_vel.item()),
+      "acc": float(loss_acc.item()),
+      "euler": float(loss_euler.item()),
+      "nll": float(loss_nll.item()),
       "act_lat": float(loss_act_lat.item()),
       "act_lon": float(loss_act_lon.item()),
+      "anchor_plan": float(loss_anchor_plan.item()),
+      "anchor_act": float(loss_anchor_act.item()),
       "anchor": float((loss_anchor_plan + loss_anchor_act).item()),
       "distill": loss_distill_val,
     }

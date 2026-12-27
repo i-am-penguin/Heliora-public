@@ -39,6 +39,7 @@ class SegmentSample:
   target_plan: np.ndarray      # [33, 15] float32
   target_action: np.ndarray    # [2] float32 (desired_lat_accel, desired_long_accel)
   v_ego: float
+  emit: bool = True            # False = advance temporal state only (frame_stride skip)
 
 
 def yuv420p_to_openpilot_6ch(y_plane: np.ndarray, u_plane: np.ndarray, v_plane: np.ndarray) -> np.ndarray:
@@ -182,9 +183,13 @@ def iter_comma2k19_segment(
   tc = np.array([list(traffic_convention)], dtype=np.float32)
   at = np.array([list(action_t)], dtype=np.float32)
   desire = np.zeros((DESIRE_LEN,), dtype=np.float32)
-  seg_id = f"{seg_dir.parent.name}_{seg_dir.name}"
+  # Include the route folder so Chunk_N/route/seg stays unique across chunks.
+  seg_id = "/".join(seg_dir.parts[-3:])
+  stride = max(1, frame_stride)
 
-  for idx in range(0, n_usable, max(1, frame_stride)):
+  # Yield every decoded frame so Scarab's 20 Hz temporal queues stay aligned.
+  # Callers must extractor.step() / sess.run() on every sample, and keep only emit=True.
+  for idx in range(0, n_usable):
     res = compute_ego_targets_from_poses(positions, orientations, velocities, times, idx, action_t)
     if res is None:
       break
@@ -201,6 +206,7 @@ def iter_comma2k19_segment(
       target_plan=plan,
       target_action=action,
       v_ego=v_ego,
+      emit=(idx % stride == 0),
     )
 
 
