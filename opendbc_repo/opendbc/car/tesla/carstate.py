@@ -27,6 +27,14 @@ class CarState(CarStateBase):
     self.das_alc_state = 0
     self.summon_available = False
     self.autopark_ready = False
+    self.das_fcw = False
+    self.das_side_left = False
+    self.das_side_right = False
+    self.das_cross_left = False
+    self.das_cross_right = False
+    self.das_long_warning = 0
+    self.stalk_left = False
+    self.stalk_right = False
 
   def update_autopark_state(self, autopark_state: str, cruise_enabled: bool):
     autopark_now = autopark_state in ("ACTIVE", "COMPLETE", "SELFPARK_STARTED")
@@ -130,6 +138,26 @@ class CarState(CarStateBase):
       self.das_alc_state = int(das_status.get("DAS_autoLaneChangeState", 0) or 0)
       self.summon_available = int(das_status.get("DAS_summonAvailable", 0) or 0) != 0
       self.autopark_ready = int(das_status.get("DAS_autoparkReady", 0) or 0) != 0
+      scw = int(das_status.get("DAS_sideCollisionWarning", 0) or 0)
+      self.das_side_left = scw in (1, 3)
+      self.das_side_right = scw in (2, 3)
+      self.das_fcw = int(das_status.get("DAS_forwardCollisionWarning", 0) or 0) == 1
+    except (KeyError, TypeError, ValueError):
+      pass
+    try:
+      long_w = int(cp_ap_party.vl["DAS_status2"].get("DAS_longCollisionWarning", 0) or 0)
+      self.das_long_warning = long_w
+      # MCVL / MCVL2 and MCVR / MCVR2: Tesla DAS moving-cross-vehicle warnings
+      self.das_cross_left = long_w in (8, 9)
+      self.das_cross_right = long_w in (10, 11)
+    except (KeyError, TypeError, ValueError):
+      self.das_cross_left = False
+      self.das_cross_right = False
+    try:
+      stalk = int(cp_party.vl["SCCM_leftStalk"]["SCCM_turnIndicatorStalkStatus"])
+      # 1 UP_1 / 2 UP_2 = right on LHD Tesla; 3 DOWN_1 / 4 DOWN_2 = left
+      self.stalk_right = stalk in (1, 2)
+      self.stalk_left = stalk in (3, 4)
     except (KeyError, TypeError, ValueError):
       pass
     try:

@@ -203,6 +203,18 @@ class FSDInputs:
   pothole: bool = False
   emergency_vehicle: bool = False
   hazards_ahead: bool = False
+  das_fcw: bool = False
+  das_side_left: bool = False
+  das_side_right: bool = False
+  das_cross_left: bool = False
+  das_cross_right: bool = False
+  lead_two_present: bool = False
+  lead_two_d_rel: float = float("inf")
+  lead_two_v: float = 0.0
+  side_cam_left_threat: bool = False
+  side_cam_right_threat: bool = False
+  stalk_left: bool = False
+  stalk_right: bool = False
   double_parked: bool = False
   double_parked_side: str = ""  # "left" or "right"
   oncoming_narrow: bool = False
@@ -215,6 +227,11 @@ class FSDInputs:
   nav_desire: str = "none"  # none, turnLeft, turnRight, keepLeft, keepRight, laneChangeLeft, laneChangeRight
   nav_maneuver_m: float = float("inf")
   nav_maneuver_type: str = ""
+  map_v_cap_kph: float = 0.0
+  map_incident: str = ""
+  map_camera_ahead: bool = False
+  map_advisory: str = ""
+  map_lane_desire: str = "none"
   unprotected_turn: bool = False
   u_turn: bool = False
   dm_no_response: bool = False
@@ -234,7 +251,9 @@ class FSDOutputs:
   desire: str = "none"
   allow_lane_change_left: bool = True
   allow_lane_change_right: bool = True
-  auto_lane_change: str = "none"  # none / left / right
+  auto_lane_change: str = "none"  # executed LC only when indicator is on
+  proposed_lane_change: str = "none"  # announced, waiting for stalk
+  lane_change_chime: bool = False
   lateral_offset_m: float = 0.0
   green_chime: bool = False
   creep: bool = False
@@ -271,12 +290,14 @@ class FSDPlanner:
   _held_stop: bool = False
   _green_chime_armed: bool = False
   _mrm_latched: bool = False
+  _prev_proposal: str = "none"
 
   def reset(self) -> None:
     self._prev_light = TL_NONE
     self._held_stop = False
     self._green_chime_armed = False
     self._mrm_latched = False
+    self._prev_proposal = "none"
 
   def update(self, inp: FSDInputs) -> FSDOutputs:
     out = FSDOutputs()
@@ -297,7 +318,29 @@ class FSDPlanner:
     if auto_max > 0.0:
       out.v_cap_ms = min(out.v_cap_ms, auto_max * KPH_TO_MS)
       if v > auto_max * KPH_TO_MS + 0.4:
-        a_candidates.append((clip_accel((auto_max * KPH_TO_MS - v) * 0.4, TESLA_ACCEL_MIN, 0.0), "auto_max_speed"))
+        a_auto = clip_accel((auto_max * KPH_TO_MS - v) * 0.4, TESLA_ACCEL_MIN, 0.0)
+        if inp.map_v_cap_kph > 0.0 and not (inp.model_should_stop or inp.lead_present or inp.das_fcw):
+          a_auto = max(a_auto, -0.8)
+        a_candidates.append((a_auto, "auto_max_speed"))
+
+    # Map fusion may lower set speed. Comfort-only: never hard-brake from map data.
+    map_only = False
+    if inp.map_v_cap_kph > 0.0:
+      map_cap_ms = inp.map_v_cap_kph * KPH_TO_MS
+      out.v_cap_ms = min(out.v_cap_ms, map_cap_ms)
+      if v > map_cap_ms + 0.4:
+        a_candidates.append((clip_accel((map_cap_ms - v) * 0.35, -0.8, 0.0), "map_speed_cap"))
+        map_only = True
+      if inp.map_advisory:
+        out.advisory = out.advisory or inp.map_advisory
+    if inp.map_camera_ahead:
+      out.advisory = out.advisory or "Speed camera ahead"
+    if inp.map_incident:
+      out.advisory = out.advisory or f"{inp.map_incident} ahead"
+      if inp.map_incident in ("pothole", "roadworks", "hazard", "accident", "object", "closure"):
+        slow = 25.0 if inp.map_incident == "closure" else 40.0
+        out.v_cap_ms = min(out.v_cap_ms, slow * KPH_TO_MS)
+        map_only = True
 
     # --- Traffic lights / stop lines (DAS_road) ---
     light = decode_traffic_light(inp.traffic_light)
@@ -390,19 +433,27 @@ class FSDPlanner:
         out.advisory = "Construction" if inp.cone_in_path else "Debris"
         # Prefer pass-around if a lane is free
         if self.enable_auto_lc and inp.lane_to_left and not inp.left_blindspot and not inp.no_lane_change_zone:
-          out.auto_lane_change = "left"
+          out.proposed_lane_change = "left"
         elif self.enable_auto_lc and inp.lane_to_right and not inp.right_blindspot and not inp.no_lane_change_zone:
-          out.auto_lane_change = "right"
+          out.proposed_lane_change = "right"
       if inp.pothole:
         out.v_cap_ms = min(out.v_cap_ms, POTHOLE_SLOW_KPH * KPH_TO_MS)
         out.advisory = out.advisory or "Road defect"
 
     # --- Emergency vehicles / hazards ahead ---
-    if self.enable_emergency and inp.emergency_vehicle:
+    emergency = inp.emergency_vehicle
+    # DAS has no siren class. Treat a fast closer behind/alongside plus side warning as EV-like yield.
+    if inp.das_side_left and inp.left_blindspot and inp.lead_two_present and inp.lead_two_v > v + 4.0:
+      emergency = True
+    if inp.das_side_right and inp.right_blindspot and inp.lead_two_present and inp.lead_two_v > v + 4.0:
+      emergency = True
+    if inp.side_cam_left_threat and inp.left_blindspot and inp.das_fcw:
+      emergency = True
+    if self.enable_emergency and emergency:
       out.v_cap_ms = min(out.v_cap_ms, EMERGENCY_SLOW_KPH * KPH_TO_MS)
       out.advisory = "Emergency vehicle: yield and pull over when safe"
-      if inp.lane_to_right and not inp.right_blindspot:
-        out.auto_lane_change = "right"
+      if inp.lane_to_right and not inp.right_blindspot and not inp.das_side_right and not inp.side_cam_right_threat:
+        out.proposed_lane_change = "right"
         out.lateral_offset_m = 0.3
       else:
         a_candidates.append((clip_accel(-1.0, TESLA_ACCEL_MIN, 0.0), "emergency_yield"))
@@ -415,9 +466,9 @@ class FSDPlanner:
     if self.enable_pass_around and inp.double_parked:
       side = inp.double_parked_side or "right"
       if side == "right" and inp.lane_to_left and not inp.left_blindspot:
-        out.auto_lane_change = "left"
+        out.proposed_lane_change = "left"
       elif side == "left" and inp.lane_to_right and not inp.right_blindspot:
-        out.auto_lane_change = "right"
+        out.proposed_lane_change = "right"
       else:
         # Nudge away inside the lane, stay within road edges
         out.lateral_offset_m = DOUBLE_PARK_OFFSET_M if side == "right" else -DOUBLE_PARK_OFFSET_M
@@ -457,20 +508,37 @@ class FSDPlanner:
       out.allow_lane_change_right = False
 
     # --- Navigation desires / lane selection / turns ---
-    if self.enable_nav and inp.nav_desire and inp.nav_desire != "none":
-      out.desire = inp.nav_desire
-      if inp.nav_desire in ("turnLeft", "laneChangeLeft", "keepLeft") and inp.nav_maneuver_m < 180.0:
+    nav_desire = inp.nav_desire
+    if (not nav_desire or nav_desire == "none") and inp.map_lane_desire and inp.map_lane_desire != "none":
+      nav_desire = inp.map_lane_desire
+    if self.enable_nav and nav_desire and nav_desire != "none":
+      out.desire = nav_desire
+      if nav_desire in ("turnLeft", "laneChangeLeft", "keepLeft") and inp.nav_maneuver_m < 180.0:
         if inp.lane_to_left and not inp.left_blindspot and self.enable_auto_lc and not inp.no_lane_change_zone:
-          out.auto_lane_change = "left"
-      if inp.nav_desire in ("turnRight", "laneChangeRight", "keepRight") and inp.nav_maneuver_m < 180.0:
+          out.proposed_lane_change = "left"
+      if nav_desire in ("turnRight", "laneChangeRight", "keepRight") and inp.nav_maneuver_m < 180.0:
         if inp.lane_to_right and not inp.right_blindspot and self.enable_auto_lc and not inp.no_lane_change_zone:
-          out.auto_lane_change = "right"
+          out.proposed_lane_change = "right"
       if inp.nav_maneuver_type in ("turn", "roundabout", "fork", "off ramp", "exit roundabout") and inp.nav_maneuver_m < 80.0:
         out.v_cap_ms = min(out.v_cap_ms, 30.0 * KPH_TO_MS)
       if inp.unprotected_turn and inp.nav_maneuver_m < 40.0:
-        # Creep and yield to conflicting traffic (lead / left occupancy)
+        # Creep and yield to conflicting traffic from DAS cross-traffic, leads, side cams
+        conflict = False
+        conflict_d = 18.0
         if inp.lead_present and inp.lead_d_rel < 18.0:
-          a_candidates.append((stopping_accel(v, inp.lead_d_rel, stop_gap_m=6.0), "unprotected_yield"))
+          conflict = True
+          conflict_d = inp.lead_d_rel
+        if inp.lead_two_present and inp.lead_two_d_rel < 22.0:
+          conflict = True
+          conflict_d = min(conflict_d, inp.lead_two_d_rel)
+        if nav_desire == "turnLeft" and (inp.das_cross_left or inp.das_side_left or inp.side_cam_left_threat):
+          conflict = True
+        if nav_desire == "turnRight" and (inp.das_cross_right or inp.das_side_right or inp.side_cam_right_threat):
+          conflict = True
+        if inp.das_fcw:
+          conflict = True
+        if conflict:
+          a_candidates.append((stopping_accel(v, conflict_d, stop_gap_m=6.0), "unprotected_yield"))
         else:
           out.v_cap_ms = min(out.v_cap_ms, 15.0 * KPH_TO_MS)
           out.creep = True
@@ -481,25 +549,35 @@ class FSDPlanner:
         out.advisory = "U-turn"
 
     # --- Auto lane change for speed (keep-right UAE: pass on the left) ---
-    if self.enable_auto_lc and out.auto_lane_change == "none" and not inp.no_lane_change_zone:
+    if self.enable_auto_lc and out.proposed_lane_change == "none" and not inp.no_lane_change_zone:
       if inp.slower_lead and inp.lane_to_left and not inp.left_blindspot and v > 12.0:
-        out.auto_lane_change = "left"
-        out.desire = "laneChangeLeft" if out.desire == "none" else out.desire
-      elif (not inp.slower_lead) and inp.lane_to_right and not inp.right_blindspot and v > 12.0 and inp.posted_limit_kph >= 80.0:
-        # return right when the left lane is no longer needed
-        if not inp.left_blinker and not inp.right_blinker and inp.nav_desire in ("none", "keepRight"):
-          pass  # keep-right is advisory unless nav requests it; do not auto-right in free flow without nav
+        out.proposed_lane_change = "left"
 
-    if out.auto_lane_change == "left":
+    # UAE law: never steer across a line unless the indicator is on.
+    # Heliora announces the proposal; execution waits for the driver stalk / Tesla blinker.
+    indicator_left = bool(inp.left_blinker or inp.stalk_left)
+    indicator_right = bool(inp.right_blinker or inp.stalk_right)
+    if out.proposed_lane_change == "left":
       if inp.left_blindspot or not out.allow_lane_change_left:
-        out.auto_lane_change = "none"
-      else:
+        out.proposed_lane_change = "none"
+      elif indicator_left and not indicator_right:
+        out.auto_lane_change = "left"
         out.desire = "laneChangeLeft"
-    elif out.auto_lane_change == "right":
-      if inp.right_blindspot or not out.allow_lane_change_right:
-        out.auto_lane_change = "none"
       else:
+        out.auto_lane_change = "none"
+        out.advisory = "Lane change left: tap left indicator"
+        out.lane_change_chime = self._prev_proposal != "left"
+    elif out.proposed_lane_change == "right":
+      if inp.right_blindspot or not out.allow_lane_change_right:
+        out.proposed_lane_change = "none"
+      elif indicator_right and not indicator_left:
+        out.auto_lane_change = "right"
         out.desire = "laneChangeRight"
+      else:
+        out.auto_lane_change = "none"
+        out.advisory = "Lane change right: tap right indicator"
+        out.lane_change_chime = self._prev_proposal != "right"
+    self._prev_proposal = out.proposed_lane_change
 
     # Blinker-commanded LC still blocked by BSM
     if inp.left_blinker and inp.left_blindspot:
@@ -526,9 +604,16 @@ class FSDPlanner:
         # Pull toward the right road edge when lateral control is active
         out.lateral_offset_m = -0.25
 
-    # Speed cap tracking
+    # Speed cap tracking. Map-only caps stay comfort-bounded; vision/DAS may still brake harder.
     if math.isfinite(out.v_cap_ms) and v > out.v_cap_ms + 0.3:
-      a_candidates.append((clip_accel((out.v_cap_ms - v) * 0.5, TESLA_ACCEL_MIN, 0.0), "speed_cap"))
+      a_cap = clip_accel((out.v_cap_ms - v) * 0.5, TESLA_ACCEL_MIN, 0.0)
+      vision_or_das = bool(
+        inp.model_should_stop or inp.lead_present or inp.das_fcw or inp.pedestrian_in_path
+        or inp.traffic_light in (TL_RED, TL_YELLOW) or inp.stop_sign or inp.give_way
+      )
+      if map_only and not vision_or_das:
+        a_cap = max(a_cap, -0.8)
+      a_candidates.append((a_cap, "speed_cap"))
 
     # Park / gear: cannot start from park through comma
     if inp.in_park or not inp.gear_drive:
@@ -602,10 +687,9 @@ IMPOSSIBLE_THROUGH_COMMA = {
     + "with existing DM forceDecel; driver or stock Tesla may still enable hazards manually."
   ),
   "command_blinkers": (
-    "UI_warning blinkers and SCCM_leftStalk are RX-only on the harness. Auto lane change can "
-    + "steer after a BSM check, but the legal UAE indicator must come from the driver stalk "
-    + "(HUD prompts the stalk). Closest: wait in preLaneChange until the stalk is used, or "
-    + "steer if HelioraFSDAutoLaneChange is on and the driver accepts unsignalled LC."
+    "UI_warning blinkers and SCCM_leftStalk are RX-only on the harness. Heliora can propose "
+    + "a lane change and chime, but UAE law and this overlay require the driver indicator "
+    + "before steering across a line. Closest: announce, then execute on one stalk tap."
   ),
   "drive_to_destination_unsupervised": (
     "comma four + openpilot is L2. Full FSD drive-to-destination including park-in needs "

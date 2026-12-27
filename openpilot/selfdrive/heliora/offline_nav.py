@@ -8,9 +8,10 @@ mapper that feeds modeld / the lane-change planner.
 """
 from __future__ import annotations
 
+import gzip
 import heapq
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from openpilot.selfdrive.heliora.fsd_parity import desire_to_nav
 from openpilot.selfdrive.heliora.uae_osm import haversine_m
 
 DEFAULT_GRAPH_PATH = Path(__file__).resolve().parent / "data" / "uae_nav_graph.json"
+DEFAULT_GRAPH_GZ_PATH = Path(__file__).resolve().parent / "data" / "uae_nav_graph.json.gz"
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,7 @@ class NavEdge:
   maneuver_type: str = "continue"
   maneuver_modifier: str = "straight"
   lanes: tuple[str, ...] = ()
+  bearing: float = 0.0
 
 
 @dataclass
@@ -71,6 +74,9 @@ class UAEOfflineRouter:
     data = graph if graph is not None else load_graph()
     self.nodes: dict[str, NavNode] = {}
     self.adj: dict[str, list[NavEdge]] = {}
+    self._grid: dict[tuple[int, int], list[str]] = {}
+    self.restrictions: list[tuple[str, str, str]] = []  # (from, via, to) forbidden
+    self._restrict_set: set[tuple[str, str, str]] = set()
     for n in data.get("nodes", []):
       node = NavNode(
         id=str(n["id"]),
@@ -95,6 +101,7 @@ class UAEOfflineRouter:
         maneuver_type=str(e.get("maneuver_type", "continue")),
         maneuver_modifier=str(e.get("maneuver_modifier", "straight")),
         lanes=tuple(e.get("lanes") or ()),
+        bearing=float(e.get("bearing", 0.0) or 0.0),
       )
       self.adj.setdefault(src, []).append(edge)
       if e.get("bidirectional", True):
@@ -103,13 +110,99 @@ class UAEOfflineRouter:
           speed_kph=edge.speed_kph, name=edge.name,
           maneuver_type="continue", maneuver_modifier="straight",
           lanes=edge.lanes,
+          bearing=(edge.bearing + 180.0) % 360.0,
         )
         self.adj.setdefault(dst, []).append(rev)
+    for r in data.get("restrictions", []):
+      try:
+        trip = (str(r["from"]), str(r["via"]), str(r["to"]))
+        self.restrictions.append(trip)
+        self._restrict_set.add(trip)
+      except (KeyError, TypeError):
+        continue
+    self._index_grid()
+    self._main_component = self._largest_weak_component()
+
+  def _index_grid(self) -> None:
+    self._grid = {}
+    for n in self.nodes.values():
+      key = (int(n.lat * 50), int(n.lon * 50))  # ~2 km cells
+      self._grid.setdefault(key, []).append(n.id)
+
+  def _largest_weak_component(self) -> set[str]:
+    undirected: dict[str, set[str]] = {nid: set() for nid in self.nodes}
+    for src, edges in self.adj.items():
+      for e in edges:
+        undirected.setdefault(src, set()).add(e.dst)
+        undirected.setdefault(e.dst, set()).add(src)
+    seen: set[str] = set()
+    best: set[str] = set()
+    for nid in self.nodes:
+      if nid in seen or not undirected.get(nid):
+        continue
+      stack = [nid]
+      comp: set[str] = set()
+      seen.add(nid)
+      while stack:
+        u = stack.pop()
+        comp.add(u)
+        for v in undirected.get(u, ()):
+          if v not in seen:
+            seen.add(v)
+            stack.append(v)
+      if len(comp) > len(best):
+        best = comp
+    return best
+
+  def nearest_candidates(self, lat: float, lon: float, k: int = 12) -> list[NavNode]:
+    if len(self.nodes) > 2000:
+      gi, gj = int(lat * 50), int(lon * 50)
+      ids: list[str] = []
+      for di in range(-2, 3):
+        for dj in range(-2, 3):
+          ids.extend(self._grid.get((gi + di, gj + dj), []))
+      pool = [self.nodes[i] for i in ids] if ids else list(self.nodes.values())
+    else:
+      pool = list(self.nodes.values())
+    ranked: list[tuple[float, NavNode]] = []
+    for n in pool:
+      if self._main_component and n.id not in self._main_component:
+        continue
+      if len(self.adj.get(n.id, [])) < 1:
+        continue
+      ranked.append((haversine_m(lat, lon, n.lat, n.lon), n))
+    ranked.sort(key=lambda x: x[0])
+    # Prefer junctions, then nearer stubs
+    ranked.sort(key=lambda x: (0 if len(self.adj.get(x[1].id, [])) >= 3 else 1, x[0]))
+    return [n for _d, n in ranked[:k]]
 
   def nearest(self, lat: float, lon: float) -> NavNode | None:
     best = None
     best_d = float("inf")
-    for n in self.nodes.values():
+    # Prefer well-connected junctions so a one-way stub does not trap the route
+    if len(self.nodes) > 2000:
+      gi, gj = int(lat * 50), int(lon * 50)
+      candidates: list[str] = []
+      for di in range(-2, 3):
+        for dj in range(-2, 3):
+          candidates.extend(self._grid.get((gi + di, gj + dj), []))
+      pool = [self.nodes[i] for i in candidates] if candidates else list(self.nodes.values())
+    else:
+      pool = list(self.nodes.values())
+    ranked: list[tuple[float, NavNode]] = []
+    for n in pool:
+      if self._main_component and n.id not in self._main_component:
+        continue
+      if not self.adj.get(n.id):
+        continue
+      ranked.append((haversine_m(lat, lon, n.lat, n.lon), n))
+    ranked.sort(key=lambda x: x[0])
+    for dist_m, n in ranked[:25]:
+      if len(self.adj.get(n.id, [])) >= 2 or dist_m > 250.0:
+        return n
+    if ranked:
+      return ranked[0][1]
+    for n in pool:
       d = haversine_m(lat, lon, n.lat, n.lon)
       if d < best_d:
         best_d = d
@@ -117,47 +210,64 @@ class UAEOfflineRouter:
     return best
 
   def route(self, start_lat: float, start_lon: float, dest_lat: float, dest_lon: float) -> RoutePlan:
-    start = self.nearest(start_lat, start_lon)
-    goal = self.nearest(dest_lat, dest_lon)
-    if start is None or goal is None:
+    starts = self.nearest_candidates(start_lat, start_lon) or ([self.nearest(start_lat, start_lon)] if self.nearest(start_lat, start_lon) else [])
+    goals = self.nearest_candidates(dest_lat, dest_lon) or ([self.nearest(dest_lat, dest_lon)] if self.nearest(dest_lat, dest_lon) else [])
+    starts = [s for s in starts if s is not None]
+    goals = [g for g in goals if g is not None]
+    if not starts or not goals:
       return RoutePlan()
+    goal_ids = {g.id for g in goals}
+    start = starts[0]
+    goal = goals[0]
     if start.id == goal.id:
       step = RouteStep(start.id, start.lat, start.lon, 0.0, 0.0, "arrive", "straight", "Arrive", start.name)
       return RoutePlan(steps=[step], geometry=[(start.lon, start.lat)])
 
-    dist: dict[str, float] = {start.id: 0.0}
+    dist: dict[str, float] = {}
     prev: dict[str, tuple[str, NavEdge]] = {}
-    pq: list[tuple[float, str]] = [(0.0, start.id)]
+    pq: list[tuple[float, str]] = []
+    for s in starts:
+      dist[s.id] = 0.0
+      heapq.heappush(pq, (0.0, s.id))
+    reached_goal = None
     while pq:
       d, u = heapq.heappop(pq)
       if d > dist.get(u, float("inf")):
         continue
-      if u == goal.id:
+      if u in goal_ids:
+        reached_goal = u
+        goal = self.nodes[u]
         break
+      prev_node = prev[u][0] if u in prev else None
       for edge in self.adj.get(u, []):
+        if prev_node is not None and (prev_node, u, edge.dst) in self._restrict_set:
+          continue
         nd = d + edge.distance_m
         if nd < dist.get(edge.dst, float("inf")):
           dist[edge.dst] = nd
           prev[edge.dst] = (u, edge)
           heapq.heappush(pq, (nd, edge.dst))
 
-    if goal.id not in prev and start.id != goal.id:
+    if reached_goal is None:
       return RoutePlan()
 
     # reconstruct
     chain: list[tuple[str, NavEdge | None]] = []
     cur = goal.id
     chain.append((cur, None))
-    while cur != start.id:
+    start_ids = {s.id for s in starts}
+    while cur not in start_ids:
       p, edge = prev[cur]
       chain.append((p, edge))
       cur = p
     chain.reverse()
+    start = self.nodes[chain[0][0]]
 
     steps: list[RouteStep] = []
     geom: list[tuple[float, float]] = []
     total_d = 0.0
     total_t = 0.0
+    prev_bearing: float | None = None
     for _i, (nid, edge) in enumerate(chain):
       node = self.nodes[nid]
       geom.append((node.lon, node.lat))
@@ -169,10 +279,24 @@ class UAEOfflineRouter:
       dur = edge.distance_m / speed
       total_d += edge.distance_m
       total_t += dur
-      instr = _instruction(edge, self.nodes[edge.dst])
+      mtype, mmod = edge.maneuver_type, edge.maneuver_modifier
+      if prev_bearing is not None and edge.bearing:
+        delta = (edge.bearing - prev_bearing + 540.0) % 360.0 - 180.0
+        if abs(delta) > 150:
+          mtype, mmod = "turn", "uturn"
+        elif delta > 40:
+          mtype, mmod = "turn", "right"
+        elif delta < -40:
+          mtype, mmod = "turn", "left"
+        elif delta > 25:
+          mtype, mmod = "fork", "slight right"
+        elif delta < -25:
+          mtype, mmod = "fork", "slight left"
+      prev_bearing = edge.bearing if edge.bearing else prev_bearing
+      instr = _instruction(replace(edge, maneuver_type=mtype, maneuver_modifier=mmod), self.nodes[edge.dst])
       steps.append(RouteStep(
         nid, node.lat, node.lon, edge.distance_m, dur,
-        edge.maneuver_type, edge.maneuver_modifier, instr, edge.name or node.name,
+        mtype, mmod, instr, edge.name or node.name,
       ))
     return RoutePlan(steps=steps, distance_m=total_d, duration_s=total_t, geometry=geom)
 
@@ -223,11 +347,22 @@ def _instruction(edge: NavEdge, dest: NavNode) -> str:
 
 
 def load_graph(path: str | Path | None = None) -> dict[str, Any]:
-  target = Path(path) if path is not None else DEFAULT_GRAPH_PATH
-  if not target.exists():
-    return {"nodes": [], "edges": []}
-  with target.open("r", encoding="utf-8") as f:
-    return json.load(f)
+  if path is not None:
+    target = Path(path)
+    if not target.exists():
+      return {"nodes": [], "edges": []}
+    if target.suffix == ".gz" or str(target).endswith(".json.gz"):
+      with gzip.open(target, "rt", encoding="utf-8") as f:
+        return json.load(f)
+    with target.open("r", encoding="utf-8") as f:
+      return json.load(f)
+  if DEFAULT_GRAPH_GZ_PATH.exists():
+    with gzip.open(DEFAULT_GRAPH_GZ_PATH, "rt", encoding="utf-8") as f:
+      return json.load(f)
+  if DEFAULT_GRAPH_PATH.exists():
+    with DEFAULT_GRAPH_PATH.open("r", encoding="utf-8") as f:
+      return json.load(f)
+  return {"nodes": [], "edges": []}
 
 
 def mapbox_steps_to_desire(maneuver_type: str, modifier: str) -> str:

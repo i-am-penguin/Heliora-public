@@ -19,7 +19,7 @@ def main():
   ldw = LaneDepartureWarning()
   longitudinal_planner = LongitudinalPlanner(CP)
   pm = messaging.PubMaster(['longitudinalPlan', 'driverAssistance'])
-  extra = ['navInstruction', 'gpsLocation', 'gpsLocationExternal', 'driverMonitoringState']
+  extra = ['navInstruction', 'gpsLocation', 'gpsLocationExternal', 'driverMonitoringState', 'helioraMultiCamState']
   sm = messaging.SubMaster(['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState',
                             'vehicleParameters'] + extra,
                            poll='modelV2', ignore_alive=extra, ignore_valid=extra, ignore_avg_freq=extra)

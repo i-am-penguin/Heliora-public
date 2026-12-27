@@ -90,7 +90,23 @@ class UAEOverlay:
       uts = measure_text_cached(self._font_medium, unit, us)
       rl.draw_text_ex(self._font_medium, unit, rl.Vector2(cx - uts.x / 2, cy + radius + 4 * scale), us, 0, WHITE)
 
-    if self._keep_right():
+    fsd_hint = ""
+    try:
+      if self.params.get_bool("HelioraFSD"):
+        raw = self.params.get("HelioraFSDAdvisory", return_default=True)
+        fsd_hint = raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+    except Exception:
+      fsd_hint = ""
+    if fsd_hint:
+      hint = fsd_hint
+      hs = int(30 * scale)
+      hts = measure_text_cached(self._font_bold, hint, hs)
+      hx = rect.x + rect.width / 2 - hts.x / 2
+      hy = rect.y + rect.height - hts.y - 30 * scale
+      rl.draw_rectangle_rounded(rl.Rectangle(hx - 14 * scale, hy - 8 * scale, hts.x + 28 * scale, hts.y + 16 * scale),
+                                0.4, 8, HINT_BG)
+      rl.draw_text_ex(self._font_bold, hint, rl.Vector2(hx, hy), hs, 0, WHITE)
+    elif self._keep_right():
       hint = "Keep right: slow in a left lane"
       hs = int(30 * scale)
       hts = measure_text_cached(self._font_bold, hint, hs)

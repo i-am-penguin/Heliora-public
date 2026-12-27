@@ -13,6 +13,8 @@ from openpilot.selfdrive.heliora.fsd_parity import (
   TL_GREEN,
   TL_RED,
 )
+from openpilot.selfdrive.heliora.mapfusion.fusion import fuse_snapshots
+from openpilot.selfdrive.heliora.mapfusion.schema import Incident, Maneuver, MapSnapshot, SpeedCamera
 from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
 from tools.heliora_sim.physics import DT_SIM, make_roundabout_road, make_straight_road
 
@@ -47,6 +49,8 @@ def run_fsd_scenario(sc: FSDScenario) -> dict:
   stopped = False
   chimed = False
   lc = "none"
+  proposed = "none"
+  lc_without_blinker = False
   mrm = False
   reasons: set[str] = set()
   collided = False
@@ -72,8 +76,12 @@ def run_fsd_scenario(sc: FSDScenario) -> dict:
     max_decel = min(max_decel, a)
     stopped = stopped or v < 0.35
     chimed = chimed or out.green_chime
+    if out.proposed_lane_change != "none":
+      proposed = out.proposed_lane_change
     if out.auto_lane_change != "none":
       lc = out.auto_lane_change
+      if not (inp.left_blinker or inp.right_blinker or inp.stalk_left or inp.stalk_right):
+        lc_without_blinker = True
     mrm = mrm or out.mrm_active
     reasons.update(out.reasons)
     t += DT_SIM
@@ -85,6 +93,8 @@ def run_fsd_scenario(sc: FSDScenario) -> dict:
     "stopped": stopped,
     "chimed": chimed,
     "lc": lc,
+    "proposed": proposed,
+    "lc_without_blinker": lc_without_blinker,
     "mrm": mrm,
     "reasons": reasons,
     "collided": collided,
@@ -143,23 +153,36 @@ def build_fsd_scenarios() -> list[FSDScenario]:
   ))
   scenarios.append(FSDScenario(
     "auto_lc_slow_lead", "auto_lane_change", 4.0, 90.0,
-    lambda inp, t, s: _set(inp, slower_lead=True, lane_to_left=True, lead_present=True, lead_d_rel=35.0, lead_v=18.0),
-    lambda m: (m["lc"] == "left", "auto LC left around slower lead"),
+    lambda inp, t, s: _set(inp, slower_lead=True, lane_to_left=True, lead_present=True, lead_d_rel=35.0, lead_v=18.0,
+                           left_blinker=(t > 1.0)),
+    lambda m: (m["proposed"] == "left" and m["lc"] == "left" and not m["lc_without_blinker"], "announce then execute after indicator"),
+  ))
+  scenarios.append(FSDScenario(
+    "auto_lc_blinker_off", "auto_lane_change", 4.0, 90.0,
+    lambda inp, t, s: _set(inp, slower_lead=True, lane_to_left=True, lead_present=True, lead_d_rel=35.0, lead_v=18.0,
+                           left_blinker=False, stalk_left=False),
+    lambda m: (m["proposed"] == "left" and m["lc"] == "none" and not m["lc_without_blinker"], "no LC with blinker off"),
   ))
   scenarios.append(FSDScenario(
     "auto_lc_bsm_block", "auto_lane_change", 3.0, 90.0,
-    lambda inp, t, s: _set(inp, slower_lead=True, lane_to_left=True, left_blindspot=True),
+    lambda inp, t, s: _set(inp, slower_lead=True, lane_to_left=True, left_blindspot=True, left_blinker=True),
     lambda m: (m["lc"] == "none", "BSM blocks LC"),
   ))
   scenarios.append(FSDScenario(
     "nav_left_turn_lane", "navigate", 4.0, 50.0,
-    lambda inp, t, s: _set(inp, nav_desire="turnLeft", nav_maneuver_m=80.0, nav_maneuver_type="turn", lane_to_left=True),
-    lambda m: (m["lc"] == "left", "select left lane for upcoming left turn"),
+    lambda inp, t, s: _set(inp, nav_desire="turnLeft", nav_maneuver_m=80.0, nav_maneuver_type="turn", lane_to_left=True,
+                           left_blinker=(t > 1.0)),
+    lambda m: (m["proposed"] == "left" and m["lc"] == "left" and not m["lc_without_blinker"], "select left lane after indicator"),
   ))
   scenarios.append(FSDScenario(
     "unprotected_left", "unprotected_turn", 5.0, 25.0,
     lambda inp, t, s: _set(inp, unprotected_turn=True, nav_desire="turnLeft", nav_maneuver_m=18.0, lead_present=True, lead_d_rel=12.0),
     lambda m: ("unprotected_yield" in m["reasons"], "yield on unprotected left"),
+  ))
+  scenarios.append(FSDScenario(
+    "unprotected_das_cross", "unprotected_turn", 5.0, 25.0,
+    lambda inp, t, s: _set(inp, unprotected_turn=True, nav_desire="turnLeft", nav_maneuver_m=18.0, das_cross_left=True),
+    lambda m: ("unprotected_yield" in m["reasons"], "DAS cross-traffic yield"),
   ))
   scenarios.append(FSDScenario(
     "u_turn", "u_turn", 4.0, 30.0,
@@ -168,13 +191,18 @@ def build_fsd_scenarios() -> list[FSDScenario]:
   ))
   scenarios.append(FSDScenario(
     "emergency_vehicle", "emergency", 4.0, 80.0,
-    lambda inp, t, s: _set(inp, emergency_vehicle=True, lane_to_right=True),
-    lambda m: (m["lc"] == "right", "pull right for emergency vehicle"),
+    lambda inp, t, s: _set(inp, emergency_vehicle=True, lane_to_right=True, right_blinker=(t > 1.0)),
+    lambda m: (m["proposed"] == "right" and m["lc"] == "right" and not m["lc_without_blinker"], "pull right after indicator"),
+  ))
+  scenarios.append(FSDScenario(
+    "emergency_das_side", "emergency", 4.0, 80.0,
+    lambda inp, t, s: _set(inp, das_side_left=True, left_blindspot=True, lead_two_present=True, lead_two_v=32.0, lane_to_right=True),
+    lambda m: (m["proposed"] == "right" and m["lc"] == "none", "DAS side+BSM proposes right, waits for indicator"),
   ))
   scenarios.append(FSDScenario(
     "cones_construction", "construction", 4.0, 70.0,
-    lambda inp, t, s: _set(inp, cone_in_path=True, lane_to_left=True),
-    lambda m: (m["lc"] == "left", "pass construction on the left"),
+    lambda inp, t, s: _set(inp, cone_in_path=True, lane_to_left=True, left_blinker=(t > 1.0)),
+    lambda m: (m["proposed"] == "left" and m["lc"] == "left" and not m["lc_without_blinker"], "pass construction after indicator"),
   ))
   scenarios.append(FSDScenario(
     "pothole", "pothole", 4.0, 70.0,
@@ -188,8 +216,8 @@ def build_fsd_scenarios() -> list[FSDScenario]:
   ))
   scenarios.append(FSDScenario(
     "double_parked", "pass_around", 4.0, 30.0,
-    lambda inp, t, s: _set(inp, double_parked=True, double_parked_side="right", lane_to_left=True),
-    lambda m: (m["lc"] == "left", "pass double-parked car"),
+    lambda inp, t, s: _set(inp, double_parked=True, double_parked_side="right", lane_to_left=True, left_blinker=(t > 1.0)),
+    lambda m: (m["proposed"] == "left" and m["lc"] == "left" and not m["lc_without_blinker"], "pass double-parked after indicator"),
   ))
   scenarios.append(FSDScenario(
     "narrow_oncoming", "narrow", 4.0, 40.0,
@@ -242,11 +270,123 @@ def build_fsd_scenarios() -> list[FSDScenario]:
     lambda m: ("debris" in m["reasons"], "slow for debris"),
   ))
   scenarios.append(FSDScenario(
+    "tesla_nav_highway_exit", "tesla_nav", 3.0, 100.0,
+    lambda inp, t, s: _set(inp, nav_desire="turnRight", nav_maneuver_m=90.0, nav_maneuver_type="off ramp",
+                           lane_to_right=True, right_blinker=(t > 1.0)),
+    lambda m: (m["proposed"] == "right" and m["lc"] == "right" and not m["lc_without_blinker"], "Tesla nav exit after indicator"),
+  ))
+  scenarios.append(FSDScenario(
+    "tesla_nav_fork", "tesla_nav", 3.0, 90.0,
+    lambda inp, t, s: _set(inp, nav_desire="keepRight", nav_maneuver_m=70.0, nav_maneuver_type="fork", lane_to_right=True),
+    lambda m: (m["proposed"] in ("right", "none") and m["lc"] == "none", "fork positions without unsignalled LC"),
+  ))
+  scenarios.append(FSDScenario(
+    "tesla_nav_missing_fallback", "tesla_nav", 2.0, 80.0,
+    lambda inp, t, s: _set(inp, nav_desire="none", nav_maneuver_m=float("inf"), nav_maneuver_type=""),
+    lambda m: (m["lc"] == "none", "missing Tesla nav does not invent a branch"),
+  ))
+  scenarios.append(FSDScenario(
+    "map_conflict_limits", "mapfusion", 16.0, 120.0,
+    lambda inp, t, s: _set(inp, posted_limit_kph=120.0, map_v_cap_kph=80.0, map_advisory="fused limit 80"),
+    lambda m: (m["final_v"] < 90.0 * KPH_TO_MS and m["max_decel"] >= -0.85, "conservative fused limit, comfort decel"),
+  ))
+  scenarios.append(FSDScenario(
+    "map_stale_incident", "mapfusion", 3.0, 90.0,
+    lambda inp, t, s: _set(inp, posted_limit_kph=100.0, map_incident="", map_v_cap_kph=100.0),
+    lambda m: (m["min_v"] > 80.0 * KPH_TO_MS, "stale incident does not slow"),
+  ))
+  scenarios.append(FSDScenario(
+    "map_camera_ahead", "mapfusion", 12.0, 120.0,
+    lambda inp, t, s: _set(inp, posted_limit_kph=120.0, map_v_cap_kph=100.0, map_camera_ahead=True,
+                           map_advisory="Speed camera ahead"),
+    lambda m: (m["final_v"] <= 105.0 * KPH_TO_MS and m["max_decel"] >= -0.85, "camera ahead never exceeds limit"),
+  ))
+  scenarios.append(FSDScenario(
+    "map_closure_reroute", "mapfusion", 6.0, 80.0,
+    lambda inp, t, s: _set(inp, map_incident="closure", map_v_cap_kph=25.0, map_lane_desire="laneChangeLeft",
+                           nav_maneuver_m=120.0, lane_to_left=True, left_blinker=(t > 1.0),
+                           map_advisory="Closure ahead: follow alternate route"),
+    lambda m: (m["proposed"] == "left" and m["lc"] == "left" and not m["lc_without_blinker"]
+               and m["min_v"] < m["final_v"] + 20.0 and m["max_decel"] >= -0.85,
+               "closure slow and lane change after indicator"),
+  ))
+  scenarios.append(FSDScenario(
+    "map_offline_cached", "mapfusion", 6.0, 110.0,
+    lambda inp, t, s: _set(inp, posted_limit_kph=100.0, map_v_cap_kph=100.0, map_advisory="offline cache"),
+    lambda m: (m["final_v"] <= 105.0 * KPH_TO_MS, "offline cached limit still caps"),
+  ))
+  scenarios.append(FSDScenario(
     "highway_exit_nav", "navigate", 3.0, 100.0,
-    lambda inp, t, s: _set(inp, nav_desire="turnRight", nav_maneuver_m=70.0, nav_maneuver_type="off ramp", lane_to_right=True),
-    lambda m: (m["lc"] == "right", "lane change for exit"),
+    lambda inp, t, s: _set(inp, nav_desire="turnRight", nav_maneuver_m=70.0, nav_maneuver_type="off ramp", lane_to_right=True,
+                           right_blinker=(t > 1.0)),
+    lambda m: (m["proposed"] == "right" and m["lc"] == "right" and not m["lc_without_blinker"], "lane change for exit after indicator"),
   ))
   return scenarios
+
+
+def run_mapfusion_checks() -> list[dict]:
+  now = 1_000_000.0
+  rows = []
+  conflict = fuse_snapshots([
+    MapSnapshot("tesla", now, speed_limit_kph=100, confidence=0.9),
+    MapSnapshot("google", now, speed_limit_kph=120, confidence=0.8),
+    MapSnapshot("osm", now, speed_limit_kph=80, confidence=0.55),
+  ], now)
+  rows.append({
+    "scenario": "mapfusion_conflict_vote",
+    "feature": "mapfusion",
+    "status": "PASS" if conflict.speed_limit_kph == 80 else "FAIL",
+    "notes": f"fused_limit={conflict.speed_limit_kph}",
+    "metrics": {"limit": conflict.speed_limit_kph},
+  })
+  stale = fuse_snapshots([
+    MapSnapshot("waze", now - 900, confidence=0.8, incidents=[
+      Incident("accident", 25.2, 55.3, 60.0, 0.9, "waze", age_s=900),
+    ]),
+  ], now)
+  rows.append({
+    "scenario": "mapfusion_stale_incident",
+    "feature": "mapfusion",
+    "status": "PASS" if stale.incidents == [] else "FAIL",
+    "notes": f"incidents={len(stale.incidents)}",
+    "metrics": {},
+  })
+  cam = fuse_snapshots([
+    MapSnapshot("osm", now, speed_limit_kph=120, confidence=0.6, cameras=[
+      SpeedCamera(25.2, 55.3, 90.0, 100.0, "osm"),
+    ]),
+  ], now)
+  rows.append({
+    "scenario": "mapfusion_camera_ahead",
+    "feature": "mapfusion",
+    "status": "PASS" if cam.v_cap_kph <= 100 else "FAIL",
+    "notes": f"v_cap={cam.v_cap_kph}",
+    "metrics": {},
+  })
+  closed = fuse_snapshots([
+    MapSnapshot("tomtom", now, confidence=0.8, route_closed=True, incidents=[
+      Incident("closure", 25.2, 55.3, 140.0, 0.8, "tomtom"),
+    ], maneuvers=[Maneuver(140, "turn", "left", "reroute")]),
+  ], now)
+  rows.append({
+    "scenario": "mapfusion_closure_reroute",
+    "feature": "mapfusion",
+    "status": "PASS" if closed.route_closed and "Closure" in closed.advisory else "FAIL",
+    "notes": closed.advisory,
+    "metrics": {},
+  })
+  offline = fuse_snapshots([
+    MapSnapshot("google", now, speed_limit_kph=90, confidence=0.4, stale=True),
+    MapSnapshot("osm", now, speed_limit_kph=100, confidence=0.55),
+  ], now)
+  rows.append({
+    "scenario": "mapfusion_offline",
+    "feature": "mapfusion",
+    "status": "PASS" if offline.offline and offline.speed_limit_kph == 90 else "FAIL",
+    "notes": f"offline={offline.offline} limit={offline.speed_limit_kph}",
+    "metrics": {},
+  })
+  return rows
 
 
 def run_offline_nav_check() -> dict:
@@ -265,6 +405,7 @@ def run_offline_nav_check() -> dict:
 def run_all() -> list[dict]:
   results = [run_fsd_scenario(sc) for sc in build_fsd_scenarios()]
   results.append(run_offline_nav_check())
+  results.extend(run_mapfusion_checks())
   return results
 
 

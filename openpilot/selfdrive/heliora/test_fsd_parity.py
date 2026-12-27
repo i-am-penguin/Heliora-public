@@ -103,7 +103,20 @@ class TestVRUAndHazards(unittest.TestCase):
   def test_emergency_yields_right(self):
     p = FSDPlanner()
     out = p.update(FSDInputs(v_ego=25.0, emergency_vehicle=True, lane_to_right=True, right_blindspot=False))
-    self.assertEqual(out.auto_lane_change, "right")
+    self.assertEqual(out.proposed_lane_change, "right")
+    self.assertEqual(out.auto_lane_change, "none")
+    out2 = p.update(FSDInputs(v_ego=25.0, emergency_vehicle=True, lane_to_right=True, right_blinker=True))
+    self.assertEqual(out2.auto_lane_change, "right")
+
+  def test_emergency_das_side_and_leadtwo(self):
+    p = FSDPlanner()
+    out = p.update(FSDInputs(
+      v_ego=22.0, das_side_left=True, left_blindspot=True,
+      lead_two_present=True, lead_two_v=30.0, lane_to_right=True,
+    ))
+    self.assertEqual(out.proposed_lane_change, "right")
+    self.assertEqual(out.auto_lane_change, "none")
+    self.assertTrue("Emergency" in out.advisory or "indicator" in out.advisory)
 
   def test_hazards_ahead_slow(self):
     p = FSDPlanner()
@@ -120,6 +133,22 @@ class TestLaneChangeAndNav(unittest.TestCase):
   def test_auto_lc_left_when_clear(self):
     p = FSDPlanner()
     out = p.update(FSDInputs(v_ego=25.0, slower_lead=True, lane_to_left=True, left_blindspot=False))
+    self.assertEqual(out.proposed_lane_change, "left")
+    self.assertEqual(out.auto_lane_change, "none")
+    self.assertTrue(out.lane_change_chime)
+    out2 = p.update(FSDInputs(v_ego=25.0, slower_lead=True, lane_to_left=True, left_blinker=True))
+    self.assertEqual(out2.auto_lane_change, "left")
+
+  def test_auto_lc_blinker_off_never_executes(self):
+    p = FSDPlanner()
+    out = p.update(FSDInputs(v_ego=25.0, slower_lead=True, lane_to_left=True, left_blinker=False, stalk_left=False))
+    self.assertEqual(out.auto_lane_change, "none")
+    self.assertNotEqual(out.desire, "laneChangeLeft")
+
+  def test_stalk_executes_proposed_lc(self):
+    p = FSDPlanner()
+    p.update(FSDInputs(v_ego=25.0, slower_lead=True, lane_to_left=True))
+    out = p.update(FSDInputs(v_ego=25.0, slower_lead=True, lane_to_left=True, stalk_left=True))
     self.assertEqual(out.auto_lane_change, "left")
 
   def test_nav_selects_left_lane_for_left_turn(self):
@@ -128,14 +157,28 @@ class TestLaneChangeAndNav(unittest.TestCase):
       v_ego=16.0, nav_desire="turnLeft", nav_maneuver_m=90.0, nav_maneuver_type="turn",
       lane_to_left=True, left_blindspot=False,
     ))
-    self.assertEqual(out.auto_lane_change, "left")
-    self.assertEqual(out.desire, "laneChangeLeft")
+    self.assertEqual(out.proposed_lane_change, "left")
+    self.assertEqual(out.auto_lane_change, "none")
+    out2 = p.update(FSDInputs(
+      v_ego=16.0, nav_desire="turnLeft", nav_maneuver_m=90.0, nav_maneuver_type="turn",
+      lane_to_left=True, left_blinker=True,
+    ))
+    self.assertEqual(out2.auto_lane_change, "left")
+    self.assertEqual(out2.desire, "laneChangeLeft")
 
   def test_unprotected_left_yields(self):
     p = FSDPlanner()
     out = p.update(FSDInputs(
       v_ego=6.0, nav_desire="turnLeft", nav_maneuver_m=20.0, unprotected_turn=True,
       lead_present=True, lead_d_rel=12.0,
+    ))
+    self.assertIn("unprotected_yield", out.reasons)
+
+  def test_unprotected_das_cross_traffic(self):
+    p = FSDPlanner()
+    out = p.update(FSDInputs(
+      v_ego=6.0, nav_desire="turnLeft", nav_maneuver_m=20.0, unprotected_turn=True,
+      das_cross_left=True,
     ))
     self.assertIn("unprotected_yield", out.reasons)
 
@@ -170,7 +213,8 @@ class TestConstructionSchoolMergeNarrow(unittest.TestCase):
   def test_cones_pass_around(self):
     p = FSDPlanner()
     out = p.update(FSDInputs(v_ego=20.0, cone_in_path=True, lane_to_left=True))
-    self.assertEqual(out.auto_lane_change, "left")
+    self.assertEqual(out.proposed_lane_change, "left")
+    self.assertEqual(out.auto_lane_change, "none")
 
   def test_school_bus(self):
     p = FSDPlanner()
@@ -180,7 +224,8 @@ class TestConstructionSchoolMergeNarrow(unittest.TestCase):
   def test_double_parked(self):
     p = FSDPlanner()
     out = p.update(FSDInputs(v_ego=8.0, double_parked=True, double_parked_side="right", lane_to_left=True))
-    self.assertEqual(out.auto_lane_change, "left")
+    self.assertEqual(out.proposed_lane_change, "left")
+    self.assertEqual(out.auto_lane_change, "none")
 
   def test_narrow_oncoming(self):
     p = FSDPlanner()
@@ -224,6 +269,17 @@ class TestMRMAndPark(unittest.TestCase):
     out = p.update(FSDInputs(v_ego=0.0, in_park=True, gear_drive=False))
     self.assertTrue(out.should_stop)
     self.assertIn("not_in_drive", out.reasons)
+
+  def test_map_cap_never_hard_brakes_alone(self):
+    p = FSDPlanner()
+    out = p.update(FSDInputs(v_ego=33.0, map_v_cap_kph=80.0, map_camera_ahead=True, posted_limit_kph=120.0))
+    self.assertGreaterEqual(out.a_target, -0.8 - 1e-6)
+    self.assertIn("map_speed_cap", out.reasons)
+
+  def test_map_does_not_block_vision_stop(self):
+    p = FSDPlanner()
+    out = p.update(FSDInputs(v_ego=12.0, map_v_cap_kph=80.0, pedestrian_in_path=True, lead_present=True, lead_d_rel=8.0))
+    self.assertTrue(out.should_stop or out.a_target < -0.8)
 
   def test_impossible_reasons_documented(self):
     for key in ("start_from_park", "autopark", "summon", "actually_smart_summon", "command_hazards"):

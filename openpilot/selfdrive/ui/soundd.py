@@ -205,6 +205,9 @@ class Soundd:
           if params.get_bool("HelioraFSDGreenChimeNow"):
             self.update_alert(AudibleAlert.prompt)
             params.put_bool("HelioraFSDGreenChimeNow", False)
+          elif params.get_bool("HelioraFSDLaneChangeChimeNow"):
+            self.update_alert(AudibleAlert.prompt)
+            params.put_bool("HelioraFSDLaneChangeChimeNow", False)
         except Exception:
           pass
 

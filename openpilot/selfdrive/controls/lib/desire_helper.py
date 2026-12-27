@@ -38,25 +38,17 @@ class DesireHelper:
       self.lane_change_direction = LaneChangeDirection.none
       self.lane_change_timer = 0.0
     else:
-      auto_requested = auto_lane_change_dir in ("left", "right") and not below_lane_change_speed
-      if self.lane_change_state == LaneChangeState.off and not below_lane_change_speed and (
-          (one_blinker and not self.prev_one_blinker) or auto_requested):
+      # UAE law: never start a lane change unless the indicator is on.
+      # Heliora may announce a proposal, but steering waits for the stalk / Tesla blinker.
+      if self.lane_change_state == LaneChangeState.off and one_blinker and not self.prev_one_blinker and not below_lane_change_speed:
         self.lane_change_state = LaneChangeState.preLaneChange
         self.lane_change_timer = 0.0
         # Initialize lane change direction to prevent UI alert flicker
-        if one_blinker:
-          self.lane_change_direction = self.get_lane_change_direction(carstate)
-        else:
-          self.lane_change_direction = LaneChangeDirection.left if auto_lane_change_dir == "left" else LaneChangeDirection.right
+        self.lane_change_direction = self.get_lane_change_direction(carstate)
 
       elif self.lane_change_state == LaneChangeState.preLaneChange:
         # Update lane change direction
-        if one_blinker:
-          self.lane_change_direction = self.get_lane_change_direction(carstate)
-        elif auto_lane_change_dir == "left":
-          self.lane_change_direction = LaneChangeDirection.left
-        elif auto_lane_change_dir == "right":
-          self.lane_change_direction = LaneChangeDirection.right
+        self.lane_change_direction = self.get_lane_change_direction(carstate)
 
         torque_applied = self.steering_pressed and \
                          ((carstate.steeringTorque > 0 and self.lane_change_direction == LaneChangeDirection.left) or
@@ -67,15 +59,16 @@ class DesireHelper:
         blindspot_detected = ((left_blocked and self.lane_change_direction == LaneChangeDirection.left) or
                               (right_blocked and self.lane_change_direction == LaneChangeDirection.right))
 
-        if (not one_blinker and not auto_requested) or below_lane_change_speed:
+        if not one_blinker or below_lane_change_speed:
           self.lane_change_state = LaneChangeState.off
           self.lane_change_direction = LaneChangeDirection.none
           self.lane_change_timer = 0.0
-        auto_go = auto_requested and (
+        # One stalk tap executes a Heliora-proposed change; unsolicited LC still needs torque.
+        proposed_match = auto_lane_change_dir in ("left", "right") and (
           (auto_lane_change_dir == "left" and self.lane_change_direction == LaneChangeDirection.left) or
           (auto_lane_change_dir == "right" and self.lane_change_direction == LaneChangeDirection.right)
         )
-        if (torque_applied or auto_go) and not blindspot_detected:
+        if one_blinker and (torque_applied or proposed_match) and not blindspot_detected:
           self.lane_change_state = LaneChangeState.laneChangeStarting
           self.lane_change_timer = 0.0
 
