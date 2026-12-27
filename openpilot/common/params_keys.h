@@ -162,4 +162,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraUAEFusedLimitKph", {CLEAR_ON_MANAGER_START, INT, "0"}}, // runtime fused CAN+camera+map limit (0 = unknown)
     {"HelioraUAEEmirate", {CLEAR_ON_MANAGER_START, STRING, ""}},    // runtime GPS emirate code
     {"HelioraUAEActiveAdvisory", {CLEAR_ON_MANAGER_START, STRING, ""}}, // runtime HUD advisory banner
+
+    // Heliora Tesla HW4 multi-camera (default OFF)
+    {"HelioraMultiCam", {PERSISTENT, BOOL, "0"}},
+    {"HelioraMultiCamTapboxAddr", {PERSISTENT, STRING, "192.168.77.2:5810"}},
 };

@@ -24,7 +24,13 @@ All items sit behind `HelioraUAE` (default ON). Anything that changes speed is O
 | `HelioraUAESpeedLimitControl` | bool | `0` | Caps openpilot's cruise target at the posted limit + offset. Only acts when openpilot longitudinal control (alpha longitudinal) is enabled; with the car's own ACC, openpilot cannot change speed. |
 | `HelioraUAESpeedLimitOffsetKph` | int | `0` | Offset added to the limit for that cap, clamped to [-20, 20]. Default 0 means never above the posted limit. |
 | `HelioraUAECurveSlowdown` | bool | `0` | Conservative curve / roundabout slow-down: CurveSpeed lateral-accel threshold 2.8 -> 2.3 m/s², lookahead 6 -> 7 s. Only acts with openpilot longitudinal control. |
+| `HelioraUAECameraSigns` | bool | `1` | Passive camera UAE sign recognition and CAN/camera/map fusion (`feature/uae-perception`). |
+| `HelioraUAEFogSpeedControl` | bool | `0` | Opt-in 80 km/h cap on fog VMS gantries. |
+| `HelioraUAESchoolZoneControl` | bool | `0` | Opt-in school-zone cap. |
+| `HelioraUAERoundaboutYield` | bool | `0` | Opt-in roundabout approach slowdown. |
 | `IsMetric` | bool | now `1` | km/h by default (was mph). |
+| `HelioraMultiCam` | bool | `0` | Tesla HW4 multi-camera tap-box daemon (`feature/multicam`). |
+| `HelioraMultiCamTapboxAddr` | string | `192.168.77.2:5810` | Tap-box address for multi-camera frames. |
 
 - Speed limit source: `DAS_status` (0x39B) on the autopilot party bus, signals `DAS_fusedSpeedLimit` (map + vision) with fallback to `DAS_visionOnlySpeedLimit`; units from `DI_state.DI_speedUnits`. Held for 3 s across brief dropouts.
 - Keep-right hint (display only, never a lane change): posted limit >= 100 km/h, a lane detected to the right (model lane lines / road edge), speed more than 20 km/h below the limit, no blinker, for 4 s.
@@ -32,6 +38,11 @@ All items sit behind `HelioraUAE` (default ON). Anything that changes speed is O
 - Right-hand traffic: UAE drives on the right and the Model Y is left-hand drive; openpilot's `IsRhdDetected` is about the steering-wheel side and stays false.
 - Set a param over SSH, e.g. `echo -n 1 > /data/params/d/HelioraUAESpeedLimitControl`.
 - Tests: `pytest openpilot/selfdrive/heliora/test_uae.py`.
+- Perception tests: `pytest openpilot/selfdrive/heliora/test_uae_perception.py`. See `docs/UAE_PERCEPTION_RULES.md`.
+
+### Multi-camera (`feature/multicam`)
+
+`HelioraMultiCam` (default OFF) starts `openpilot.system.heliora_multicam.daemon`, which receives Tesla HW4 camera frames from the tap-box and publishes VisionIPC streams 4–11 plus `helioraMultiCamState`. This changes the cereal schema, so cereal, msgq, and the C++/Python extensions must be rebuilt for aarch64.
 
 > Development fork. Not reviewed by comma.ai. Test carefully, and keep supervising the car at all times.
 

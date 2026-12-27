@@ -50,6 +50,7 @@ from openpilot.selfdrive.modeld.lateral_offset import (
   LaneGeometry,
   LateralBufferController,
 )
+from openpilot.system.heliora_multicam.fusion import MultiCamFusionEngine
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
@@ -351,6 +352,8 @@ def main(demo=False):
   camera_offset_helper = CameraOffsetHelper()
   lateral_buffer = LateralBufferController()
   lateral_buffer_enabled = False
+  multicam_fusion = MultiCamFusionEngine()
+  multicam_enabled = False
   last_lanes = LaneGeometry()
   last_lane_change_prob = 0.0
   buf_main, buf_extra = None, None
@@ -413,6 +416,7 @@ def main(demo=False):
     if run_count % 60 == 0:
       camera_offset_helper.set_offset(params.get("CameraOffset", return_default=True))
       lateral_buffer_enabled = params.get_bool("HelioraLateralBuffer")
+      multicam_enabled = params.get_bool("HelioraMultiCam")
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
@@ -432,6 +436,14 @@ def main(demo=False):
         DH.lane_change_state != log.LaneChangeState.off or
         last_lane_change_prob > LANE_CHANGE_PROB_THRESHOLD
       )
+      fused_mc = multicam_fusion.fuse(
+        enabled=multicam_enabled,
+        comma_lanes=last_lanes,
+        can_left_bsm=cs.leftBlindspot,
+        can_right_bsm=cs.rightBlindspot,
+        perception=None,
+        perception_age_ms=float("inf"),
+      )
       buf_offset = lateral_buffer.update(
         enabled=lateral_buffer_enabled,
         lat_active=sm['carControl'].latActive,
@@ -439,13 +451,15 @@ def main(demo=False):
         left_blindspot=cs.leftBlindspot,
         right_blindspot=cs.rightBlindspot,
         lane_change_active=lane_change_active,
-        lanes=last_lanes,
+        lanes=fused_mc.lanes,
         dt=DT_MDL,
+        left_threat_scale=fused_mc.left_threat_scale if fused_mc.multicam_active else None,
+        right_threat_scale=fused_mc.right_threat_scale if fused_mc.multicam_active else None,
       )
       model_transform_main, model_transform_extra = camera_offset_helper.apply(
         base_transform_main, base_transform_extra,
         main_intrinsics, extra_intrinsics,
-        camera_height, extra_offset=buf_offset,
+        camera_height, extra_offset=buf_offset + fused_mc.lane_center_correction_m,
       )
 
     traffic_convention = np.zeros(2)

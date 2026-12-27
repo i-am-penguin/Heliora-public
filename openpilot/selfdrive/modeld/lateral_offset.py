@@ -155,20 +155,38 @@ class LateralBufferController:
                       left_blindspot: bool,
                       right_blindspot: bool,
                       lane_change_active: bool,
-                      lanes: LaneGeometry) -> float:
+                      lanes: LaneGeometry,
+                      left_threat_scale: float | None = None,
+                      right_threat_scale: float | None = None) -> float:
     if not enabled:
       return 0.0
     if not math.isfinite(v_ego) or v_ego < self.min_speed_ms:
       return 0.0
     if lane_change_active:
       return 0.0
-    # Disabled when neither side or BOTH sides are occupied
-    if left_blindspot == right_blindspot:
+
+    # Resolve continuous threat scales (multi-cam) or binary BSM fallback
+    l_scale = (
+      float(np.clip(left_threat_scale, 0.0, 1.0))
+      if (left_threat_scale is not None and math.isfinite(left_threat_scale))
+      else (1.0 if left_blindspot else 0.0)
+    )
+    r_scale = (
+      float(np.clip(right_threat_scale, 0.0, 1.0))
+      if (right_threat_scale is not None and math.isfinite(right_threat_scale))
+      else (1.0 if right_blindspot else 0.0)
+    )
+
+    # Disabled when neither side has threat or BOTH sides are boxed in
+    if l_scale <= 0.0 and r_scale <= 0.0:
+      return 0.0
+    if l_scale > 0.0 and r_scale > 0.0:
       return 0.0
 
-    if left_blindspot:
+    if l_scale > 0.0:
       # Shift RIGHT -> negative offset; check RIGHT (opposite) lane line & road edge (y > 0)
       desired_sign = -1.0
+      threat_scale = l_scale
       opp_lane_y = lanes.right_lane_y
       opp_lane_prob = lanes.right_lane_prob
       opp_edge_y = lanes.right_road_edge_y
@@ -178,6 +196,7 @@ class LateralBufferController:
     else:
       # Shift LEFT -> positive offset; check LEFT (opposite) lane line & road edge (y < 0)
       desired_sign = 1.0
+      threat_scale = r_scale
       opp_lane_y = lanes.left_lane_y
       opp_lane_prob = lanes.left_lane_prob
       opp_edge_y = lanes.left_road_edge_y
@@ -200,7 +219,7 @@ class LateralBufferController:
       edge_mag = max(0.0, opp_edge_dist - self.min_road_edge_clearance)
       max_mag = min(max_mag, edge_mag)
 
-    mag = min(self.max_offset, max_mag)
+    mag = min(self.max_offset * threat_scale, max_mag)
     return desired_sign * mag
 
   def update(self,
@@ -212,7 +231,9 @@ class LateralBufferController:
              right_blindspot: bool,
              lane_change_active: bool,
              lanes: LaneGeometry,
-             dt: float) -> float:
+             dt: float,
+             left_threat_scale: float | None = None,
+             right_threat_scale: float | None = None) -> float:
     if not lat_active:
       self.reset()
       return 0.0
@@ -224,6 +245,8 @@ class LateralBufferController:
       right_blindspot=right_blindspot,
       lane_change_active=lane_change_active,
       lanes=lanes,
+      left_threat_scale=left_threat_scale,
+      right_threat_scale=right_threat_scale,
     )
 
     dt_safe = max(0.0, float(dt)) if math.isfinite(dt) else 0.0
