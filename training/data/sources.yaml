@@ -52,6 +52,34 @@ sources:
     highway: mixed
     notes: "VQ tokens + optional pose. Camera decode needs comma VQ-VAE; smoke uses tokens + GitHub sample video."
 
+  drivingdojo:
+    adapter: training.data.adapters.suites:DrivingDojoAdapter
+    size: "~150 h / ~283 GB"
+    license: Apache-2.0
+    access: gated_hf
+    login_required: true
+    deploy_ok: true
+    hf_repo: Yuqi1997/DrivingDojo
+    local_path_env: DRIVINGDOJO_ROOT
+    region: China
+    right_hand_traffic: true
+    highway: mixed
+    notes: "Gated Hugging Face dataset. This VM has no HF_TOKEN, so files returned 401."
+
+  roaddata_events:
+    adapter: training.data.adapters.suites:RoadDataAdapter
+    size: "sample events and scenarios, NY/NJ metro"
+    license: RoadData.AI Sample Data Evaluation Licence
+    access: gated_hf
+    login_required: true
+    deploy_ok: false
+    hf_repo: roaddata-ai/real-driving-events-and-scenarios
+    local_path_env: ROADDATA_ROOT
+    region: US New York / New Jersey
+    right_hand_traffic: true
+    highway: mixed
+    notes: "Evaluation licence: not for deployed weights. Gated; this VM has no HF_TOKEN."
+
   nvidia_physicalai_av:
     adapter: training.data.adapters.suites:PhysicalAIAdapter
     size: "large multi-sensor corpus, geographically diverse"
@@ -206,6 +234,19 @@ sources:
     right_hand_traffic: true
     highway: false
     notes: "Free registration at cityscapes-dataset.com; manual approval can take days."
+
+  mapillary_mtsd:
+    adapter: training.data.adapters.images:MapillaryAdapter
+    size: "100000 images / ~42 GB"
+    license: CC BY-NC-SA + Mapillary Research Use License
+    access: registration
+    login_required: true
+    deploy_ok: false
+    local_path_env: MAPILLARY_MTSD_ROOT
+    region: worldwide
+    right_hand_traffic: mixed
+    highway: mixed
+    notes: "Mapillary Traffic Sign Dataset. Download requires accepting the licence on mapillary.com. Not on this VM."
 
   mapillary_vistas:
     adapter: training.data.adapters.images:MapillaryAdapter

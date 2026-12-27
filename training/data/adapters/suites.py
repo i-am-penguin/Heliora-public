@@ -100,6 +100,28 @@ class PhysicalAIAdapter(_LocalOrLoginAdapter):
     )
 
 
+class GatedHFAdapter(_LocalOrLoginAdapter):
+  """Hugging Face gated dataset. Needs HF_TOKEN after the owner accepts the gate."""
+
+  def missing_reason(self) -> str:
+    from training.data.hf_auth import hf_token
+    repo = self.spec.get("hf_repo", self.name)
+    if hf_token():
+      return f"{self.name}: HF_TOKEN is set, but no local files were found under {self.local_roots()}"
+    return (
+      f"{self.name}: {repo} is gated. Accept the dataset terms on Hugging Face, "
+      "set HF_TOKEN, or point the local path env at a downloaded copy."
+    )
+
+
+class DrivingDojoAdapter(GatedHFAdapter):
+  patterns = ("*.json", "*.mp4", "*.tar.gz", "*.parquet")
+
+
+class RoadDataAdapter(GatedHFAdapter):
+  patterns = ("*.json", "*.csv", "*.mp4", "*.txt")
+
+
 class WaymoAdapter(_LocalOrLoginAdapter):
   patterns = ("*.tfrecord", "*.parquet", "*.json")
 
