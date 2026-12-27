@@ -154,6 +154,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraMountRobust", {PERSISTENT, BOOL, "1"}},
     {"HelioraLongitudinalSafety", {PERSISTENT, BOOL, "0"}},
     {"HelioraObjectDetector", {PERSISTENT, BOOL, "0"}},
+    {"HelioraSideDetector", {PERSISTENT, BOOL, "0"}},
+    {"HelioraCutInLead", {PERSISTENT, BOOL, "0"}},
+    {"HelioraRearCross", {PERSISTENT, BOOL, "0"}},
 
     // Heliora UAE localisation
     {"HelioraUAE", {PERSISTENT, BOOL, "1"}},                        // passive: speed-limit display + keep-right hints

@@ -27,6 +27,18 @@ from tools.heliora_tapbox.protocol import (
 )
 
 EGO_HALF_WIDTH_M = 0.96  # Model Y body half-width (1.921 m / 2)
+CLASS_HALF_WIDTH_M = {
+  "vehicle": 0.95,
+  "car": 0.95,
+  "motorcycle": 0.40,
+  "pedestrian": 0.30,
+}
+CLASS_HEIGHT_M = {
+  "vehicle": 1.50,
+  "car": 1.50,
+  "motorcycle": 1.35,
+  "pedestrian": 1.70,
+}
 
 PRETRAINED_MODELS: dict[str, dict[str, str]] = {
   "rtdetr_r18": {
@@ -90,6 +102,9 @@ class _TrackedObject:
   conf: float
   last_t: float
   source_cam_id: int
+  y_m: float = 0.0
+  vy_mps: float = 0.0
+  cls_name: str = "vehicle"
 
 
 class SideVehicleTracker:
@@ -125,12 +140,30 @@ class SideVehicleTracker:
       u_bc = 0.5 * (det.x1 + det.x2)
       v_bc = det.y2
       pt = cal.pixel_to_ground(u_bc, v_bc)
+      cls_name = det.cls_name if det.cls_name in CLASS_HALF_WIDTH_M else (
+        "pedestrian" if det.cls_name == "person" else
+        "motorcycle" if det.cls_name in ("bicycle", "motorcycle") else "vehicle"
+      )
+      adj_half_w = CLASS_HALF_WIDTH_M.get(cls_name, 0.95)
       if pt is None:
-        continue
-      x_m, y_iso_left_m = pt
-      # Determine side and clear lateral gap from ego body side
-      # Assume typical adjacent vehicle half-width ~0.95 m
-      adj_half_w = 0.95
+        # Height-prior fallback when the bottom ray misses the ground plane
+        box_h = max(1.0, det.y2 - det.y1)
+        dist = (cal.cfg.fy * CLASS_HEIGHT_M.get(cls_name, 1.5)) / box_h
+        # Optical axis approx: use camera extrinsics + yaw
+        yaw = cal.effective_extrinsics.yaw_rad
+        x_m = cal.effective_extrinsics.x_m + dist * math.cos(yaw)
+        y_iso_left_m = cal.effective_extrinsics.y_m + dist * math.sin(yaw)
+      else:
+        x_m, y_iso_left_m = pt
+        # Blend a weak height-prior range to reduce far-field ground-plane stretch
+        box_h = max(1.0, det.y2 - det.y1)
+        dist_h = (cal.cfg.fy * CLASS_HEIGHT_M.get(cls_name, 1.5)) / box_h
+        rng = math.hypot(x_m - cal.effective_extrinsics.x_m, y_iso_left_m - cal.effective_extrinsics.y_m)
+        if rng > 8.0 and dist_h > 1.0:
+          scale = 0.65 * rng + 0.35 * dist_h
+          if rng > 1e-3:
+            x_m = cal.effective_extrinsics.x_m + (x_m - cal.effective_extrinsics.x_m) * (scale / rng)
+            y_iso_left_m = cal.effective_extrinsics.y_m + (y_iso_left_m - cal.effective_extrinsics.y_m) * (scale / rng)
       if det.cam_id == int(TeslaCameraId.REAR):
         if y_iso_left_m > 1.2:
           side = "rear_left"
@@ -170,6 +203,9 @@ class SideVehicleTracker:
           conf=float(det.score),
           last_t=now_s,
           source_cam_id=det.cam_id,
+          y_m=y_iso_left_m,
+          vy_mps=0.0,
+          cls_name=cls_name,
         )
       else:
         tr = self._tracks[best_tid]
@@ -177,16 +213,21 @@ class SideVehicleTracker:
         # Predict
         x_pred = tr.x_m + tr.vx_mps * dt
         g_pred = tr.gap_m + tr.vgap_mps * dt
+        y_pred = tr.y_m + tr.vy_mps * dt
         # Residual
         rx = x_m - x_pred
         rg = gap_m - g_pred
+        ry = y_iso_left_m - y_pred
         tr.x_m = x_pred + self.alpha * rx
         tr.gap_m = max(0.0, g_pred + self.alpha * rg)
+        tr.y_m = y_pred + self.alpha * ry
         tr.vx_mps = tr.vx_mps + (self.beta / dt) * rx
         tr.vgap_mps = tr.vgap_mps + (self.beta / dt) * rg
+        tr.vy_mps = tr.vy_mps + (self.beta / dt) * ry
         tr.conf = 0.7 * tr.conf + 0.3 * float(det.score)
         tr.last_t = now_s
         tr.source_cam_id = det.cam_id
+        tr.cls_name = cls_name
 
     out: list[SideVehicleTrack] = []
     for tr in self._tracks.values():
@@ -204,6 +245,11 @@ class SideVehicleTracker:
         lateral_closing_mps=float(closing_lat),
         confidence=float(np.clip(tr.conf, 0.0, 1.0)),
         source_cam_id=tr.source_cam_id,
+        cls_name=tr.cls_name,
+        x_m=float(tr.x_m),
+        y_m=float(tr.y_m),
+        vx_mps=float(tr.vx_mps),
+        vy_mps=float(tr.vy_mps),
       ))
     return tuple(out)
 

@@ -27,6 +27,14 @@ struct HelioraMultiCamState @0x81c2f05a394cf4af {
   leftLaneChangeBlocked @12 :Bool;
   rightLaneChangeBlocked @13 :Bool;
   fallbackReason @14 :Text;
+  leftOccupied @15 :Bool;
+  rightOccupied @16 :Bool;
+  cutInPresent @17 :Bool;
+  cutInDRelM @18 :Float32;
+  cutInVLeadMps @19 :Float32;
+  cutInConfidence @20 :Float32;
+  rearCrossActive @21 :Bool;
+  rearCrossClosingMps @22 :Float32;
 }
 
 # HelioraObjectTracks is the shared detector output for road/wide cameras and,

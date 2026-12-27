@@ -19,13 +19,53 @@ def main():
   ldw = LaneDepartureWarning()
   longitudinal_planner = LongitudinalPlanner(CP)
   pm = messaging.PubMaster(['longitudinalPlan', 'driverAssistance'])
-  sm = messaging.SubMaster(['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState',
-                            'vehicleParameters', 'helioraObjectTracks'],
-                           poll='modelV2')
+  sm_socks = ['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState',
+              'vehicleParameters', 'helioraObjectTracks']
+  try:
+    from openpilot.cereal.services import SERVICE_LIST
+    if 'helioraMultiCamState' in SERVICE_LIST:
+      sm_socks.append('helioraMultiCamState')
+  except Exception:
+    SERVICE_LIST = {}
+  sm = messaging.SubMaster(sm_socks, poll='modelV2')
 
   while True:
     sm.update()
     if sm.updated['modelV2']:
+      extra_lead = None
+      rear_cross_decel = 0.0
+      try:
+        cutin_enabled = params.get_bool("HelioraCutInLead")
+        rear_enabled = params.get_bool("HelioraRearCross")
+        multicam_on = params.get_bool("HelioraMultiCam")
+      except Exception:
+        cutin_enabled = rear_enabled = multicam_on = False
+      if multicam_on and 'helioraMultiCamState' in sm.data and sm.seen.get('helioraMultiCamState', False):
+        mc = sm['helioraMultiCamState']
+        age_ms = max(0.0, (sm.logMonoTime['modelV2'] - sm.logMonoTime['helioraMultiCamState']) / 1e6) if sm.logMonoTime['helioraMultiCamState'] else 1e9
+        if mc.active and age_ms < 200.0:
+          if cutin_enabled and getattr(mc, 'cutInPresent', False):
+            from types import SimpleNamespace
+            extra_lead = SimpleNamespace(
+              present=True,
+              dRel=float(mc.cutInDRelM),
+              yRel=0.0,
+              vLead=float(mc.cutInVLeadMps),
+              vRel=float(mc.cutInVLeadMps) - float(sm['carState'].vEgo),
+              vLeadK=float(mc.cutInVLeadMps),
+              aLeadK=0.0,
+              aLeadTau=1.5,
+              modelProb=float(getattr(mc, 'cutInConfidence', 0.6)),
+              radar=False,
+              radarTrackId=-2,
+            )
+            # Never inject a farther lead than stock leadOne
+            if sm['radarState'].leadOne.present and extra_lead.dRel >= sm['radarState'].leadOne.dRel - 0.5:
+              extra_lead = None
+          if rear_enabled and getattr(mc, 'rearCrossActive', False) and sm['carState'].vEgo < 3.0:
+            rear_cross_decel = -0.6
+      longitudinal_planner.extra_lead = extra_lead
+      longitudinal_planner.rear_cross_decel = rear_cross_decel
       longitudinal_planner.update(sm)
       longitudinal_planner.publish(sm, pm)
 

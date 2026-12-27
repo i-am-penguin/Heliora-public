@@ -52,6 +52,7 @@ from openpilot.selfdrive.modeld.lateral_offset import (
   LateralBufferController,
 )
 from openpilot.system.heliora_multicam.fusion import MultiCamFusionEngine
+from openpilot.system.heliora_multicam.ipc import perception_from_bytes
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
@@ -328,9 +329,12 @@ def main(demo=False):
 
   # messaging
   pub_socks = ["modelV2", "drivingModelData", "cameraOdometry"] + (["chestnutGpuState"] if CHESTNUT else [])
-  pm = PubMaster(pub_socks)
-  sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay"])
+  pm = PubMaster(pub_socks + (["helioraMultiCamState"] if "helioraMultiCamState" in SERVICE_LIST else []))
+  sm_socks = ["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
+              "carControl", "controlsState", "lateralDelay"]
+  if "helioraMultiCamPerception" in SERVICE_LIST:
+    sm_socks.append("helioraMultiCamPerception")
+  sm = SubMaster(sm_socks)
 
   publish_state = PublishState()
   params = Params()
@@ -361,6 +365,9 @@ def main(demo=False):
   lateral_buffer_enabled = False
   multicam_fusion = MultiCamFusionEngine()
   multicam_enabled = False
+  last_perception = None
+  last_perception_age_ms = float("inf")
+  last_fused_mc = None
   last_lanes = LaneGeometry()
   last_lane_change_prob = 0.0
   buf_main, buf_extra = None, None
@@ -451,14 +458,26 @@ def main(demo=False):
         DH.lane_change_state != log.LaneChangeState.off or
         last_lane_change_prob > LANE_CHANGE_PROB_THRESHOLD
       )
+      if "helioraMultiCamPerception" in sm.data and sm.seen.get("helioraMultiCamPerception", False):
+        decoded = perception_from_bytes(sm["helioraMultiCamPerception"])
+        if decoded is not None:
+          last_perception = decoded
+          last_perception_age_ms = (sm.logMonoTime["helioraMultiCamPerception"] and
+                                    max(0.0, (time.monotonic_ns() - sm.logMonoTime["helioraMultiCamPerception"]) / 1e6))
+          if sm.updated.get("helioraMultiCamPerception", False):
+            last_perception_age_ms = 0.0
+        if not sm.updated.get("helioraMultiCamPerception", False):
+          last_perception_age_ms = min(1e6, last_perception_age_ms + DT_MDL * 1000.0)
       fused_mc = multicam_fusion.fuse(
         enabled=multicam_enabled,
         comma_lanes=last_lanes,
         can_left_bsm=cs.leftBlindspot,
         can_right_bsm=cs.rightBlindspot,
-        perception=None,
-        perception_age_ms=float("inf"),
+        perception=last_perception,
+        perception_age_ms=last_perception_age_ms if last_perception is not None else float("inf"),
+        v_ego_mps=v_ego,
       )
+      last_fused_mc = fused_mc
       buf_offset = lateral_buffer.update(
         enabled=lateral_buffer_enabled,
         lat_active=sm['carControl'].latActive,
@@ -544,7 +563,10 @@ def main(demo=False):
       l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]
       r_lane_change_prob = desire_state[log.Desire.laneChangeRight]
       lane_change_prob = l_lane_change_prob + r_lane_change_prob
-      DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob)
+      left_mc_blocked = bool(last_fused_mc.left_lane_change_blocked) if (last_fused_mc is not None and last_fused_mc.multicam_active) else False
+      right_mc_blocked = bool(last_fused_mc.right_lane_change_blocked) if (last_fused_mc is not None and last_fused_mc.multicam_active) else False
+      DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob,
+                left_multicam_blocked=left_mc_blocked, right_multicam_blocked=right_mc_blocked)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 
@@ -566,6 +588,34 @@ def main(demo=False):
       pm.send('modelV2', modelv2_send)
       pm.send('drivingModelData', drivingdata_send)
       pm.send('cameraOdometry', posenet_send)
+      if last_fused_mc is not None and "helioraMultiCamState" in SERVICE_LIST:
+        mc_msg = messaging.new_message('helioraMultiCamState')
+        st = mc_msg.helioraMultiCamState
+        st.active = bool(last_fused_mc.multicam_active)
+        st.leftLaneY = float(last_fused_mc.lanes.left_lane_y or 0.0)
+        st.leftLaneConf = float(last_fused_mc.lanes.left_lane_prob)
+        st.rightLaneY = float(last_fused_mc.lanes.right_lane_y or 0.0)
+        st.rightLaneConf = float(last_fused_mc.lanes.right_lane_prob)
+        st.laneCenterCorrectionM = float(last_fused_mc.lane_center_correction_m)
+        st.leftGapM = float(last_fused_mc.left_gap_m if last_fused_mc.left_gap_m is not None else -1.0)
+        st.rightGapM = float(last_fused_mc.right_gap_m if last_fused_mc.right_gap_m is not None else -1.0)
+        st.leftThreatScale = float(last_fused_mc.left_threat_scale)
+        st.rightThreatScale = float(last_fused_mc.right_threat_scale)
+        st.leftLaneChangeBlocked = bool(last_fused_mc.left_lane_change_blocked)
+        st.rightLaneChangeBlocked = bool(last_fused_mc.right_lane_change_blocked)
+        st.fallbackReason = str(last_fused_mc.fallback_reason)
+        try:
+          st.leftOccupied = bool(last_fused_mc.left_occupied)
+          st.rightOccupied = bool(last_fused_mc.right_occupied)
+          st.cutInPresent = bool(last_fused_mc.cut_in.present)
+          st.cutInDRelM = float(last_fused_mc.cut_in.d_rel_m)
+          st.cutInVLeadMps = float(last_fused_mc.cut_in.v_lead_mps)
+          st.cutInConfidence = float(last_fused_mc.cut_in.confidence)
+          st.rearCrossActive = bool(last_fused_mc.rear_cross_active)
+          st.rearCrossClosingMps = float(last_fused_mc.rear_cross_closing_mps)
+        except Exception:
+          pass
+        pm.send('helioraMultiCamState', mc_msg)
     last_vipc_frame_id = meta_main.frame_id
 
 if __name__ == "__main__":
