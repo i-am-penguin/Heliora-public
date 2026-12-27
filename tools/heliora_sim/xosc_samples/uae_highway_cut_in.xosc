@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OpenSCENARIO>
+  <FileHeader revMajor="1" revMinor="1" date="2026-12-27T12:00:00" description="UAE Highway Cut-In with Braking (OpenSCENARIO 1.1)" author="Heliora"/>
+  <ParameterDeclarations>
+    <ParameterDeclaration name="EgoSpeed" parameterType="double" value="30.56"/>
+    <ParameterDeclaration name="CutterSpeed" parameterType="double" value="28.0"/>
+  </ParameterDeclarations>
+  <Entities>
+    <ScenarioObject name="ego">
+      <Vehicle name="tesla_model_y" vehicleCategory="car">
+        <BoundingBox><Center x="1.4" y="0" z="0.8"/><Dimensions width="1.978" length="4.797" height="1.624"/></BoundingBox>
+      </Vehicle>
+    </ScenarioObject>
+    <ScenarioObject name="cutter_suv">
+      <Vehicle name="nissan_patrol" vehicleCategory="car">
+        <BoundingBox><Center x="1.5" y="0" z="0.9"/><Dimensions width="2.0" length="5.1" height="1.9"/></BoundingBox>
+      </Vehicle>
+    </ScenarioObject>
+  </Entities>
+  <Storyboard>
+    <Init>
+      <Actions>
+        <Private entityRef="ego">
+          <PrivateAction><TeleportAction><Position><LanePosition roadId="1" laneId="-2" offset="0.0" s="50.0"/></Position></TeleportAction></PrivateAction>
+          <PrivateAction><LongitudinalAction><SpeedAction><SpeedActionTarget><AbsoluteTargetSpeed value="$EgoSpeed"/></SpeedActionTarget></SpeedAction></LongitudinalAction></PrivateAction>
+        </Private>
+        <Private entityRef="cutter_suv">
+          <PrivateAction><TeleportAction><Position><LanePosition roadId="1" laneId="-3" offset="0.0" s="82.0"/></Position></TeleportAction></PrivateAction>
+          <PrivateAction><LongitudinalAction><SpeedAction><SpeedActionTarget><AbsoluteTargetSpeed value="$CutterSpeed"/></SpeedActionTarget></SpeedAction></LongitudinalAction></PrivateAction>
+        </Private>
+      </Actions>
+    </Init>
+    <Story name="CutInStory">
+      <Act name="CutInAct">
+        <ManeuverGroup name="CutterGroup" maximumExecutionCount="1">
+          <Actors selectTriggeringEntities="false"><EntityRef entityRef="cutter_suv"/></Actors>
+          <Maneuver name="CutInManeuver">
+            <Event name="CutInEvent" priority="overwrite">
+              <Action name="LaneChange">
+                <PrivateAction><LateralAction><LaneChangeAction><LaneChangeActionDynamics dynamicsShape="sinusoidal" value="2.5" dynamicsDimension="time"/><LaneChangeTarget><AbsoluteTargetLane value="-2"/></LaneChangeTarget></LaneChangeAction></LateralAction></PrivateAction>
+              </Action>
+              <Action name="SlowDown">
+                <PrivateAction><LongitudinalAction><SpeedAction><SpeedActionTarget><AbsoluteTargetSpeed value="20.0"/></SpeedActionTarget></SpeedAction></LongitudinalAction></PrivateAction>
+              </Action>
+              <StartTrigger><ConditionGroup><Condition name="StartAt4s" delay="0" conditionEdge="rising"><ByValueCondition><SimulationTimeCondition value="4.0" rule="greaterThan"/></ByValueCondition></Condition></ConditionGroup></StartTrigger>
+            </Event>
+          </Maneuver>
+        </ManeuverGroup>
+      </Act>
+    </Story>
+  </Storyboard>
+</OpenSCENARIO>
