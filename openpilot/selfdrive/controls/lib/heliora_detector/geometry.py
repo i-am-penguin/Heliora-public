@@ -25,7 +25,7 @@ def box_to_range_bearing(box_xyxy: tuple[float, float, float, float],
 
   yRel uses openpilot sign: positive = left of camera axis.
   """
-  x1, y1, x2, y2 = box_xyxy
+  x1, _y1, x2, y2 = box_xyxy
   u = 0.5 * (x1 + x2)
   v = y2  # contact point with the ground
   fx = focal_px(image_w, fov_deg)

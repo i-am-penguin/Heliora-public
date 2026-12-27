@@ -90,7 +90,7 @@ Measured YOLOX-Nano CPU on this x86 VM: **~76 ms/frame**. comma four (`mici`) sh
 | `modeld` supercombo | 20 Hz, already the main vision load |
 | Detector | 10 Hz, one camera per tick (road/wide alternate) |
 | Target | ≤ 35 ms GPU / ≤ 80 ms CPU so detector ≤ ~0.4–0.8 core-equivalent |
-| Memory | 3.5 MB weights + ~20 MB runtime activations |
+| Memory | 3.5 MB weights (downloaded on first run, SHA-256 pinned) + ~20 MB runtime activations |
 | Fit next to modeld | Yes at 10 Hz; do not run both cameras at 20 Hz on CPU |
 
 ## Failure-family before / after
@@ -254,7 +254,7 @@ Panda safety (`TESLA_LONG_LIMITS` min_accel = 288 → -3.48 m/s²), `CarControll
 
 6. **OpenSCENARIO sand-haze stall** (`xosc_uae_sand_stalled`) fails under realistic haze range/latency even though it passed perfect perception. Same Tesla stopping-cap issue as the three high-speed stalled cases, made worse by haze.
 
-7. **Detector runtime on device.** The daemon falls back cleanly without onnxruntime. A comma four image needs onnxruntime (or a later tinygrad/SNPE build of the same Apache weights) for live detections.
+7. **Detector runtime on device.** Weights are not committed: CI pulls LFS from the comma Hugging Face bucket, and files over 120 KB cannot be added as regular git blobs. The daemon downloads the Apache-2.0 YOLOX-Nano ONNX on first run and verifies SHA-256. Without onnxruntime or network, it publishes `available=false` and the overlay falls back to stock vehicle leads.
 
 8. **Bulky sim artifacts** are gitignored (`sim_reports/`, `sim_reports_full/*.json|html|jsonl`). Numbers live in this report.
 

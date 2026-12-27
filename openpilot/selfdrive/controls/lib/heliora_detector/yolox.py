@@ -4,6 +4,8 @@ License: Apache-2.0 (Megvii YOLOX). Not AGPL.
 """
 from __future__ import annotations
 
+import hashlib
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,25 @@ KEEP_CLASSES = {
   COCO_TRUCK: "vehicle",
 }
 DEFAULT_MODEL = Path(__file__).resolve().parents[3] / "modeld" / "models" / "heliora_yolox_nano.onnx"
+MODEL_URL = "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx"
+MODEL_SHA256 = "c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d"
+
+
+def ensure_model(path: Path = DEFAULT_MODEL) -> Path:
+  """Download the Apache-2.0 YOLOX-Nano weights if they are not already present."""
+  if path.exists() and path.stat().st_size > 1000:
+    return path
+  path.parent.mkdir(parents=True, exist_ok=True)
+  tmp = path.with_suffix(".onnx.part")
+  with urllib.request.urlopen(MODEL_URL, timeout=30) as response, tmp.open("wb") as out:
+    while chunk := response.read(1024 * 1024):
+      out.write(chunk)
+  digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+  if digest != MODEL_SHA256:
+    tmp.unlink(missing_ok=True)
+    raise RuntimeError(f"YOLOX-Nano SHA-256 mismatch: {digest}")
+  tmp.replace(path)
+  return path
 
 
 @dataclass
@@ -83,8 +104,11 @@ class YoloxNano:
 
   def _load(self) -> None:
     if not self.model_path.exists():
-      self.fallback_reason = f"missing model {self.model_path}"
-      return
+      try:
+        ensure_model(self.model_path)
+      except Exception as exc:
+        self.fallback_reason = f"missing model {self.model_path}: {exc}"
+        return
     try:
       import onnxruntime as ort
     except Exception as exc:
