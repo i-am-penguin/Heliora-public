@@ -1,0 +1,16 @@
+# Heliora model fine-tuning pipeline dependencies
+# On Windows WSL2 / Linux with RTX 3090 (CUDA 12.x), install PyTorch CUDA wheel first:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu124
+#   pip install onnxruntime-gpu
+# On CPU-only hosts:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   pip install onnxruntime
+numpy>=1.26,<3
+scipy>=1.12
+onnx>=1.16
+onnxruntime>=1.19
+torch>=2.3
+pyyaml>=6.0
+tqdm>=4.66
+h5py>=3.10
+pillow>=10.0

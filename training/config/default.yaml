@@ -1,0 +1,61 @@
+# Heliora openpilot 1.0 (Scarab) policy fine-tuning configuration
+model:
+  base_onnx: "openpilot/selfdrive/modeld/models/driving_supercombo.onnx"
+  # 33 non-uniform horizons in seconds: 10 * (i / 32)^2
+  idx_n: 33
+  plan_width: 15
+  # UAE right-hand traffic (LHD): [1.0, 0.0]; RHD (UK/JP/AU): [0.0, 1.0]
+  traffic_convention: [1.0, 0.0]
+  # Default vehicle actuation lookahead (lat_action_t, long_action_t) in seconds
+  action_t: [0.2, 0.2]
+
+data:
+  # Directory containing comma2k19 segments (each segment has video.hevc + global_pose/)
+  comma2k19_dir: "/workspace/heliora-data/comma2k19_sample"
+  feature_cache_dir: "/workspace/heliora-data/feature_cache"
+  max_frames_per_segment: 600
+  frame_stride: 2
+  val_fraction: 0.2
+  # Set true for zero-download synthetic smoke test
+  use_synthetic: false
+
+training:
+  seed: 42
+  epochs: 20
+  batch_size: 64
+  lr: 3.0e-4
+  min_lr: 1.0e-5
+  weight_decay: 1.0e-4
+  grad_clip_norm: 1.0
+  warmup_epochs: 2
+  # Mixed precision on RTX 3090 (bf16 or fp16); automatically falls back to fp32 on CPU
+  amp_dtype: "bf16"
+  # Trainable heads: "all_policy" (plan + base_action + residual_action, ~3.92M params)
+  #                  or "residual_only" (on_policy residual_action only, ~1.31M params)
+  trainable_scope: "all_policy"
+  output_dir: "/workspace/heliora-data/runs/default"
+
+loss:
+  # Safety-first loss weights
+  plan_pos_weight: 1.0
+  plan_lat_multiplier: 3.0      # 3x penalty on lateral (lane-keeping) error
+  plan_vel_weight: 0.5
+  plan_acc_weight: 0.25
+  plan_euler_weight: 0.5
+  plan_nll_weight: 0.10         # MDN uncertainty calibration
+  action_lat_weight: 2.0
+  action_long_weight: 1.5
+  underbrake_multiplier: 2.0    # Extra safety penalty when predicting less braking than ground truth
+  horizon_decay_tau_s: 4.0      # Higher weight on near-term horizons (0-3s)
+  # Anti-forgetting anchor toward stock Scarab predictions
+  stock_anchor_plan_weight: 0.15
+  stock_anchor_action_weight: 0.20
+
+safety_gate:
+  # Candidate MUST beat stock on these primary metrics (delta < 0 means lower error than stock)
+  require_improve_plan_ade: true
+  require_improve_plan_lat_near: true
+  # Maximum allowed regression ratio on safety tail metrics (0.0 = zero regression allowed)
+  max_p99_lat_regression_ratio: 0.0
+  max_action_long_regression_ratio: 0.0
+  sim_suite_script: "./sim_suite.sh"
