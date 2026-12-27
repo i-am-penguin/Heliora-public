@@ -330,7 +330,7 @@ class LongitudinalMpc:
 
     return radar_xv
 
-  def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard):
+  def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard, extra_lead=None):
     t_follow = get_T_FOLLOW(personality)
 
     lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, radarstate.leadOne)
@@ -342,8 +342,14 @@ class LongitudinalMpc:
     lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1])
     lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1])
 
-    x_obstacles = np.column_stack([lead_0_obstacle, lead_1_obstacle])
-    self.source = MPC_SOURCES[np.argmin(x_obstacles[0])]
+    obstacle_cols = [lead_0_obstacle, lead_1_obstacle]
+    if extra_lead is not None and getattr(extra_lead, "present", False):
+      # Side-camera cut-in candidate: only adds a closer obstacle, never relaxes stock leads
+      lead_xv_x = self.process_lead(None, extra_lead)
+      obstacle_cols.append(lead_xv_x[:,0] + get_stopped_equivalence_factor(lead_xv_x[:,1]))
+
+    x_obstacles = np.column_stack(obstacle_cols)
+    self.source = MPC_SOURCES[min(1, int(np.argmin(x_obstacles[0])))]
 
     self.yref[:,:] = 0.0
     for i in range(N):

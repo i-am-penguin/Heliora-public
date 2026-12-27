@@ -48,6 +48,8 @@ class LongitudinalPlanner:
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
+    self.extra_lead = None
+    self.rear_cross_decel = 0.0
 
   def update(self, sm):
     v_ego = sm['carState'].vEgo
@@ -81,12 +83,14 @@ class LongitudinalPlanner:
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
+    extra_lead = getattr(self, "extra_lead", None)
+    rear_cross_decel = getattr(self, "rear_cross_decel", 0.0)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
-      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality)
+      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality, extra_lead=extra_lead)
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
-      self.mpc.update(None, sm['radarState'], personality=personality)
+      self.mpc.update(None, sm['radarState'], personality=personality, extra_lead=extra_lead)
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
@@ -118,6 +122,9 @@ class LongitudinalPlanner:
                   (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
+    if rear_cross_decel < 0.0:
+      # Rear-cross awareness may only add braking, never raise accel above stock
+      output_a_target = min(output_a_target, rear_cross_decel)
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 

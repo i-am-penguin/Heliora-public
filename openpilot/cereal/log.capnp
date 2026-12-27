@@ -2648,7 +2648,7 @@ struct Event {
     # DO change the name of the field
     # DON'T change anything after the "@"
     customReservedRawData0 @124 :Data;
-    customReservedRawData1 @125 :Data;
+    helioraMultiCamPerception @125 :Data;
     customReservedRawData2 @126 :Data;
 
     # DO change the name of the field and struct

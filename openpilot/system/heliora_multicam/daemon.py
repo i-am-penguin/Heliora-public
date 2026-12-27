@@ -88,6 +88,7 @@ class MultiCamReceiver:
     self.latest_perception_rx_ns: int = 0
     self.protocol_errors: int = 0
     self._vipc_server = None
+    self._pm = None
 
   def _init_vipc_if_available(self) -> None:
     if self._vipc_server is not None:
@@ -139,6 +140,7 @@ class MultiCamReceiver:
           self.latest_perception = pkt
           self.latest_perception_rx_ns = now_ns
           percs.append(pkt)
+          self._publish_perception(raw_pkt)
           if self.on_perception is not None:
             self.on_perception(pkt)
       except ProtocolError:
@@ -187,6 +189,24 @@ class MultiCamReceiver:
           st.status = CameraHealthStatus.ONLINE
       out[cid] = st.status
     return out
+
+  def _publish_perception(self, raw_pkt: bytes) -> None:
+    try:
+      if self._pm is None:
+        import openpilot.cereal.messaging as messaging
+        from openpilot.cereal.services import SERVICE_LIST
+        socks = []
+        if "helioraMultiCamPerception" in SERVICE_LIST:
+          socks.append("helioraMultiCamPerception")
+        if socks:
+          self._pm = messaging.PubMaster(socks)
+      if self._pm is not None:
+        import openpilot.cereal.messaging as messaging
+        msg = messaging.new_message("helioraMultiCamPerception")
+        msg.helioraMultiCamPerception = raw_pkt
+        self._pm.send("helioraMultiCamPerception", msg)
+    except Exception:
+      self._pm = None
 
   def get_fresh_perception(self, now_ns: int | None = None) -> tuple[PerceptionPacket | None, float]:
     """

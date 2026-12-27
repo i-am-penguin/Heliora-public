@@ -1,0 +1,11 @@
+YOLOX-Nano weights and architecture
+Copyright (c) 2021-2022 Megvii Inc.
+Licensed under the Apache License, Version 2.0
+https://github.com/Megvii-BaseDetection/YOLOX
+
+This directory vendors the official YOLOX-Nano ONNX export from
+https://github.com/Megvii-BaseDetection/YOLOX/releases/tag/0.1.1rc0
+and a Heliora fine-tune of those Apache-2.0 weights on Tesla-rig
+sim frames plus permissively usable driving detections.
+
+COCO 2017 annotations used by the upstream pretrain are CC BY 4.0.
