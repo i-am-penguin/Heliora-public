@@ -35,6 +35,27 @@ struct HelioraMultiCamState @0x81c2f05a394cf4af {
   cutInConfidence @20 :Float32;
   rearCrossActive @21 :Bool;
   rearCrossClosingMps @22 :Float32;
+  canVisionActive @23 :Bool;
+  leftBlindspotLevel @24 :UInt8;
+  rightBlindspotLevel @25 :UInt8;
+  sideCollisionWarning @26 :UInt8;
+  sideCollisionAvoid @27 :UInt8;
+  laneDepartureWarning @28 :UInt8;
+  autoLaneChangeState @29 :UInt8;
+  lssState @30 :UInt8;
+  fusedSpeedLimit @31 :Float32;
+  visionSpeedLimit @32 :Float32;
+  accSpeedLimitMph @33 :Float32;
+  resolvedSpeedLimitKph @34 :Float32;
+  stopLineDistM @35 :Float32;
+  trafficLightColor @36 :UInt8;
+  longCollisionWarning @37 :UInt8;
+  accReport @38 :UInt8;
+  stopSignAhead @39 :Bool;
+  trafficLightAhead @40 :Bool;
+  leftSideCollision @41 :Bool;
+  rightSideCollision @42 :Bool;
+  keepAwayDuringLaneChange @43 :Bool;
 }
 
 # HelioraObjectTracks is the shared detector output for road/wide cameras and,

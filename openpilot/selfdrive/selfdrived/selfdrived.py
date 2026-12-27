@@ -88,12 +88,20 @@ class SelfdriveD:
     if REPLAY:
       # no vipc in replay will make them ignored anyways
       ignore += ['narrowRoadCameraState', 'wideRoadCameraState']
-    self.sm = messaging.SubMaster(['deviceState', 'pandaStates', 'peripheralState', 'modelV2', 'extrinsicsCalibration',
-                                   'carOutput', 'driverMonitoringState', 'longitudinalPlan', 'deviceMotion', 'lateralDelay',
-                                   'managerState', 'vehicleParameters', 'radarState', 'lateralTorqueParameters',
-                                   'controlsState', 'carControl', 'driverAssistance', 'alertDebug', 'userBookmark',
-                                   'lateralManeuverPlan'] + \
-                                   self.camera_packets + self.sensor_packets + self.gps_packets,
+    sm_socks = ['deviceState', 'pandaStates', 'peripheralState', 'modelV2', 'extrinsicsCalibration',
+                'carOutput', 'driverMonitoringState', 'longitudinalPlan', 'deviceMotion', 'lateralDelay',
+                'managerState', 'vehicleParameters', 'radarState', 'lateralTorqueParameters',
+                'controlsState', 'carControl', 'driverAssistance', 'alertDebug', 'userBookmark',
+                'lateralManeuverPlan'] + \
+                self.camera_packets + self.sensor_packets + self.gps_packets
+    try:
+      from openpilot.cereal.services import SERVICE_LIST
+      if 'helioraMultiCamState' in SERVICE_LIST:
+        sm_socks.append('helioraMultiCamState')
+        ignore = ignore + ['helioraMultiCamState']
+    except Exception:
+      pass
+    self.sm = messaging.SubMaster(sm_socks,
                                   ignore_alive=ignore, ignore_avg_freq=ignore,
                                   ignore_valid=ignore, frequency=int(1/DT_CTRL))
 
@@ -323,8 +331,15 @@ class SelfdriveD:
     # Handle lane change
     if self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange:
       direction = self.sm['modelV2'].meta.laneChangeDirection
-      if (CS.leftBlindspot and direction == LaneChangeDirection.left) or \
-         (CS.rightBlindspot and direction == LaneChangeDirection.right):
+      left_blocked = bool(CS.leftBlindspot)
+      right_blocked = bool(CS.rightBlindspot)
+      if 'helioraMultiCamState' in self.sm.data and self.sm.seen.get('helioraMultiCamState', False):
+        mc = self.sm['helioraMultiCamState']
+        if getattr(mc, 'canVisionActive', False) or getattr(mc, 'active', False):
+          left_blocked = left_blocked or bool(mc.leftLaneChangeBlocked)
+          right_blocked = right_blocked or bool(mc.rightLaneChangeBlocked)
+      if (left_blocked and direction == LaneChangeDirection.left) or \
+         (right_blocked and direction == LaneChangeDirection.right):
         self.events.add(EventName.laneChangeBlocked)
       else:
         if direction == LaneChangeDirection.left:

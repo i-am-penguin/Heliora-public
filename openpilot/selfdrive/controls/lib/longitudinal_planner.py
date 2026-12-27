@@ -76,6 +76,7 @@ class LongitudinalPlanner:
       self._heliora_params = None
     self.extra_lead = None
     self.rear_cross_decel = 0.0
+    self.speed_limit_mps = None
 
   def update_uae_params(self):
     try:
@@ -112,6 +113,10 @@ class LongitudinalPlanner:
     # Heliora UAE: optional cap at posted speed limit + user offset (default offset 0)
     v_cruise_kph = apply_speed_limit_cap(v_cruise_kph, self.uae_speed_limit_kph, self.uae_sl_offset_kph, self.uae_sl_control)
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
+    speed_limit_mps = getattr(self, "speed_limit_mps", None)
+    if speed_limit_mps is not None and speed_limit_mps > 0.0:
+      # Tesla/UAE limit may only lower cruise, never raise it
+      v_cruise = min(v_cruise, float(speed_limit_mps))
     a_cruise_min = A_CRUISE_MIN
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0
