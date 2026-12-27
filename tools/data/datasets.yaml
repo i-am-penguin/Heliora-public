@@ -1,0 +1,534 @@
+# Heliora public driving-data catalogue.
+# Consumed by tools/data/download_all.py. Sizes are approximate download sizes (GB, decimal).
+#
+# access methods:
+#   hf          Hugging Face repo (token from HF_TOKEN or ~/.cache/huggingface/token; public repos work without)
+#   http        plain HTTPS files (resumable)
+#   s3          public S3 bucket listing over HTTPS (no AWS account; same data s5cmd/aws --no-sign-request fetch)
+#   kaggle      Kaggle API (KAGGLE_USERNAME/KAGGLE_KEY or ~/.kaggle/kaggle.json)
+#   gdrive      public Google Drive folders (uses gdown)
+#   nuscenes    official nuScenes download API (NUSCENES_USER/NUSCENES_PASS), falls back to a public HF mirror
+#   cityscapes  official Cityscapes site (CITYSCAPES_USER/CITYSCAPES_PASS; account needs admin approval)
+#   waymo       official gs:// buckets via gsutil (Google account that accepted the Waymo terms), falls back to public HF mirrors
+#   opendv      OpenDV-YouTube: video list + language annotations, then yt-dlp for the videos
+#   torrent     BitTorrent via aria2c (used only when no HTTPS source exists)
+#
+# licence_use: commercial_ok | noncommercial | check   (see training/README.md licence inventory)
+
+version: 1
+default_root: heliora-data/public   # relative to the user's home directory unless --root is given
+
+datasets:
+  # ---------------------------------------------------------------- comma.ai
+  - id: comma2k19
+    name: comma2k19 (10 chunks, raw logs)
+    method: hf
+    repo: commaai/comma2k19
+    include: ["raw_data/Chunk_*.zip"]
+    sample: {include: ["data/demo-*.parquet"]}
+    target: comma2k19
+    size_gb: 95
+    license: MIT
+    licence_use: commercial_ok
+    homepage: https://github.com/commaai/comma2k19
+    notes: "Also on Academic Torrents 65a2fbc964078aff62076ff4e103f18b951c5ddb (same 10 chunks)."
+
+  - id: commavq
+    name: commaVQ (100k minutes of driving video tokens)
+    method: hf
+    repo: commaai/commavq
+    target: commavq
+    size_gb: 21
+    license: MIT
+    licence_use: commercial_ok
+    homepage: https://github.com/commaai/commavq
+
+  - id: comma5k
+    name: comma10k / comma5k segmentation frames (road + wide camera)
+    method: hf
+    repo: commaai/comma5k
+    target: comma5k
+    size_gb: 734
+    license: see repo LICENSE.md
+    licence_use: check
+    homepage: https://github.com/commaai/comma10k
+    optional: true
+
+  # ---------------------------------------------------------------- NVIDIA
+  - id: nvidia_physicalai_av
+    name: NVIDIA PhysicalAI-Autonomous-Vehicles (306k clips, 1,700 h, 25 countries, 7 cameras)
+    method: hf
+    repo: nvidia/PhysicalAI-Autonomous-Vehicles
+    target: nvidia_physicalai_av
+    size_gb: 133000
+    license: NVIDIA Autonomous Vehicle Dataset License (commercial use allowed)
+    licence_use: commercial_ok
+    homepage: https://huggingface.co/datasets/nvidia/PhysicalAI-Autonomous-Vehicles
+    notes: "Gated (auto-approve). ~133 TB full; use --max-gb and include filters, e.g. camera/ only."
+
+  - id: nvidia_physicalai_nurec
+    name: NVIDIA PhysicalAI-Autonomous-Vehicles-NuRec (reconstructed scenes)
+    method: hf
+    repo: nvidia/PhysicalAI-Autonomous-Vehicles-NuRec
+    target: nvidia_physicalai_nurec
+    size_gb: 17930
+    license: NVIDIA Autonomous Vehicles NuRec Dataset License
+    licence_use: check
+    homepage: https://huggingface.co/datasets/nvidia/PhysicalAI-Autonomous-Vehicles-NuRec
+    optional: true
+
+  - id: nvidia_physicalai_halos
+    name: NVIDIA PhysicalAI-Autonomous-Vehicles-Halos-Scenario-Transfer
+    method: hf
+    repo: nvidia/PhysicalAI-Autonomous-Vehicles-Halos-Scenario-Transfer
+    target: nvidia_physicalai_halos
+    size_gb: 652
+    license: NVIDIA Evaluation Dataset License
+    licence_use: check
+    homepage: https://huggingface.co/datasets/nvidia/PhysicalAI-Autonomous-Vehicles-Halos-Scenario-Transfer
+    optional: true
+
+  - id: nvidia_cosmos_transfer1_av_sample
+    name: NVIDIA Cosmos-Transfer1 sample AV data
+    method: hf
+    repo: nvidia/Cosmos-Transfer1-7B-Sample-AV-Data-Example
+    target: nvidia_cosmos_transfer1_av_sample
+    size_gb: 8
+    license: CC BY 4.0
+    licence_use: commercial_ok
+    homepage: https://huggingface.co/datasets/nvidia/Cosmos-Transfer1-7B-Sample-AV-Data-Example
+    optional: true
+
+  - id: nvidia_cosmos_drive_dreams
+    name: NVIDIA PhysicalAI Cosmos-Drive-Dreams (synthetic multi-view driving, HD maps)
+    method: hf
+    repo: nvidia/PhysicalAI-Autonomous-Vehicle-Cosmos-Drive-Dreams
+    target: nvidia_cosmos_drive_dreams
+    size_gb: 2870
+    license: CC BY 4.0
+    licence_use: commercial_ok
+    homepage: https://huggingface.co/datasets/nvidia/PhysicalAI-Autonomous-Vehicle-Cosmos-Drive-Dreams
+    optional: true
+
+  - id: nvidia_worldmodel_synthetic_av
+    name: NVIDIA PhysicalAI WorldModel Synthetic Autonomous Driving Scenarios
+    method: hf
+    repo: nvidia/PhysicalAI-WorldModel-Synthetic-Autonomous-Driving-Scenarios
+    target: nvidia_worldmodel_synthetic_av
+    size_gb: 8245
+    license: OpenMDW 1.1
+    licence_use: commercial_ok
+    homepage: https://huggingface.co/datasets/nvidia/PhysicalAI-WorldModel-Synthetic-Autonomous-Driving-Scenarios
+    optional: true
+
+  # ---------------------------------------------------------------- YouTube driving video
+  - id: opendv_youtube
+    name: OpenDV-YouTube (1,700+ h of YouTube driving video; list + language annotations + videos)
+    method: opendv
+    sheet_csv: https://docs.google.com/spreadsheets/d/1bHWWP_VXeEe5UzIG-QgKFBdH7mNlSC4GFSJkEhFnt2I/export?format=csv
+    language_repo: OpenDriveLab/OpenDV-YouTube-Language
+    max_height: 720
+    target: opendv_youtube
+    size_gb: 2500
+    license: video list Apache-2.0; videos under YouTube Terms of Service; language annotations CC BY-NC-SA 4.0
+    licence_use: noncommercial
+    homepage: https://github.com/OpenDriveLab/DriveAGI/tree/main/opendv
+    notes: "Videos are fetched with yt-dlp, one mp4 per VideoID; already-downloaded videos are skipped; unavailable videos are logged to unavailable.txt. Use --youtube-limit N or --opendv-mini."
+
+  - id: youtube_driving_4k
+    name: jrguo/Youtube-Driving (4K driving videos re-hosted on HF)
+    method: hf
+    repo: jrguo/Youtube-Driving
+    target: youtube_driving_4k
+    size_gb: 256
+    license: not stated (YouTube source videos)
+    licence_use: check
+    homepage: https://huggingface.co/datasets/jrguo/Youtube-Driving
+    optional: true
+
+  - id: drivingdojo
+    name: DrivingDojo (driving videos with actions; + Extra1-5)
+    method: hf
+    repo: Yuqi1997/DrivingDojo
+    extra_repos: [Yuqi1997/DrivingDojo-Extra1, Yuqi1997/DrivingDojo-Extra2, Yuqi1997/DrivingDojo-Extra3, Yuqi1997/DrivingDojo-Extra4, Yuqi1997/DrivingDojo-Extra5]
+    target: drivingdojo
+    size_gb: 283
+    license: Apache-2.0 (main), CC BY-NC-SA 4.0 (extras)
+    licence_use: check
+    homepage: https://huggingface.co/datasets/Yuqi1997/DrivingDojo
+    optional: true
+
+  # ---------------------------------------------------------------- Argoverse / Motional
+  - id: argoverse2
+    name: Argoverse 2 sensor + motion forecasting + TbV (tar archives)
+    method: s3
+    bucket_url: https://argoverse.s3.amazonaws.com
+    prefix: datasets/av2/tars/
+    strip_prefix: datasets/av2/tars/
+    sample: {prefix: "datasets/av2/sensor/val/02678d04-cc9f-3148-9f95-1ba66347dff9/annotations.feather", single: true}
+    target: argoverse2
+    size_gb: 2069
+    license: CC BY-NC-SA 4.0
+    licence_use: noncommercial
+    homepage: https://www.argoverse.org/av2.html
+    notes: "Public bucket; `s5cmd --no-sign-request cp 's3://argoverse/datasets/av2/tars/*'` fetches the same files."
+
+  - id: nuscenes
+    name: nuScenes full (v1.0 trainval blobs + metadata)
+    method: nuscenes
+    files:
+      v1.0-trainval_meta.tgz: 537d3954ec34e5bcb89a35d4f6fb0d4a
+      v1.0-trainval01_blobs.tgz: cbf32d2ea6996fc599b32f724e7ce8f2
+      v1.0-trainval02_blobs.tgz: aeecea4878ec3831d316b382bb2f72da
+      v1.0-trainval03_blobs.tgz: 595c29528351060f94c935e3aaf7b995
+      v1.0-trainval04_blobs.tgz: b55eae9b4aa786b478858a3fc92fb72d
+      v1.0-trainval05_blobs.tgz: 1c815ed607a11be7446dcd4ba0e71ed0
+      v1.0-trainval06_blobs.tgz: 7273eeea36e712be290472859063a678
+      v1.0-trainval07_blobs.tgz: 46674d2b2b852b7a857d2c9a87fc755f
+      v1.0-trainval08_blobs.tgz: 37524bd4edee2ab99678909334313adf
+      v1.0-trainval09_blobs.tgz: a7fcd6d9c0934e4052005aa0b84615c0
+      v1.0-trainval10_blobs.tgz: 31e795f2c13f62533c727119b822d739
+      v1.0-test_meta.tgz: b0263f5c41b780a5a10ede2da99539eb
+      v1.0-test_blobs.tgz: e065445b6019ecc15c70ad9d99c47b33
+    fallback_hf_repo: data-loader/nuScenes_raw_data
+    public_mini: https://www.nuscenes.org/data/v1.0-mini.tgz
+    target: nuscenes
+    size_gb: 350
+    license: CC BY-NC-SA 4.0
+    licence_use: noncommercial
+    homepage: https://www.nuscenes.org/nuscenes
+    notes: "Official API needs NUSCENES_USER / NUSCENES_PASS. Without them the public HF mirror data-loader/nuScenes_raw_data (trainval blobs + meta) is used. v1.0-mini is public."
+
+  - id: nuplan
+    name: nuPlan v1.1 (databases, maps; sensor blobs optional)
+    method: s3
+    bucket_url: https://motional-nuplan.s3.ap-northeast-1.amazonaws.com
+    prefix: public/nuplan-v1.1/
+    strip_prefix: public/nuplan-v1.1/
+    exclude: ["sensor_blobs/*", "nuplan-maps-v1.0.zip"]
+    target: nuplan
+    size_gb: 1221
+    license: CC BY-NC-SA 4.0 (nuPlan licence)
+    licence_use: noncommercial
+    homepage: https://www.nuscenes.org/nuplan
+    notes: "Public AWS Open Data bucket. Sensor blobs add ~19 TB; remove the exclude to fetch them."
+
+  - id: nuplan_sensor_blobs
+    name: nuPlan v1.1 camera/LiDAR sensor blobs
+    method: s3
+    bucket_url: https://motional-nuplan.s3.ap-northeast-1.amazonaws.com
+    prefix: public/nuplan-v1.1/sensor_blobs/
+    strip_prefix: public/nuplan-v1.1/
+    target: nuplan
+    size_gb: 19061
+    license: CC BY-NC-SA 4.0 (nuPlan licence)
+    licence_use: noncommercial
+    homepage: https://www.nuscenes.org/nuplan
+    optional: true
+
+  # ---------------------------------------------------------------- Waymo
+  - id: waymo_open
+    name: Waymo Open Dataset (perception v1.4.3, motion v1.3.0, end-to-end camera)
+    method: waymo
+    buckets:
+      - gs://waymo_open_dataset_v_1_4_3
+      - gs://waymo_open_dataset_motion_v_1_3_0
+      - gs://waymo_open_dataset_end_to_end_camera_v_1_0_0
+    fallback_hf_repos: [AnnaZhang/waymo_open_dataset_v_1_4_3, AnnaZhang/waymo_open_dataset_motion_v_1_3_0, syp115/waymo_e2e]
+    target: waymo_open
+    size_gb: 6000
+    license: Waymo Dataset License (non-commercial)
+    licence_use: noncommercial
+    homepage: https://waymo.com/open/
+    notes: "Official gs:// buckets need a Google account that signed in at waymo.com/open and accepted the terms (gcloud auth login). Without gsutil credentials the public HF mirrors are used."
+
+  # ---------------------------------------------------------------- BDD100K / Lyft via Kaggle
+  - id: bdd100k_kaggle_solesensei
+    name: BDD100K images + labels (Kaggle mirror solesensei/solesensei_bdd100k)
+    method: kaggle
+    kaggle_dataset: solesensei/solesensei_bdd100k
+    archive: true
+    sample: {file: "bdd100k/bdd100k/images/100k/test/cb2fe290-8786cd14.jpg"}
+    target: bdd100k/solesensei
+    size_gb: 8.2
+    license: BSD 3-Clause (BDD100K)
+    licence_use: commercial_ok
+    homepage: https://www.kaggle.com/datasets/solesensei/solesensei_bdd100k
+
+  - id: bdd100k_kaggle_marquis03
+    name: BDD100K images (Kaggle mirror marquis03/bdd100k)
+    method: kaggle
+    kaggle_dataset: marquis03/bdd100k
+    archive: true
+    sample: {file: "test/cabc30fc-e7726578.jpg"}
+    target: bdd100k/marquis03
+    size_gb: 5.8
+    license: BSD 3-Clause (BDD100K); Kaggle listing says Apache 2.0
+    licence_use: commercial_ok
+    homepage: https://www.kaggle.com/datasets/marquis03/bdd100k
+
+  - id: bdd100k_videos_hf
+    name: BDD100K 100k driving videos (HF mirror linxxx3/bdd100k_videos, split zip)
+    method: hf
+    repo: linxxx3/bdd100k_videos
+    target: bdd100k/videos_hf
+    size_gb: 1969
+    license: BSD 3-Clause (BDD100K)
+    licence_use: commercial_ok
+    homepage: https://huggingface.co/datasets/linxxx3/bdd100k_videos
+    optional: true
+
+  - id: bdd100k_hf_images
+    name: BDD100K images (HF mirror dronefreak/BDD100K)
+    method: hf
+    repo: dronefreak/BDD100K
+    target: bdd100k/hf_images
+    size_gb: 6
+    license: BSD 3-Clause (BDD100K)
+    licence_use: commercial_ok
+    homepage: https://huggingface.co/datasets/dronefreak/BDD100K
+    optional: true
+
+  - id: lyft_kaggle
+    name: Lyft Level 5 Prediction full training set (Kaggle philculliton/lyft-full-training-set)
+    method: kaggle
+    kaggle_dataset: philculliton/lyft-full-training-set
+    archive: true
+    target: lyft
+    size_gb: 77
+    license: CC BY-NC-SA 4.0
+    licence_use: noncommercial
+    homepage: https://www.kaggle.com/datasets/philculliton/lyft-full-training-set
+
+  # ---------------------------------------------------------------- Mapillary
+  - id: mapillary_vistas
+    name: Mapillary Vistas (street-scene segmentation)
+    method: hf
+    repo: Vrjb/Mapillary
+    target: mapillary_vistas
+    size_gb: 29
+    license: CC BY-NC-SA (research edition); HF mirror lists Apache-2.0
+    licence_use: noncommercial
+    homepage: https://www.mapillary.com/dataset/vistas
+    notes: "Official site requires login (MAPILLARY account) and a download request. Public HF mirror Vrjb/Mapillary (Mapillary.zip, 29 GB) is used instead. Gated mirror: candylion/mapillary-vistas-v2."
+
+  - id: mapillary_mtsd
+    name: Mapillary Traffic Sign Dataset (MTSD)
+    method: hf
+    repo: ThankGod/mapillary_traffic_sign_dataset
+    target: mapillary_mtsd
+    size_gb: 28
+    license: CC BY-NC-SA (Mapillary research datasets)
+    licence_use: noncommercial
+    homepage: https://www.mapillary.com/dataset/trafficsign
+    notes: "Official site requires login and a download request; public HF mirror used instead."
+
+  # ---------------------------------------------------------------- KITTI / Cityscapes / signs
+  - id: kitti
+    name: KITTI (object, road, semantics, tracking, odometry, depth, raw synced drives)
+    method: s3
+    bucket_url: https://s3.eu-central-1.amazonaws.com/avg-kitti
+    prefix: ""
+    strip_prefix: ""
+    include: ["data_object_*.zip", "data_road*.zip", "data_semantics.zip", "data_tracking_*.zip", "data_odometry_*.zip", "data_depth_*.zip", "raw_data/*/*_sync.zip", "raw_data/*_calib.zip", "devkit_*.zip"]
+    exclude: ["*_det_2_lsvm.zip", "*_det_2_regionlets.zip"]
+    target: kitti
+    size_gb: 180
+    license: CC BY-NC-SA 3.0
+    licence_use: noncommercial
+    homepage: https://www.cvlibs.net/datasets/kitti/
+    notes: "Public S3 mirror of the KITTI files (the cvlibs site itself asks for a login). KITTI_USER/KITTI_PASS are not needed."
+
+  - id: cityscapes
+    name: Cityscapes (leftImg8bit + gtFine + gtCoarse)
+    method: cityscapes
+    packages: [leftImg8bit_trainvaltest.zip, gtFine_trainvaltest.zip, leftImg8bit_trainextra.zip, gtCoarse.zip]
+    target: cityscapes
+    size_gb: 325
+    license: Cityscapes license (non-commercial)
+    licence_use: noncommercial
+    homepage: https://www.cityscapes-dataset.com/
+    notes: "Needs CITYSCAPES_USER / CITYSCAPES_PASS and an account approved by the Cityscapes admins."
+
+  - id: gtsrb
+    name: GTSRB German Traffic Sign Recognition Benchmark
+    method: http
+    files:
+      - url: https://sid.erda.dk/public/archives/daaeac0d7ce1152aea9b61d9f1e19370/GTSRB_Final_Training_Images.zip
+      - url: https://sid.erda.dk/public/archives/daaeac0d7ce1152aea9b61d9f1e19370/GTSRB_Final_Test_Images.zip
+      - url: https://sid.erda.dk/public/archives/daaeac0d7ce1152aea9b61d9f1e19370/GTSRB_Final_Test_GT.zip
+    target: gtsrb
+    size_gb: 0.37
+    license: CC0 (Institut fuer Neuroinformatik, Ruhr-Universitaet Bochum)
+    licence_use: commercial_ok
+    homepage: https://benchmark.ini.rub.de/gtsrb_news.html
+
+  - id: gtsdb_hf
+    name: German traffic sign detection (HF keremberke/german-traffic-sign-detection)
+    method: hf
+    repo: keremberke/german-traffic-sign-detection
+    target: gtsdb_hf
+    size_gb: 0.6
+    license: see repo
+    licence_use: check
+    homepage: https://huggingface.co/datasets/keremberke/german-traffic-sign-detection
+    optional: true
+
+  # ---------------------------------------------------------------- other large public sets
+  - id: once
+    name: ONCE (Huawei, 1M LiDAR scenes, 7 cameras, 144 h)
+    method: gdrive
+    folders:
+      - 14cI2vleBokHEtSLjZAgzmjL1cFOkoYwD
+      - 1gUCYhCFIEuRePMIRzzRQGTY1L0XmbsUq
+      - 1E85-kPxCatAUGx-EvnNJJpnJ7pfxqmPH
+      - 1RtrDhhI6-zLEexW5fVWm3mJLwaSe56en
+      - 1MgSsa5lHsVFLM6qICf5kvmg-cxIqrRif
+      - 1zYgxnU5NBoAWz9TvMgfapKkZ2YhTtyl7
+      - 1JetPb_IWD8IJ1-YK0XZ_7KGngwYco-EM
+      - 1th2igCde-3apihpxILCZkhCfWgqgh6FT
+      - 1hd8L36qNuh_7hI0yb_xjt9yYqBVXlMyx
+      - 136kzKQG3lUwR3MyUUWEswPVaY56avWgh
+      - 15phWhQy5QvhECHjzdM881RBfRBLYqvNb
+      - 1gxxkM-K7lA2unT5cVQnZ1UxSOOshatZQ
+      - 1pi3fyHJJbkxLk7ONfvKH4ptUlW32o5vM
+      - 1uvBIGFhBgSoQOoVOt_wa2v1R0wSzmJZ0
+      - 1JjOggKQO5zrEapBTx13cE79A_PzSeQzN
+      - 1dEqJ_suuYbB2vbSwO8Kw__rNBBKfJ5qJ
+      - 1qgiTZwV9XIa_UUodSuL17QWkpFfgn9-l
+      - 1-V4UN3WyahQZ7K12i0SWTlYlv1Xh5eEB
+      - 1Bta7R4dex-wI4iWoLZlE4M2faV7ZskTV
+      - 1l-Jjk3J1ogE8_BWbpxnDc9KFFcbLEmXS
+      - 1t_Ea2IGSwIS3HZ3UWcCz_9PLUgdw3_Y6
+      - 1HphPhWZt9OKUdiTgd-G1Wzo8S8TZm7nm
+      - 19hCy7N7n2YIM_P-K0e5hKCv9-L0G8BRJ
+      - 1jCXmeddekH3ynF7IRLIe2DYXVZUcUhbw
+      - 1pD7ayCIkPLpNaK2SyEHUNxp6026z6a0k
+      - 1zKTUWJ6n8BA9wvLneDmO-Q14vw6xWMCj
+      - 14FoWbvDmwHeCKfYMNtOlIbNdoBogIrSZ
+      - 14LKOfIcW-pKfypU1Cjz8If9L7K7tPYoY
+      - 1xt3i5zFJvTGqhPYcQgndav2WNO-qYmZC
+      - 15nxLHdAuOgyYkh21MtYAuyYYAI3d5xRu
+      - 1eVO5YynrxCBptqARb6xfh-IUOVIfR7Hb
+      - 1Ygr8O3MRIBtHSorIqXK-JSuBQtQVxonw
+    target: once
+    size_gb: 1000
+    license: ONCE terms (CC BY-NC-SA 4.0)
+    licence_use: noncommercial
+    homepage: https://once-for-auto-driving.github.io/download.html
+
+  - id: zod
+    name: Zenseact Open Dataset (frames, sequences, drives; 14 European countries)
+    method: torrent
+    torrents:
+      - https://academictorrents.com/download/329ae74426e067ef06b82241b5906400ca3caf03.torrent
+      - https://academictorrents.com/download/95ece9c22470c4f7df51a82bcc3407cc038419be.torrent
+      - https://academictorrents.com/download/a05ab2e524dc38c1498fcc9fb621329cc97e3837.torrent
+    target: zod
+    size_gb: 8945
+    license: CC BY-SA 4.0
+    licence_use: commercial_ok
+    homepage: https://zod.zenseact.com/download/
+    optional: true
+    notes: "Academic Torrents copies; needs aria2c. Dropbox copy needs an access request by email."
+
+  - id: zod_mini_hf
+    name: ZOD mini 2D road scenes (HF mirror)
+    method: hf
+    repo: 8bits-ai/ZOD-Mini-2D-Road-Scenes
+    target: zod_mini_hf
+    size_gb: 30
+    license: CC BY-SA 4.0
+    licence_use: commercial_ok
+    homepage: https://huggingface.co/datasets/8bits-ai/ZOD-Mini-2D-Road-Scenes
+    optional: true
+
+  - id: pandaset
+    name: PandaSet (Hesai/Scale, 6 cameras + 2 LiDARs)
+    method: hf
+    repo: georghess/pandaset
+    target: pandaset
+    size_gb: 44.5
+    license: CC BY 4.0
+    licence_use: commercial_ok
+    homepage: https://pandaset.org/
+    notes: "Public HF mirror of pandaset.zip; the official site asks for a sign-up form."
+
+  - id: a2d2
+    name: Audi A2D2 (6 cameras, 5 LiDARs, tar archives)
+    method: s3
+    bucket_url: https://aev-autonomous-driving-dataset.s3.eu-central-1.amazonaws.com
+    prefix: ""
+    strip_prefix: ""
+    target: a2d2
+    size_gb: 2486
+    license: CC BY-ND 4.0
+    licence_use: commercial_ok
+    homepage: https://a2d2-dataset.github.io/
+    optional: true
+
+  - id: japan_open_driving_sample
+    name: Turing Motors Japan Open Driving Dataset (sample)
+    method: hf
+    repo: turing-motors/Japan-Open-Driving-Dataset-Sample
+    target: japan_open_driving_sample
+    size_gb: 28
+    license: CC (see repo)
+    licence_use: check
+    homepage: https://huggingface.co/datasets/turing-motors/Japan-Open-Driving-Dataset-Sample
+    optional: true
+
+  - id: uk_road_dashcam
+    name: UK road dashcam (front + rear cameras)
+    method: hf
+    repo: aap9002/UK-Road-DashCam
+    target: uk_road_dashcam
+    size_gb: 175
+    license: MIT
+    licence_use: commercial_ok
+    homepage: https://huggingface.co/datasets/aap9002/UK-Road-DashCam
+    optional: true
+
+  - id: roadwork
+    name: ROADWork road-work zones dataset
+    method: hf
+    repo: anuragxel/roadwork-dataset
+    target: roadwork
+    size_gb: 127
+    license: see repo
+    licence_use: check
+    homepage: https://huggingface.co/datasets/anuragxel/roadwork-dataset
+    optional: true
+
+  - id: virtual_kitti2
+    name: Virtual KITTI 2 (synthetic, weather/lighting variants)
+    method: hf
+    repo: nhatchung/Virtual_KITTI2
+    target: virtual_kitti2
+    size_gb: 78
+    license: CC BY-NC-SA 3.0
+    licence_use: noncommercial
+    homepage: https://europe.naverlabs.com/research/computer-vision/proxy-virtual-worlds-vkitti-2/
+    optional: true
+
+  - id: natix_multi_camera
+    name: NATIX multi-camera driving dataset (sample)
+    method: hf
+    repo: natix-network-org/natix-multi-camera-driving-dataset
+    target: natix_multi_camera
+    size_gb: 4.8
+    license: NATIX Data Rail non-commercial license
+    licence_use: noncommercial
+    homepage: https://huggingface.co/datasets/natix-network-org/natix-multi-camera-driving-dataset
+    optional: true
+
+  - id: roaddata_events
+    name: RoadData.AI real driving events and scenarios (sample)
+    method: hf
+    repo: roaddata-ai/real-driving-events-and-scenarios
+    target: roaddata_events
+    size_gb: 0.2
+    license: RoadData.AI sample evaluation licence
+    licence_use: check
+    homepage: https://huggingface.co/datasets/roaddata-ai/real-driving-events-and-scenarios
+    optional: true

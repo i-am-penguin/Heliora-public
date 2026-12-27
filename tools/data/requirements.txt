@@ -1,0 +1,6 @@
+# Heliora dataset downloader
+requests>=2.31
+pyyaml>=6.0
+huggingface_hub>=0.24   # optional: used for auth_check when installed
+gdown>=5.0              # ONCE (Google Drive)
+yt-dlp>=2024.1          # OpenDV-YouTube videos

@@ -229,3 +229,23 @@ PYTHONPATH=. python -m training.export \
 - **Offline teacher labeling with Alpamayo-R1-10B (4-bit on RTX 3090, 1 Hz keyframes = ~12k frames):** ~1.5–3 hours.
 - **Student policy distillation/fine-tuning (30 epochs, batch 256, bf16 AMP, ~2–4 GB VRAM):** ~3–8 minutes per chunk (~30–60 min across all 10 chunks of comma2k19).
 - **Held-out eval + ONNX export:** ~2–5 minutes.
+
+---
+
+## Public driving-data downloader (`tools/data/`)
+
+`tools/data/download_all.py` downloads every public driving dataset in
+`tools/data/datasets.yaml` (comma2k19, commaVQ, NVIDIA PhysicalAI-AV, OpenDV-YouTube via
+yt-dlp, Argoverse 2, nuScenes, nuPlan, Waymo, BDD100K and Lyft via Kaggle, Mapillary Vistas
+and MTSD, KITTI, Cityscapes, GTSRB, ONCE, ZOD, PandaSet, A2D2 and more) with no manual steps.
+Downloads resume after interruptions and are checksum-verified where the source publishes a checksum.
+
+```bash
+python tools/data/download_all.py --dry-run --include-optional   # plan and access check
+python tools/data/download_all.py --only comma2k19,commavq --max-gb 150
+```
+
+On the Windows RTX 3090 PC use `.\tools\data\download_all.ps1` with the same flags.
+Credentials come from `HF_TOKEN` / `~/.cache/huggingface/token`, `~/.kaggle/kaggle.json`,
+and optionally `NUSCENES_USER`/`NUSCENES_PASS` and `CITYSCAPES_USER`/`CITYSCAPES_PASS`.
+Details: [`tools/data/README.md`](../tools/data/README.md).
