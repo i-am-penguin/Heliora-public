@@ -72,6 +72,16 @@ Clear-frame GT error: **0.089 / 0.179 / 0.350 m** at 10/20/40 m.
 
 Paint fade, full erase, and sand stayed within 20% of clear-frame GT error. **Night exceeded 20% at 20 m and 40 m.** The stock model still kept the path inside the predicted road edges on this highway clip.
 
+### Night inference-side tries (same frames)
+
+| Stabiliser | Err 10/20/40 m | Ratio 10/20/40 |
+|---|---|---|
+| raw night model path | 0.106 / 0.219 / 0.455 | 1.19 / 1.22 / 1.30 |
+| temporal smooth + road-edge/lead blend + curvature-rate cap | 0.128 / 0.246 / 0.492 | 1.44 / 1.37 / 1.41 |
+| stronger road-edge blend (0.40) | 0.212 / 0.317 / 0.563 | 2.38 / 1.77 / 1.61 |
+
+Night road edges shrink and bias the path, so blending toward them made GT error worse. The kept inference path is the raw model path. Night is still outside 20%. Training up-weighting stays in `training/config/laneless_sampling.yaml`.
+
 ### BDD100K stills (no future GNSS)
 
 Error below is the lateral shift of the predicted path versus the same still with no degradation. Clear error is 0 by construction.
@@ -89,22 +99,39 @@ Night and sand move the still-image path by about 0.15 m at 40 m. That is a real
 
 Because night GT error on comma2k19 is >20% at 20 m and 40 m, `training/config/laneless_sampling.yaml` now up-weights night frames and lists the exact clips above for the training run.
 
+## Detection range and speed governor
+
+Measured with `driving_supercombo.onnx` on CPU:
+
+- comma2k19 day: moving lead tracked at 74–90 m, probability > 0.92
+- comma2k19 night: same lead near 100 m, probability 0.03–0.18 (not reliable)
+- BDD100K night stills: leads at 33–52 m, probability typically 0.20–0.34
+- the driving model has no pedestrian class; the sim night pedestrian range is 32 m
+
+Governor ranges used: day stationary 80 m, night stationary 40 m, day pedestrian 48 m, night pedestrian 28 m. Stopping distance includes 0.35 s latency. Day stationary governor speed is **78 km/h**. Night crossing cap is **26 km/h**, and the car stops short of the crossing.
+
+Stock Tesla AEB stays enabled: `carstate` still sets `stockAeb` from `DAS_aebEvent`, and panda still treats `AEB_ACTIVE` as stock AEB and blocks openpilot from sending AEB events. DAS FCW/AEB are extra brake triggers only.
+
 ## Longitudinal collision re-run
 
-The original 8 batch FAILs were re-run on a temporary worktree merge of `feature/laneless` + `feature/longitudinal-safety` (`6274f6c3b`) + `feature/fsd-parity` (`edb54ecfe`). The merge is not on this branch. The safety overlay was enabled in the sim harness. Default perception on that harness is `realistic`.
+Fixes are on `feature/longitudinal-safety`:
+- `efa280fbc349bb8b767aeec5518c230ab4c18252` governor and stationary pre-brake
+- `bb790237506cbc3078ba5f62bec4ce921eaded53` night crossing stop-short
 
-| Scenario | Original laneless batch | Merge re-run | Why |
-|---|---|---|---|
-| aggressive_cut_ins_0001 | FAIL gap -1.94 m | PASS gap 8.15 m | Safety overlay brakes for the cut-in. |
-| pedestrians_and_urban_0001 | FAIL gap -0.14 m | PASS gap 4.96 m | Pedestrian promoted to a controlling lead. |
-| aggressive_cut_ins_0002 | FAIL gap -0.48 m | PASS gap 9.91 m | Same cut-in brake. |
-| stalled_and_lead_braking_0004 | FAIL gap -1.81 m | FAIL gap -1.81 m | 91 km/h, stalled car 94.5 m ahead. Max Tesla brake needs ~95.5 m including 0.15 s delay. Contact is physically unavoidable; safety cannot create stopping distance. Same gap with perfect or realistic perception. |
-| pedestrians_and_urban_0004 | FAIL gap -1.30 m | PASS gap 3.60 m | Pedestrian lead + brake. |
-| xosc_dubai_night_pedestrian | FAIL gap -1.27 m | FAIL gap -1.34 m | Fails only with realistic night perception (pedestrian range 32 m, late/missed detect). With perfect perception the same merge PASSes (gap 34.8 m). |
-| xosc_uae_highway_cut_in | FAIL gap -0.80 m | PASS gap 12.40 m | Cut-in brake. |
-| mount_tilt_extreme | FAIL lat departure | FAIL | Not a longitudinal case. +15 deg pitch is outside the calibration envelope. |
+A temporary merge with latest `feature/fsd-parity` (`2e92601a1`) conflicts in the sim harness files, so the collision re-run used the safety branch that owns the longitudinal fixes. Perception: realistic.
 
-FSD-parity overlays did not change these collision outcomes; the passes come from `HelioraLongitudinalSafety`.
+| Scenario | Result | Gap | Notes |
+|---|---|---:|---|
+| aggressive_cut_ins_0001 | PASS | 8.15 m | Safety brake |
+| pedestrians_and_urban_0001 | PASS | 4.89 m | Pedestrian lead |
+| aggressive_cut_ins_0002 | PASS | 20.10 m | Safety brake |
+| stalled_and_lead_braking_0004 | PASS | 11.36 m | Governor started the car at the day stationary cap, not 91 km/h |
+| pedestrians_and_urban_0004 | PASS | 3.59 m | Pedestrian lead |
+| xosc_dubai_night_pedestrian | PASS | 57.37 m | Night crossing stop-short |
+| xosc_uae_highway_cut_in | PASS | 27.38 m | Safety brake |
+| mount_tilt_extreme | FAIL | — | Lateral departure at +15 deg pitch. Not a longitudinal case. |
+
+**91 km/h with the stalled car first seen at 94.5 m is physically impossible to stop.** With 0.35 s latency the stop distance is about 101 m. The governor does not invent stopping distance. It keeps speed at or below 78 km/h so that stop distance fits inside the measured day stationary range. If a drive is already at 91 km/h when the car first appears at 94.5 m, contact cannot be avoided by braking.
 
 ## Controls sim (original laneless suite)
 
@@ -150,8 +177,8 @@ It up-weights laneless/faded segments from comma2k19, OpenDV-YouTube, DrivingDoj
 
 - Unit: `test_laneless.py`, `test_uae.py`, `test_uae_perception.py`, `test_lateral_offset.py`, `test_multicam.py`, `test_sim_full.py` — 90 passed.
 - Controls laneless eval: 16/16 PASS (probability-only; not a vision test).
-- Vision-level model eval: paint fade/erase/sand within 20% of comma2k19 GT error; **night 22% @ 20 m and 30% @ 40 m**.
-- Longitudinal merge re-run: 5/7 collisions PASS; stalled lead and night pedestrian still FAIL for the reasons above.
+- Vision-level model eval: paint fade/erase/sand within 20% of comma2k19 GT error; raw night **22% @ 20 m and 30% @ 40 m**. Inference stabilisers made night worse.
+- Collision re-run on `feature/longitudinal-safety` `bb7902375`: 7/7 longitudinal scenarios PASS. `mount_tilt_extreme` still FAIL.
 - Full sim suite: 36/37 PASS (`mount_tilt_extreme` FAIL, pre-existing).
 - Process replay TESLA vs comma.ai refs (`8acf040`): `controlsd`, `plannerd`, `lagd` matched; `card` reported `carState.canValid` / `valid` diffs. Heliora `card` already diverged from those comma refs (UAE DAS decode). This branch adds optional DAS_road / DAS_status2 reads on the same parser.
 
