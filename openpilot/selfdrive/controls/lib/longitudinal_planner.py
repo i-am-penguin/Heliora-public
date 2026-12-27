@@ -15,6 +15,8 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDX
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
+from openpilot.common.params import Params
+from openpilot.selfdrive.heliora.uae import apply_speed_limit_cap
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -40,6 +42,15 @@ class LongitudinalPlanner:
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
 
+    # Heliora UAE (speed-affecting options default OFF)
+    self.params = Params()
+    self.uae_sl_control = False
+    self.uae_sl_offset_kph = 0
+    self.uae_curve_slowdown = False
+    self.uae_speed_limit_kph = 0.0
+    self.uae_params_frame = 0
+    self.update_uae_params()
+
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
     self.output_a_target = init_a
@@ -49,10 +60,31 @@ class LongitudinalPlanner:
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
 
+  def update_uae_params(self):
+    try:
+      uae = self.params.get_bool("HelioraUAE")
+      self.uae_sl_control = uae and self.params.get_bool("HelioraUAESpeedLimitControl") and self.CP.openpilotLongitudinalControl
+      self.uae_curve_slowdown = uae and self.params.get_bool("HelioraUAECurveSlowdown") and self.CP.openpilotLongitudinalControl
+      offset = self.params.get("HelioraUAESpeedLimitOffsetKph", return_default=True)
+      self.uae_sl_offset_kph = int(offset) if offset is not None else 0
+      limit = self.params.get("HelioraUAESpeedLimitKph", return_default=True)
+      self.uae_speed_limit_kph = float(limit) if limit is not None else 0.0
+    except Exception:
+      cloudlog.exception("Heliora UAE: failed to read params")
+      self.uae_sl_control = False
+      self.uae_curve_slowdown = False
+
   def update(self, sm):
+    # refresh UAE params/limit about twice per second
+    self.uae_params_frame += 1
+    if self.uae_params_frame % 10 == 1:
+      self.update_uae_params()
+
     v_ego = sm['carState'].vEgo
     personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
+    # Heliora UAE: optional cap at posted speed limit + user offset (default offset 0)
+    v_cruise_kph = apply_speed_limit_cap(v_cruise_kph, self.uae_speed_limit_kph, self.uae_sl_offset_kph, self.uae_sl_control)
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
     a_cruise_min = A_CRUISE_MIN
     if sm['controlsState'].forceDecel:
@@ -104,7 +136,7 @@ class LongitudinalPlanner:
     output_a_target_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                               action_t=action_t)
     output_should_stop_mpc = should_stop(v_ego, output_a_target_mpc)
-    curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll)
+    curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll, conservative=self.uae_curve_slowdown)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 

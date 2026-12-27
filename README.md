@@ -7,8 +7,29 @@ Private fork of [commaai/openpilot](https://github.com/commaai/openpilot) `maste
 1. Car recognition fix — **done**. Adds the steering (EPS) firmware `TeMYG4_Main_0.0.0 (92),Y4OC003.11.2` of the 2026 Model Y to the Model Y fingerprint list, so the car is no longer detected as MOCK ([commaai/opendbc#4219](https://github.com/commaai/opendbc/pull/4219)).
 2. Lateral offset setting to compensate for a mount that is off-centre or rotated sideways.
 3. Adjacent-vehicle lateral buffer: gently move away from a vehicle that is too close in the next lane, using Tesla blind-spot signals, then return to lane centre.
-4. UAE localisation: speed limits from the car's CAN messages, UAE signs and road conventions.
+4. UAE localisation — **implemented on `feature/uae`** (not yet merged, not tested on the car). Details below.
 5. Simulator plus fine-tuning of the driving model on an RTX 3090.
+
+
+### UAE localisation (`feature/uae`)
+
+All items sit behind `HelioraUAE` (default ON). Anything that changes speed is OFF by default and has its own param.
+
+| Param | Type | Default | Effect |
+|---|---|---|---|
+| `HelioraUAE` | bool | `1` | Master switch for the passive UAE items: speed-limit sign on the driving screen and the keep-right hint. |
+| `HelioraUAESpeedLimitKph` | int | `0` | Runtime value written by `card`: the speed limit the Tesla reports, in km/h (`0` = unknown). Cleared on manager start. |
+| `HelioraUAESpeedLimitControl` | bool | `0` | Caps openpilot's cruise target at the posted limit + offset. Only acts when openpilot longitudinal control (alpha longitudinal) is enabled; with the car's own ACC, openpilot cannot change speed. |
+| `HelioraUAESpeedLimitOffsetKph` | int | `0` | Offset added to the limit for that cap, clamped to [-20, 20]. Default 0 means never above the posted limit. |
+| `HelioraUAECurveSlowdown` | bool | `0` | Conservative curve / roundabout slow-down: CurveSpeed lateral-accel threshold 2.8 -> 2.3 m/s², lookahead 6 -> 7 s. Only acts with openpilot longitudinal control. |
+| `IsMetric` | bool | now `1` | km/h by default (was mph). |
+
+- Speed limit source: `DAS_status` (0x39B) on the autopilot party bus, signals `DAS_fusedSpeedLimit` (map + vision) with fallback to `DAS_visionOnlySpeedLimit`; units from `DI_state.DI_speedUnits`. Held for 3 s across brief dropouts.
+- Keep-right hint (display only, never a lane change): posted limit >= 100 km/h, a lane detected to the right (model lane lines / road edge), speed more than 20 km/h below the limit, no blinker, for 4 s.
+- Following distance unchanged: openpilot's relaxed and standard personalities use the same 1.45 s gap.
+- Right-hand traffic: UAE drives on the right and the Model Y is left-hand drive; openpilot's `IsRhdDetected` is about the steering-wheel side and stays false.
+- Set a param over SSH, e.g. `echo -n 1 > /data/params/d/HelioraUAESpeedLimitControl`.
+- Tests: `pytest openpilot/selfdrive/heliora/test_uae.py`.
 
 > Development fork. Not reviewed by comma.ai. Test carefully, and keep supervising the car at all times.
 

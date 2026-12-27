@@ -60,7 +60,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"IsEngaged", {PERSISTENT, BOOL}},
     {"IsLdwEnabled", {PERSISTENT, BOOL}},
     {"IsLiveStreaming", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},
-    {"IsMetric", {PERSISTENT, BOOL}},
+    {"IsMetric", {PERSISTENT, BOOL, "1"}},  // Heliora: metric (km/h) by default for the UAE
     {"IsOffroad", {CLEAR_ON_MANAGER_START, BOOL}},
     {"IsRhdDetected", {PERSISTENT, BOOL}},
     {"IsReleaseBranch", {CLEAR_ON_MANAGER_START, BOOL}},
@@ -143,4 +143,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ChestnutLoading", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION | CLEAR_ON_IGNITION_ON, BOOL}},
     {"ChestnutRetry", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},
     {"Version", {PERSISTENT, STRING}},
+
+    // Heliora UAE localisation
+    {"HelioraUAE", {PERSISTENT, BOOL, "1"}},                        // passive: speed-limit display + keep-right hints
+    {"HelioraUAESpeedLimitKph", {CLEAR_ON_MANAGER_START, INT, "0"}},  // runtime value written by card, 0 = unknown
+    {"HelioraUAESpeedLimitControl", {PERSISTENT, BOOL, "0"}},       // speed control: cap cruise target at limit + offset
+    {"HelioraUAESpeedLimitOffsetKph", {PERSISTENT, INT, "0"}},      // offset added to the limit for the cap, clamped [-20, 20]
+    {"HelioraUAECurveSlowdown", {PERSISTENT, BOOL, "0"}},           // speed control: conservative curve/roundabout slow-down
 };
