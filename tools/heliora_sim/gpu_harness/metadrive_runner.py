@@ -106,10 +106,13 @@ def run_metadrive_scenario(
 
   from metadrive.envs.metadrive_env import MetaDriveEnv
   from panda3d.core import Vec3
-  from cereal import messaging
+  from openpilot.cereal import messaging
+  from openpilot.tools.sim.bridge.metadrive.metadrive_process import apply_metadrive_patches
   from openpilot.tools.sim.lib.camerad import Camerad
 
   env_cfg = build_metadrive_env_config(spec, multicam=multicam, high_quality=high_quality)
+  arrive_dest_done = env_cfg.pop("arrive_dest_done", True)
+  apply_metadrive_patches(arrive_dest_done)
   road_cam_spec, wide_cam_spec = comma_camera_specs(spec.mount)
 
   op_proc: subprocess.Popen[Any] | None = None
@@ -128,7 +131,7 @@ def run_metadrive_scenario(
       time.sleep(3.0)
 
     sm = messaging.SubMaster(["carState", "controlsState", "modelV2", "selfdriveState"])
-    env.reset(seed=spec.seed % 100000)
+    env.reset(seed=0)
 
     # Apply CameraMount extrinsics (pitch/yaw/roll/lateral offset) to comma cameras
     ego = env.agent
@@ -166,8 +169,8 @@ def run_metadrive_scenario(
       t = step * dt
       road_rgb = apply_visual_conditions(road_sensor.get_rgb_array_cpu(), spec.env, step)
       wide_rgb = apply_visual_conditions(wide_sensor.get_rgb_array_cpu(), spec.env, step)
-      camerad.cam_send_yuv_road(road_rgb)
-      camerad.cam_send_yuv_wide_road(wide_rgb)
+      camerad.cam_send_yuv_road(camerad.rgb_to_yuv(road_rgb))
+      camerad.cam_send_yuv_wide_road(camerad.rgb_to_yuv(wide_rgb))
 
       if multicam:
         cam_shapes = {}
@@ -200,7 +203,8 @@ def run_metadrive_scenario(
       v_ms = float(ego.speed)
       speeds_kph.append(v_ms * 3.6)
 
-      lat_a = v_ms * float(getattr(ego, "heading_diff", 0.0))
+      heading_diff = getattr(ego, "heading_diff", 0.0)
+      lat_a = v_ms * float(heading_diff) if isinstance(heading_diff, (int, float)) else 0.0
       lat_jerks.append((lat_a - prev_lat_a) / dt)
       prev_lat_a = lat_a
 

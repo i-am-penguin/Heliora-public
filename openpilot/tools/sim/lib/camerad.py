@@ -51,9 +51,9 @@ class Camerad:
     stride, y_height, _, size = get_nv12_info(W, H)
     buffer_args = (5, W, H, size, stride, stride * y_height)
 
-    self.vipc_server.create_buffers_with_sizes(VisionStreamType.VISION_STREAM_NARROW_ROAD, *buffer_args)
+    self.vipc_server.create_buffers_with_sizes(int(VisionStreamType.VISION_STREAM_NARROW_ROAD), *buffer_args)
     if dual_camera:
-      self.vipc_server.create_buffers_with_sizes(VisionStreamType.VISION_STREAM_WIDE_ROAD, *buffer_args)
+      self.vipc_server.create_buffers_with_sizes(int(VisionStreamType.VISION_STREAM_WIDE_ROAD), *buffer_args)
 
     self.vipc_server.start_listener()
 
@@ -73,7 +73,7 @@ class Camerad:
 
   def _send_yuv(self, yuv, frame_id, pub_type, yuv_type):
     dat = messaging.new_message(pub_type, valid=True)
-    self.vipc_server.send(yuv_type, yuv, frame_id, dat.logMonoTime, dat.logMonoTime)
+    self.vipc_server.send(int(yuv_type), yuv, frame_id, dat.logMonoTime, dat.logMonoTime)
 
     msg = {
       "frameId": frame_id,
