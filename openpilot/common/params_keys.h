@@ -148,4 +148,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // CameraOffset ported from sunnypilot (PR #1614, MIT License)
     {"CameraOffset", {PERSISTENT, FLOAT, "0.0"}},
     {"HelioraLateralBuffer", {PERSISTENT, BOOL, "0"}},
+    {"HelioraMultiCam", {PERSISTENT, BOOL, "0"}},
+    {"HelioraMultiCamTapboxAddr", {PERSISTENT, STRING, "192.168.77.2:5810"}},
 };
