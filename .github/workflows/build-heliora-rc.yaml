@@ -33,7 +33,7 @@ jobs:
               JSON11_INC=$(/opt/venv/bin/python -c "import json11; print(json11.INCLUDE_DIR)")
               JSON11_LIB=$(/opt/venv/bin/python -c "import json11; print(json11.LIB_DIR)")
               CAPNP_INC=$(/opt/venv/bin/python -c "import capnproto; print(capnproto.INCLUDE_DIR)")
-              CAPNP_BIN=$(/opt/venv/bin/python -c "import capnproto, os; print(os.path.join(os.path.dirname(capnproto.INCLUDE_DIR), '''bin'''))")
+              CAPNP_BIN="$(dirname "$CAPNP_INC")/bin"
               export PATH="$CAPNP_BIN:$PATH"
 
               mkdir -p openpilot/cereal/gen/cpp
