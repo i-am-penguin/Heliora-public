@@ -128,7 +128,8 @@ def calibrate(mount_pitch, mount_yaw, mount_roll, seconds=45.0, bump=None):
     c.handle_cam_odom([v_obs[0], v_obs[1], v_obs[2]], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
                       [1e-3] * 3, [0.0, 0.0, CAMERA_HEIGHT], [1e-3] * 3)
     if hasattr(c, "handle_device_motion"):
-      c.handle_device_motion([math.radians(mount_roll), 0.0, 0.0], True)
+      # orientationNED is NED_from_device = -device_from_calib for pure roll
+      c.handle_device_motion([-math.radians(mount_roll), 0.0, 0.0], True)
     pub = np.asarray(c.get_smooth_rpy(), dtype=float)
     err = max(abs(pub[1] - math.radians(mp)), abs(pub[2] - math.radians(my)))
     if bump_step is None or i < bump_step:
@@ -340,7 +341,7 @@ def main():
   if args.part in ("all", "summary", "extras"):
       # lateral offset sweep
     offs = []
-    for o in np.arange(-0.30, 0.3001, 0.05):
+    for o in np.arange(-0.50, 0.5001, 0.05):
       r = evaluate_point(stack, scenarios_mod, physics_mod, has_env, 0.0, 0.0, 0.0, float(round(o, 2)), cache)
       offs.append({"offset": round(float(o), 2), "status": r["status"], "lat_dev_max_m": r["lat_dev_max_m"]})
     out["lateral_offset_sweep"] = offs

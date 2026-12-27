@@ -1,4 +1,4 @@
-"""Unit tests for Heliora mount robustness (calibrationd envelope, roll, bumps, wide fallback)."""
+"""Unit tests for Heliora mount robustness (calibrationd envelope, roll, bumps, wide fallback, CameraOffset)."""
 import math
 import sys
 import types
@@ -29,17 +29,20 @@ def _install_host_stubs():
     pm = types.ModuleType("openpilot.common.params")
 
     class Params:
+      _store: dict = {}
+
       def __init__(self, *a, **k):
         pass
 
-      def get(self, *a, **k):
-        return None
+      def get(self, k, return_default=False):
+        return Params._store.get(k)
 
-      def put(self, *a, **k):
-        pass
+      def put(self, k, v, block=False):
+        Params._store[k] = v
 
-      def remove(self, *a, **k):
-        pass
+      def remove(self, k):
+        Params._store.pop(k, None)
+
     pm.Params = Params
     sys.modules["openpilot.common.params"] = pm
 
@@ -47,9 +50,15 @@ def _install_host_stubs():
 _install_host_stubs()
 
 from openpilot.cereal import log  # noqa: E402
-from openpilot.common.transformations.orientation import rot_from_euler  # noqa: E402
+from openpilot.common.transformations.orientation import euler_from_rot, rot_from_euler  # noqa: E402
 from openpilot.selfdrive.locationd import calibrationd as cd  # noqa: E402
 from openpilot.selfdrive.locationd import mount_envelope as me  # noqa: E402
+from openpilot.selfdrive.modeld.lateral_offset import (  # noqa: E402
+  CAMERA_OFFSET_MAX,
+  CAMERA_OFFSET_MIN,
+  apply_camera_offset,
+  clamp_camera_offset,
+)
 
 STATUS = log.ExtrinsicsCalibration.Status
 SPEED = 25.0
@@ -67,6 +76,30 @@ def feed(c, pitch_deg, yaw_deg, n):
 
 def test_extended_enabled_on_pc_and_mici():
   assert cd.HELIORA_EXTENDED_MOUNT
+  assert cd.heliora_mount_robust_enabled(None)
+
+
+def test_param_disables_extended_mount():
+  class _FakeParams:
+    def __init__(self, val):
+      self._val = val
+
+    def get(self, k, return_default=False):
+      return self._val if k == "HelioraMountRobust" else None
+
+  assert not cd.heliora_mount_robust_enabled(_FakeParams(b"0"))
+  assert not cd.heliora_mount_robust_enabled(_FakeParams("0"))
+  assert cd.heliora_mount_robust_enabled(_FakeParams(b"1"))
+  assert cd.heliora_mount_robust_enabled(_FakeParams(None))
+
+  c = cd.Calibrator(param_put=False)
+  c.extended_mount = False
+  feed(c, 15.0, -6.0, cd.BLOCK_SIZE * 8)
+  # Stock limits reject +15 deg pitch, -6 deg yaw and clip observations
+  assert c.cal_status == STATUS.invalid
+  rpy0_before = float(c.rpy[0])
+  c.handle_device_motion([math.radians(7.0), 0.0, 0.0], True)
+  assert c.rpy[0] == rpy0_before
 
 
 def test_envelope_contains_stock_envelope_and_extreme_case():
@@ -75,6 +108,7 @@ def test_envelope_contains_stock_envelope_and_extreme_case():
       assert me.mount_supported(np.radians([0.0, p, y])), (p, y)
   assert me.mount_supported(np.radians([0.0, 15.0, -6.0]))
   assert me.mount_supported(np.radians([0.0, -15.0, 8.0]))
+  assert me.mount_supported(np.radians([10.0, 15.0, -6.0]))
   assert not me.mount_supported(np.radians([0.0, 30.0, 0.0]))
   assert not me.mount_supported(np.radians([0.0, 0.0, 30.0]))
   assert not me.mount_supported([np.nan, 0.0, 0.0])
@@ -86,13 +120,14 @@ def test_envelope_wider_than_stock_limits():
   assert lim["yaw"][0] < -15.0 and lim["yaw"][1] > 15.0
 
 
-def test_wide_fallback_selection():
+def test_wide_fallback_selection_and_hysteresis():
   assert me.select_main_camera(np.radians([0.0, 0.0, 0.0])) == "narrow"
   assert me.select_main_camera(np.radians([0.0, 6.0, 3.0])) == "narrow"
   assert me.select_main_camera(np.radians([0.0, 15.0, -6.0])) == "wide"
   assert me.select_main_camera(np.radians([0.0, -12.0, 0.0])) == "wide"
-  # hysteresis: once wide, stay wide until narrow is comfortably valid
+  # hysteresis: once wide, stay wide near the narrow boundary, return to narrow when well inside
   assert me.select_main_camera(np.radians([0.0, 14.8, 0.0]), currently_wide=True) == "wide"
+  assert me.select_main_camera(np.radians([0.0, 2.0, 0.0]), currently_wide=True) == "narrow"
 
 
 def test_warp_margins_match_known_geometry():
@@ -101,6 +136,23 @@ def test_warp_margins_match_known_geometry():
   # narrow camera cannot supply the main input at -12 deg pitch, wide can
   assert me.narrow_path_margin(np.radians([0.0, -12.0, 0.0])) < 0.0
   assert me.wide_path_margin(np.radians([0.0, -12.0, 0.0])) > 50.0
+
+
+def test_envelope_shear_matches_lateral_offset():
+  cam = me.MICI_CAMERAS.narrow_road
+  w_base = me.get_warp_matrix(np.zeros(3), cam.intrinsics, False).astype(np.float32)
+  w_lat = apply_camera_offset(w_base, cam.intrinsics, 1.22, 0.35)
+  w_env = (me.shear_matrix(0.35, 1.22, cam.intrinsics) @ w_base).astype(np.float32)
+  np.testing.assert_allclose(w_env, w_lat, atol=1e-4)
+
+
+def test_camera_offset_extended_range():
+  assert CAMERA_OFFSET_MIN == pytest.approx(-0.5)
+  assert CAMERA_OFFSET_MAX == pytest.approx(0.5)
+  assert clamp_camera_offset(0.32) == pytest.approx(0.32)
+  assert clamp_camera_offset(-0.45) == pytest.approx(-0.45)
+  assert clamp_camera_offset(0.75) == pytest.approx(0.5)
+  assert clamp_camera_offset(-0.75) == pytest.approx(-0.5)
 
 
 def test_extreme_tilt_is_calibrated_and_not_clipped():
@@ -126,24 +178,36 @@ def test_fast_initial_convergence():
   assert abs(rpy[2] + 6.0) < 0.5
 
 
-def test_roll_estimation_and_publication():
+def test_roll_estimation_cancels_ned_from_device_roll():
+  # If the device is rolled +7 deg relative to level NED (orientationNED.x = +7 deg),
+  # device_from_calib roll (rpyCalib[0]) must converge to -7 deg so that
+  # ned_from_calib = ned_from_device @ device_from_calib has ~0 deg roll.
   c = cd.Calibrator(param_put=False)
   feed(c, 2.0, 1.0, cd.BLOCK_SIZE * 7)
+  mount_roll_ned = math.radians(7.0)
   for _ in range(600):
-    c.handle_device_motion([math.radians(7.0), 0.0, 0.0], True)
+    c.handle_device_motion([mount_roll_ned, 0.0, 0.0], True)
   msg = c.get_msg(True)
-  assert abs(math.degrees(msg.extrinsicsCalibration.rpyCalib[0]) - 7.0) < 0.3
-  c.handle_device_motion([math.radians(-20.0), 0.0, 0.0], False)  # sensors not OK: ignored
-  assert abs(math.degrees(c.get_smooth_rpy()[0]) - 7.0) < 0.3
+  rpy_calib = np.array(msg.extrinsicsCalibration.rpyCalib, dtype=float)
+  assert abs(math.degrees(rpy_calib[0]) + 7.0) < 0.3
+  # Verify PoseCalibrator._ned_from_calib identity for pure roll
+  ned_from_calib = euler_from_rot(rot_from_euler([mount_roll_ned, 0.0, 0.0]) @ rot_from_euler([rpy_calib[0], 0.0, 0.0]))
+  assert abs(math.degrees(ned_from_calib[0])) < 0.3
+  # sensors not OK: ignored
+  c.handle_device_motion([math.radians(-20.0), 0.0, 0.0], False)
+  assert abs(math.degrees(c.get_smooth_rpy()[0]) + 7.0) < 0.3
 
 
-def test_bump_triggers_fast_recalibration():
+def test_bump_triggers_fast_recalibration_and_preserves_roll():
   c = cd.Calibrator(param_put=False)
   feed(c, 3.0, 1.0, cd.BLOCK_SIZE * 8)
+  for _ in range(400):
+    c.handle_device_motion([math.radians(-5.0), 0.0, 0.0], True)
   assert c.cal_status == STATUS.calibrated
   feed(c, 9.0, 1.0, 45)
   assert c.cal_status == STATUS.recalibrating
   assert abs(math.degrees(c.get_smooth_rpy()[1]) - 9.0) < 0.5
+  assert abs(math.degrees(c.get_smooth_rpy()[0]) - 5.0) < 0.5
   feed(c, 9.0, 1.0, cd.BLOCK_SIZE * 3)
   assert c.cal_status == STATUS.calibrated
   assert abs(math.degrees(c.rpy[1]) - 9.0) < 0.3
@@ -154,6 +218,14 @@ def test_small_noise_does_not_trigger_bump():
   feed(c, 3.0, 1.0, cd.BLOCK_SIZE * 8)
   feed(c, 3.8, 1.4, cd.BLOCK_SIZE * 3)
   assert c.cal_status == STATUS.calibrated
+
+
+def test_wide_fallback_euler_composition():
+  rpy = np.radians([5.0, 15.0, -6.0])
+  wd = np.radians([0.2, -0.3, 0.1])
+  out = me.wide_fallback_euler(rpy, wd)
+  expected = euler_from_rot(rot_from_euler(wd) @ rot_from_euler(rpy))
+  np.testing.assert_allclose(out, expected, atol=1e-9)
 
 
 def test_steering_safety_limits_untouched():

@@ -35,8 +35,6 @@ from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.common.transformations.model import (
   MEDMODEL_INPUT_SIZE,
   get_warp_matrix,
-  medmodel_intrinsics,
-  sbigmodel_intrinsics,
 )
 from openpilot.common.transformations.orientation import euler_from_rot, rot_from_euler
 
@@ -44,8 +42,8 @@ MICI_CAMERAS = DEVICE_CAMERAS[("mici", "os04c10")]
 
 # Required distance (px) between any model-input border sample and the sensor edge.
 MIN_MARGIN_PX = 8.0
-# Worst-case horizontal ground shear: CameraOffset (+/-0.30 m) + lateral buffer (+/-0.25 m).
-MAX_SHEAR_M = 0.55
+# Worst-case horizontal ground shear: CameraOffset (+/-0.50 m) + lateral buffer (+/-0.25 m).
+MAX_SHEAR_M = 0.75
 MIN_CAMERA_HEIGHT = 0.5
 DEFAULT_CAMERA_HEIGHT = 1.22
 # Dynamic pitch from suspension (braking / acceleration) that adds to the static mount pitch.
@@ -86,13 +84,12 @@ def shear_matrix(offset_m: float, height: float, intrinsics: np.ndarray) -> np.n
 
 
 def warp_margin_px(rpy, cam_intrinsics: np.ndarray, cam_size: tuple[int, int], bigmodel_frame: bool,
-                   shear_m: float = 0.0, height: float = DEFAULT_CAMERA_HEIGHT,
-                   model_intrinsics: np.ndarray | None = None) -> float:
+                   shear_m: float = 0.0, height: float = DEFAULT_CAMERA_HEIGHT) -> float:
   """Minimum distance (px) from the model input border to the camera edge. Negative = outside."""
   w = get_warp_matrix(np.asarray(rpy, dtype=float), cam_intrinsics, bigmodel_frame)
   if shear_m != 0.0:
-    mi = model_intrinsics if model_intrinsics is not None else (sbigmodel_intrinsics if bigmodel_frame else medmodel_intrinsics)
-    w = shear_matrix(shear_m, height, mi) @ w
+    # Match lateral_offset.apply_camera_offset: shear acts on camera pixels, so cy = cam_intrinsics[1, 2].
+    w = shear_matrix(shear_m, height, cam_intrinsics) @ w
   p = w @ _BORDER
   z = p[2]
   if np.any(z <= 1e-6):
@@ -113,8 +110,8 @@ def narrow_path_margin(rpy, height: float = DEFAULT_CAMERA_HEIGHT, shears=(-MAX_
   wk, ws = _cam(MICI_CAMERAS.wide_road)
   vals = []
   for s in shears:
-    vals.append(warp_margin_px(rpy, nk, ns, False, s, height, medmodel_intrinsics))
-    vals.append(warp_margin_px(rpy, wk, ws, True, s, height, sbigmodel_intrinsics))
+    vals.append(warp_margin_px(rpy, nk, ns, False, s, height))
+    vals.append(warp_margin_px(rpy, wk, ws, True, s, height))
   return min(vals)
 
 
@@ -123,8 +120,8 @@ def wide_path_margin(rpy, height: float = DEFAULT_CAMERA_HEIGHT, shears=(-MAX_SH
   wk, ws = _cam(MICI_CAMERAS.wide_road)
   vals = []
   for s in shears:
-    vals.append(warp_margin_px(rpy, wk, ws, False, s, height, medmodel_intrinsics))
-    vals.append(warp_margin_px(rpy, wk, ws, True, s, height, sbigmodel_intrinsics))
+    vals.append(warp_margin_px(rpy, wk, ws, False, s, height))
+    vals.append(warp_margin_px(rpy, wk, ws, True, s, height))
   return min(vals)
 
 

@@ -73,18 +73,39 @@ ROLL_FILTER_ALPHA = 0.02
 ROLL_MAX_RATE = np.radians(0.5)  # per deviceMotion sample
 
 
-def is_calibration_valid(rpy: np.ndarray) -> bool:
-  if HELIORA_EXTENDED_MOUNT:
+def heliora_mount_robust_enabled(params: Params | None = None) -> bool:
+  """Return True when Heliora extended mount calibration is active on this device."""
+  if not HELIORA_EXTENDED_MOUNT:
+    return False
+  if params is None:
+    return True
+  try:
+    val = params.get("HelioraMountRobust", return_default=True)
+  except TypeError:
+    val = params.get("HelioraMountRobust")
+  except Exception:
+    return True
+  if val is None:
+    return True
+  if isinstance(val, (bytes, bytearray)):
+    return val.strip() not in (b"0", b"false", b"False", b"")
+  if isinstance(val, str):
+    return val.strip() not in ("0", "false", "False", "")
+  return bool(val)
+
+
+def is_calibration_valid(rpy: np.ndarray, extended_mount: bool = HELIORA_EXTENDED_MOUNT) -> bool:
+  if extended_mount:
     # Valid whenever the comma four narrow camera, or the wide camera as fallback,
     # can supply every model-input pixel (see mount_envelope.py for the warp analysis).
     return mount_supported(rpy)
   return (PITCH_LIMITS[0] < rpy[1] < PITCH_LIMITS[1]) and (YAW_LIMITS[0] < rpy[2] < YAW_LIMITS[1])
 
 
-def sanity_clip(rpy: np.ndarray) -> np.ndarray:
+def sanity_clip(rpy: np.ndarray, extended_mount: bool = HELIORA_EXTENDED_MOUNT) -> np.ndarray:
   if np.isnan(rpy).any():
     rpy = RPY_INIT
-  if HELIORA_EXTENDED_MOUNT:
+  if extended_mount:
     # Do not clip to the stock box: clipping is what left large mount tilts uncorrected.
     return np.array([np.clip(rpy[0], -SANITY_ROLL_RAD, SANITY_ROLL_RAD),
                      np.clip(rpy[1], -SANITY_PITCH_RAD, SANITY_PITCH_RAD),
@@ -104,6 +125,7 @@ class Calibrator:
 
     # Read saved calibration
     self.params = Params()
+    self.extended_mount = heliora_mount_robust_enabled(self.params)
     calibration_params = self.params.get("CalibrationParams")
     rpy_init = RPY_INIT
     wide_from_device_euler = WIDE_FROM_DEVICE_EULER_INIT
@@ -123,7 +145,7 @@ class Calibrator:
 
     self.reset(rpy_init, valid_blocks, wide_from_device_euler, height)
     self.seeded = self.valid_blocks > 0
-    self.roll_est = float(self.rpy[0]) if HELIORA_EXTENDED_MOUNT and np.isfinite(self.rpy[0]) else 0.0
+    self.roll_est = float(self.rpy[0]) if self.extended_mount and np.isfinite(self.rpy[0]) else 0.0
     self.recal_fresh_blocks = 0
     self.update_status()
 
@@ -187,11 +209,11 @@ class Calibrator:
     else:
       self.calib_spread = np.zeros(3)
 
-    if HELIORA_EXTENDED_MOUNT:
+    if self.extended_mount:
       self.rpy[0] = self.roll_est
 
     blocks_needed = INPUTS_NEEDED
-    if (HELIORA_EXTENDED_MOUNT and self.cal_status == log.ExtrinsicsCalibration.Status.recalibrating
+    if (self.extended_mount and self.cal_status == log.ExtrinsicsCalibration.Status.recalibrating
         and self.recal_fresh_blocks >= RECAL_MIN_BLOCKS and valid_idxs):
       fresh = self.rpys[valid_idxs][:, 1:]
       if np.all(np.max(fresh, axis=0) - np.min(fresh, axis=0) < RECAL_AGREE_RAD):
@@ -204,7 +226,7 @@ class Calibrator:
         self.cal_status = log.ExtrinsicsCalibration.Status.recalibrating
       else:
         self.cal_status = log.ExtrinsicsCalibration.Status.uncalibrated
-    elif is_calibration_valid(self.rpy):
+    elif is_calibration_valid(self.rpy, self.extended_mount):
       self.cal_status = log.ExtrinsicsCalibration.Status.calibrated
     else:
       self.cal_status = log.ExtrinsicsCalibration.Status.invalid
@@ -255,7 +277,7 @@ class Calibrator:
                              -np.arctan2(trans[2], trans[0]),
                              np.arctan2(trans[1], trans[0])])
     new_rpy = euler_from_rot(rot_from_euler(self.get_smooth_rpy()).dot(rot_from_euler(observed_rpy)))
-    new_rpy = sanity_clip(new_rpy)
+    new_rpy = sanity_clip(new_rpy, self.extended_mount)
 
     if len(wide_from_device_euler) == 3:
       new_wide_from_device_euler = np.array(wide_from_device_euler)
@@ -283,7 +305,7 @@ class Calibrator:
       self.valid_blocks = max(self.block_idx, self.valid_blocks)
       self.block_idx = self.block_idx % INPUTS_WANTED
 
-    if HELIORA_EXTENDED_MOUNT:
+    if self.extended_mount:
       self._heliora_track(new_rpy)
 
     self.update_status()
@@ -310,17 +332,23 @@ class Calibrator:
         # mount moved (bump, knock, remount): restart from the recent observations and
         # glide the warp from the old value to the new one.
         recent = running.copy()
+        recent[0] = self.roll_est
         self.reset(recent, smooth_from=self.rpy.copy())
         self.seeded = True
         self.rpy = recent.copy()
         self.cal_status = log.ExtrinsicsCalibration.Status.recalibrating
 
   def handle_device_motion(self, orientation_ned, sensors_ok: bool = True) -> None:
-    """Estimate mount roll from the device orientation relative to NED (x = roll)."""
-    if not HELIORA_EXTENDED_MOUNT or not sensors_ok:
+    """Estimate mount roll calibration (device_from_calib[0]) from deviceMotion.orientationNED.
+
+    orientationNED is NED_from_device (see locationd/helpers.py::_ned_from_calib:
+    ned_from_calib = ned_from_device @ device_from_calib). On a level road,
+    device_from_calib roll cancels NED_from_device roll, so rpyCalib[0] = -orientationNED.x.
+    """
+    if not self.extended_mount or not sensors_ok:
       return
     try:
-      roll = float(orientation_ned[0])
+      roll = -float(orientation_ned[0])
     except Exception:
       return
     if not math.isfinite(roll):
@@ -382,7 +410,7 @@ def main() -> NoReturn:
 
     if sm.updated['deviceMotion']:
       dm = sm['deviceMotion']
-      calibrator.handle_device_motion((dm.orientationNED.x, dm.orientationNED.y, dm.orientationNED.z), dm.sensorsOK)
+      calibrator.handle_device_motion((dm.orientationNED.x, dm.orientationNED.y, dm.orientationNED.z), dm.sensorsOK and dm.orientationNED.valid)
 
     if sm.updated['cameraOdometry']:
       calibrator.handle_v_ego(sm['carState'].vEgo)
