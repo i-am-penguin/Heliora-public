@@ -30,13 +30,21 @@ cppcheck() {
   # cppcheck does not provide __has_include_next, which is used by Clang's stdint.h
   # cppcheck does not provide Clang's feature/module builtins used by stddef.h
   # (including Apple Clang's resource headers).
-  COMMON_DEFINES=(-D__GNUC__=9 -D__has_include_next\(x\)=0 -D__has_feature\(x\)=0 -D__building_module\(x\)=0 -D__has_extension\(x\)=0 -D__has_builtin\(x\)=0 -D__has_attribute\(x\)=0)
+  COMMON_DEFINES=(
+    "-D__GNUC__=9"
+    "-D__has_include_next(x)=0"
+    "-D__has_feature(x)=0"
+    "-D__building_module(x)=0"
+    "-D__has_extension(x)=0"
+    "-D__has_builtin(x)=0"
+    "-D__has_attribute(x)=0"
+  )
 
   # note that cppcheck build cache results in inconsistent results as of v2.13.0
   OUTPUT=$(mktemp)
 
   echo -e "\n\n\n\n\nTEST variant options:" >> "$CHECKLIST"
-  echo -e "${@//"$BASEDIR"/}\n\n" >> "$CHECKLIST" # (absolute path removed)
+  echo -e "${*//$BASEDIR/}\n\n" >> "$CHECKLIST" # (absolute path removed)
 
   OPENDBC_ROOT=${OPENDBC_ROOT:-$BASEDIR}
   "$CPPCHECK_DIR/cppcheck" --inline-suppr -I "$OPENDBC_ROOT" \

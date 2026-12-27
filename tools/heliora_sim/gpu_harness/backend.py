@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -54,12 +55,21 @@ def detect_gpu_capabilities() -> dict[str, Any]:
       pass
   md = is_metadrive_available()
   ca = is_carla_available()
-  recommended = "metadrive" if (gpu_name and md) else ("carla" if (gpu_name and ca) else "controls")
+  force_vision = os.environ.get("HELIORA_VISION", "0") == "1"
+  # Prefer MetaDrive whenever it is installed. Software GL (llvmpipe) is a valid
+  # vision-in-the-loop path on CPU-only machines; --backend controls remains available.
+  if md and (gpu_name or force_vision or os.environ.get("HELIORA_ALLOW_SOFTWARE_VISION", "1") == "1"):
+    recommended = "metadrive"
+  elif gpu_name and ca:
+    recommended = "carla"
+  else:
+    recommended = "controls"
   return {
     "gpu_available": gpu_name is not None,
     "gpu_name": gpu_name,
     "metadrive_available": md,
     "carla_available": ca,
+    "software_gl": True,
     "recommended_backend": recommended,
   }
 

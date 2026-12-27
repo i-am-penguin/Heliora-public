@@ -577,8 +577,10 @@ def to_metadrive_config(spec: FullScenarioSpec) -> dict[str, Any]:
     blocks.append({"id": "S", "pre_block_socket_index": 0, "length": 150.0})
   elif rc.road_type == "roundabout":
     blocks.append({"id": "S", "pre_block_socket_index": 0, "length": 80.0})
-    blocks.append({"id": "O", "pre_block_socket_index": 0, "radius_inner": max(15.0, rc.roundabout_radius_m - 8.0),
-                   "radius_exit": 12.0, "angle": 90})
+    # MetaDrive pg_space uses inner_radius / exit_radius, and roundabout angle is fixed at 60 deg.
+    blocks.append({"id": "O", "pre_block_socket_index": 0,
+                   "inner_radius": float(min(45.0, max(15.0, rc.roundabout_radius_m - 8.0))),
+                   "exit_radius": 10.0, "angle": 60})
     blocks.append({"id": "S", "pre_block_socket_index": 0, "length": 120.0})
 
   return {

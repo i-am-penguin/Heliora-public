@@ -221,18 +221,49 @@ def main() -> int:
             print(f"  progress: {i}/{len(pending_specs)} ({time.perf_counter() - t0:.1f}s)")
     else:
       for i, sp in enumerate(pending_specs, 1):
-        res = run_full_scenario(
-          sp,
-          stack=stack,
-          backend=chosen_backend,
-          multicam=args.multicam,
-          target_repo=args.target_repo,
-          high_quality=args.high_quality,
-        )
+        try:
+          res = run_full_scenario(
+            sp,
+            stack=stack,
+            backend=chosen_backend,
+            multicam=args.multicam,
+            target_repo=args.target_repo,
+            high_quality=args.high_quality,
+          )
+        except Exception as exc:
+          res = {
+            "scenario": sp.scenario_id,
+            "category": sp.category,
+            "description": sp.description,
+            "backend": chosen_backend,
+            "multicam": args.multicam,
+            "duration_s": sp.duration_s,
+            "v_cruise_kph": sp.v_cruise_kph,
+            "speed_min_kph": 0.0,
+            "speed_max_kph": 0.0,
+            "lat_dev_rms_m": 0.0,
+            "lat_dev_max_m": 0.0,
+            "lane_departures": 0,
+            "lat_jerk_rms_mps3": 0.0,
+            "lat_jerk_max_mps3": 0.0,
+            "long_jerk_rms_mps3": 0.0,
+            "disengagements": 0,
+            "min_gap_m": None,
+            "steady_gap_m": None,
+            "max_lateral_buffer_m": 0.0,
+            "can_frames_sent": 0,
+            "status": "FAIL",
+            "notes": f"harness_error: {type(exc).__name__}: {exc}",
+          }
         completed[res["scenario"]] = res
         _append_checkpoint(ckpt_path, res)
-        if i % 100 == 0 or i == len(pending_specs):
-          print(f"  progress: {i}/{len(pending_specs)} ({time.perf_counter() - t0:.1f}s)")
+        rt = res.get("realtime_factor")
+        extra = f" rt={rt}" if rt is not None else ""
+        print(
+          f"  [{i}/{len(pending_specs)}] {sp.scenario_id} {res['status']} "
+          f"lat_rms={res.get('lat_dev_rms_m')}{extra} ({time.perf_counter() - t0:.1f}s)",
+          flush=True,
+        )
 
   results = [completed[sid] for sid in ordered_ids if sid in completed]
   runtime_s = time.perf_counter() - t0
