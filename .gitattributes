@@ -3,6 +3,10 @@
 # to move existing files into LFS:
 # git add --renormalize .
 *.onnx filter=lfs diff=lfs merge=lfs -text
+# Heliora training/export ONNX files are stored in-tree. CI pulls LFS from the
+# openpilot Hugging Face bucket, which does not host these fork-only objects.
+training/**/*.onnx !filter !diff !merge -text
+openpilot/selfdrive/modeld/models/heliora*.onnx !filter !diff !merge -text
 openpilot/selfdrive/modeld/models/big_*_tinygrad.safetensors filter=lfs diff=lfs merge=lfs -text
 *.svg filter=lfs diff=lfs merge=lfs -text
 *.png filter=lfs diff=lfs merge=lfs -text
