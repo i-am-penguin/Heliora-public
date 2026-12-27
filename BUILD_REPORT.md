@@ -1,5 +1,16 @@
 # Heliora build report — `cloud/build-merge`
 
+## VM specs
+
+| Item | Value |
+|---|---|
+| `nproc` | 4 |
+| CPU | Intel(R) Xeon(R) Processor (x86_64, 4 cores, 1 thread/core) |
+| RAM | 16387336 kB (15.6 GiB) |
+| GPU | none (`nvidia-smi` not present) |
+| Disk | 254 GiB total, 235 GiB available on `/` (`/dev/vdc`) |
+| Full `scons -j$(nproc)` wall-clock | 165.8 s (2 min 45.8 s), after `scons -c` |
+
 Date: 2026-12-27  
 Host: Ubuntu 24.04.5 LTS, x86_64, 4 CPUs, no NVIDIA GPU  
 Commit at sim time: `5a31d6f47` plus later VIL harness fixes on this branch  
