@@ -13,8 +13,10 @@ from openpilot.selfdrive.heliora.mapfusion.schema import Incident, Maneuver, Map
 from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
 from openpilot.selfdrive.heliora.tesla_fleet_nav import (
   FLEET_API_EU,
-  POLL_INTERVAL_S,
+  TELEMETRY_ROUTE_FIELDS,
+  FleetBudget,
   fetch_vehicle_drive_state,
+  is_asleep,
   is_unauthorized,
   map_match_route,
   parse_telemetry_payload,
@@ -88,17 +90,38 @@ class TeslaNavProvider(MapProvider):
 
 
 class TeslaFleetNavProvider(MapProvider):
-  """Primary Tesla screen route via Fleet API / telemetry relay. No Chassis CAN."""
+  """Primary Tesla screen route via Fleet API / telemetry relay. No Chassis CAN.
+
+  Fetches once per route. After that the cached RouteLine / destination is reused
+  and other map sources cover the rest of the drive.
+  """
   name = "tesla_fleet"
 
   def __init__(self, params=None, cache: MapCache | None = None, router: UAEOfflineRouter | None = None,
-               fixture: dict | None = None):
+               fixture: dict | None = None, budget: FleetBudget | None = None,
+               vehicle_fetch=None, relay_fetch=None):
     self.params = params
-    self.cache = cache or MapCache(ttl_s=90.0)
+    self.cache = cache or MapCache(ttl_s=6 * 3600.0)
     self.router = router if router is not None else UAEOfflineRouter()
     self.fixture = fixture
-    self._last_poll = 0.0
+    self.budget = budget or FleetBudget(params)
+    self.vehicle_fetch = vehicle_fetch or fetch_vehicle_drive_state
+    self.relay_fetch = relay_fetch
     self.last_dest: tuple[float, float] | None = None
+    self._cached_state: dict | None = None
+    self._in_park = True
+    self._drive_started = False
+    self._refresh_requested = False
+    self.vehicle_data_calls = 0
+    self.relay_reads = 0
+
+  def note_vehicle_state(self, *, in_park: bool, refresh: bool = False) -> None:
+    left_park = self._in_park and not in_park
+    self._in_park = bool(in_park)
+    if left_park or (not in_park and not self._drive_started and self._cached_state is None):
+      self._drive_started = True
+    if refresh:
+      self._refresh_requested = True
 
   def fetch(self, lat: float, lon: float, dest: tuple[float, float] | None, now: float) -> MapSnapshot:
     snap = MapSnapshot(source=self.name, timestamp_s=now, confidence=0.92)
@@ -120,51 +143,110 @@ class TeslaFleetNavProvider(MapProvider):
     relay = _key(self.params, "HelioraTeslaFleetRelayUrl", "HELIORA_TESLA_FLEET_RELAY_URL")
     base = _key(self.params, "HelioraTeslaFleetAudience", "HELIORA_TESLA_FLEET_AUDIENCE") or FLEET_API_EU
 
-    state = None
+    cached = self._cached_state
+    if cached is None:
+      cached, _stale = self.cache.get_stale_ok("tesla_fleet")
+      if cached:
+        self._cached_state = cached
+
+    dest_changed = False
     if relay:
-      try:
-        from openpilot.selfdrive.heliora.tesla_fleet_nav import http_json
-        state = parse_telemetry_payload(http_json(relay))
-        self.cache.put("tesla_fleet", _fleet_state_to_dict(state))
-      except Exception:
-        cached, stale = self.cache.get_stale_ok("tesla_fleet")
+      relay_state = self._read_relay(relay)
+      if relay_state is not None:
+        dest_changed = self._destination_changed(cached, relay_state)
+        if dest_changed or cached is None:
+          if not self.budget.allows(signals=len(TELEMETRY_ROUTE_FIELDS)):
+            return self._budget_fallback(lat, lon, now, cached)
+          if dest_changed or cached is None:
+            self.budget.add(signals=len(TELEMETRY_ROUTE_FIELDS) if dest_changed or cached is None else 0)
+          cached = _fleet_state_to_dict(relay_state)
+          self._store_route(cached)
+          self._drive_started = False
+          self._refresh_requested = False
+          return self._from_state_dict(cached, lat, lon, now)
+
+    need_vehicle = self._drive_started or self._refresh_requested
+    if need_vehicle and token and vin:
+      if not self.budget.allows(data_requests=1):
+        self._drive_started = False
+        self._refresh_requested = False
+        return self._budget_fallback(lat, lon, now, cached)
+      state = self._fetch_vehicle_once(base, vin, token)
+      self._drive_started = False
+      self._refresh_requested = False
+      if state is None:
         if cached:
           return self._from_state_dict(cached, lat, lon, now, stale=True)
-    if state is None and token and vin:
-      if now - self._last_poll < POLL_INTERVAL_S:
-        cached, stale = self.cache.get_stale_ok("tesla_fleet")
-        if cached:
-          return self._from_state_dict(cached, lat, lon, now, stale=stale)
-      try:
-        payload = fetch_vehicle_drive_state(base, vin, token)
-        state = parse_vehicle_data(payload)
-        self._last_poll = now
-        self.cache.put("tesla_fleet", _fleet_state_to_dict(state))
-      except Exception as exc:
-        if is_unauthorized(exc) and self._try_refresh():
-          try:
-            token = _key(self.params, "HelioraTeslaFleetToken", "HELIORA_TESLA_FLEET_TOKEN")
-            payload = fetch_vehicle_drive_state(base, vin, token)
-            state = parse_vehicle_data(payload)
-            self._last_poll = now
-            self.cache.put("tesla_fleet", _fleet_state_to_dict(state))
-          except Exception:
-            state = None
-        if state is None:
-          cached, _stale = self.cache.get_stale_ok("tesla_fleet")
-          if cached and not is_unauthorized(exc):
-            return self._from_state_dict(cached, lat, lon, now, stale=True)
-          snap.confidence = 0.0
-          snap.stale = True
-          snap.raw = {"token_expired": is_unauthorized(exc)}
-          return snap
-    if state is None:
-      cached, stale = self.cache.get_stale_ok("tesla_fleet")
-      if cached:
-        return self._from_state_dict(cached, lat, lon, now, stale=True)
-      snap.confidence = 0.0
+        snap.confidence = 0.0
+        snap.stale = True
+        return snap
+      cached = _fleet_state_to_dict(state)
+      self._store_route(cached)
+      return self._from_state_dict(cached, lat, lon, now)
+
+    if cached:
+      return self._from_state_dict(cached, lat, lon, now)
+    snap.confidence = 0.0
+    return snap
+
+  def _read_relay(self, relay: str):
+    try:
+      if self.relay_fetch is not None:
+        payload = self.relay_fetch(relay)
+      else:
+        from openpilot.selfdrive.heliora.tesla_fleet_nav import http_json
+        payload = http_json(relay)
+      self.relay_reads += 1
+      return parse_telemetry_payload(payload)
+    except Exception:
+      return None
+
+  def _destination_changed(self, cached: dict | None, state) -> bool:
+    if not cached:
+      return bool(state.active)
+    old_name = str(cached.get("destination_name") or "")
+    old_lat = float(cached.get("dest_lat") or 0.0)
+    old_lon = float(cached.get("dest_lon") or 0.0)
+    if state.destination_name and state.destination_name != old_name:
+      return True
+    if abs(state.dest_lat) > 0.1 and (abs(state.dest_lat - old_lat) > 1e-4 or abs(state.dest_lon - old_lon) > 1e-4):
+      return True
+    if state.route_line and state.route_line != str(cached.get("route_line") or ""):
+      return True
+    return False
+
+  def _fetch_vehicle_once(self, base: str, vin: str, token: str):
+    try:
+      payload = self.vehicle_fetch(base, vin, token)
+      self.vehicle_data_calls += 1
+      self.budget.add(data_requests=1)
+      return parse_vehicle_data(payload)
+    except Exception as exc:
+      if is_asleep(exc):
+        return None  # never wake
+      if is_unauthorized(exc) and self._try_refresh():
+        try:
+          token = _key(self.params, "HelioraTeslaFleetToken", "HELIORA_TESLA_FLEET_TOKEN")
+          payload = self.vehicle_fetch(base, vin, token)
+          self.vehicle_data_calls += 1
+          self.budget.add(data_requests=1)
+          return parse_vehicle_data(payload)
+        except Exception:
+          return None
+      return None
+
+  def _store_route(self, data: dict) -> None:
+    self._cached_state = data
+    self.cache.put("tesla_fleet", data)
+
+  def _budget_fallback(self, lat: float, lon: float, now: float, cached: dict | None) -> MapSnapshot:
+    if cached:
+      snap = self._from_state_dict(cached, lat, lon, now, stale=True)
+      snap.raw["budget_blocked"] = True
       return snap
-    return self._state_to_snap(state, lat, lon, now, stale=False)
+    snap = MapSnapshot(source=self.name, timestamp_s=now, confidence=0.0, stale=True)
+    snap.raw = {"budget_blocked": True}
+    return snap
 
   def _try_refresh(self) -> bool:
     refresh = _key(self.params, "HelioraTeslaFleetRefresh", "HELIORA_TESLA_FLEET_REFRESH")

@@ -233,4 +233,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraTeslaFleetDestLon", {CLEAR_ON_MANAGER_START, FLOAT, "0.0"}},
     {"HelioraTeslaFleetDestName", {CLEAR_ON_MANAGER_START, STRING, ""}},
     {"HelioraTeslaFleetActive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"HelioraTeslaFleetBudgetUSD", {PERSISTENT, FLOAT, "10.0"}},
+    {"HelioraTeslaFleetRefreshNow", {PERSISTENT, BOOL, "0"}},
+    {"HelioraTeslaFleetBudgetMonth", {PERSISTENT, STRING, ""}},
+    {"HelioraTeslaFleetDataRequests", {PERSISTENT, INT, "0"}},
+    {"HelioraTeslaFleetSignals", {PERSISTENT, INT, "0"}},
+    {"HelioraTeslaFleetCommands", {PERSISTENT, INT, "0"}},
+    {"HelioraTeslaFleetSpendUSD", {PERSISTENT, FLOAT, "0.0"}},
+    {"HelioraTeslaFleetBudgetBlocked", {PERSISTENT, BOOL, "0"}},
 };

@@ -125,13 +125,28 @@ Verified against [Tesla Fleet Telemetry available data](https://developer.tesla.
 | `RouteLastUpdated` | Fleet Telemetry | none | Tesla documents this field as broken; it returns no data |
 | `DestinationName` | Fleet Telemetry | `active_route_destination` | Requires `vehicle_location` |
 
-`vehicle_data_cached` never contains `drive_state`. Heliora does not call `wake_up`. Polling is every 20 s (limit is 60 realtime data requests / minute). Tesla recommends Fleet Telemetry over polling; `RouteLine` is only available that way.
+`vehicle_data_cached` never contains `drive_state`. Heliora does not call `wake_up`. There is **no continuous 20 s polling**. The route is fetched once per new route; Google / Waze / HERE / TomTom / OSM and the UAE graph cover the rest of the drive.
 
 `tesla_fleet_nav.py` + `TeslaFleetNavProvider` (`source=tesla_fleet`):
 
-1. If a relay URL returns telemetry JSON with `RouteLine`, decode it, map-match onto the UAE graph, and use that as the primary route.
-2. Else poll `vehicle_data` for destination / ETA and route on the UAE graph (Google remains a voter).
-3. Expired / missing token: provider confidence 0; fusion falls back to OSM / Google / Mapbox.
+1. Prefer Fleet Telemetry with only `RouteLine`, `DestinationLocation`, and `DestinationName`, `interval_seconds` 21600, on-change delivery (no `resend_interval_seconds`). A tiny relay serves the latest JSON. A destination / RouteLine change is a new route.
+2. Otherwise one `vehicle_data` call with `endpoints=drive_state;location_data` when gear leaves Park, and again only when the driver sets `HelioraTeslaFleetRefreshNow`. Destination change is not polled without telemetry.
+3. Decode `RouteLine` when present and map-match onto the UAE graph. Destination-only falls back to UAE graph / Google routing.
+4. Expired token or budget hard-stop: provider confidence 0; fusion falls back to the other maps.
+
+### Monthly budget
+
+`HelioraTeslaFleetBudgetUSD` defaults to **10**. Heliora counts billable `vehicle_data` requests and telemetry signals, estimates cost at Tesla's published rates (500 data requests / $1, 150,000 streaming signals / $1, 1,000 commands / $1, 50 wakes / $1), and refuses further Fleet calls once the next call would reach the budget. Auth / token refresh is free and is not counted. Wakes are never issued.
+
+Expected cost at **4 routes/day** (30 days, 120 routes):
+
+| Mode | Billable events | Estimated USD / month |
+|---|---|---|
+| Telemetry, 3 route fields, once per route | 360 signals | **$0.0024** |
+| `vehicle_data` once per route | 120 data requests | **$0.24** |
+| `vehicle_data` once per route + 1 driver refresh/day | 150 data requests | **$0.30** |
+
+All of these sit inside the $10 monthly credit. The old 20 s poll would have been about 180 `vehicle_data` calls per driving hour and could exhaust the credit.
 
 UAE / Middle East Fleet API base URL: `https://fleet-api.prd.eu.vn.cloud.tesla.com`. Some Middle East accounts have historically been reported on the NA host; set `HelioraTeslaFleetAudience` if `GET /api/1/users/region` says otherwise.
 
@@ -141,8 +156,9 @@ UAE / Middle East Fleet API base URL: `https://fleet-api.prd.eu.vn.cloud.tesla.c
 2. Host the app public key and register the partner account on the EU base URL.
 3. OAuth with scopes `openid offline_access vehicle_device_data vehicle_location`. Store the access token in `HelioraTeslaFleetToken` and the refresh token in `HelioraTeslaFleetRefresh`. Never hardcode tokens.
 4. Virtual key pairing is required for Fleet Telemetry config and commands. Reading `vehicle_data` needs the location scope; streaming `RouteLine` also needs the virtual key and firmware 2024.26+.
-5. Optional tiny relay: point `HelioraTeslaFleetRelayUrl` at a small server that receives Fleet Telemetry and serves the latest JSON (`RouteLine`, `DestinationLocation`, `DestinationName`, `MilesToArrival`, `MinutesToArrival`, `RouteTrafficMinutesDelay`).
-6. Set `HelioraTeslaFleetNav` and `HelioraTeslaFleetVin`.
+5. Optional tiny relay: configure the vehicle once with only `RouteLine`, `DestinationLocation`, and `DestinationName` at `interval_seconds` 21600. Point `HelioraTeslaFleetRelayUrl` at the relay JSON.
+6. Set `HelioraTeslaFleetNav` and `HelioraTeslaFleetVin`. Leave `HelioraTeslaFleetBudgetUSD` at 10 unless the owner raises it.
+7. To re-read the screen route mid-drive, set `HelioraTeslaFleetRefreshNow`.
 
 Pricing (Tesla billing docs): pay per use. Streaming 150,000 signals / $1, data requests 500 / $1, wakes 50 / $1, commands 1,000 / $1. Each account gets a **$10 monthly discount** that covers typical personal use. Default billing limit is 0 until a payment method and limit are set. Auth calls are free. UAE is not in Tesla's published billing-limit country list; confirm payment setup in the developer dashboard.
 
@@ -231,6 +247,8 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | `HelioraTeslaFleetRefresh` | "" | Fleet API refresh token |
 | `HelioraTeslaFleetVin` | "" | Vehicle VIN |
 | `HelioraTeslaFleetRelayUrl` | "" | Optional telemetry relay for `RouteLine` |
+| `HelioraTeslaFleetBudgetUSD` | 10.0 | Monthly Fleet spend hard-stop |
+| `HelioraTeslaFleetRefreshNow` | 0 | Driver trigger for one extra `vehicle_data` fetch |
 | `HelioraMapFusion` | 1 | Multi-source map fusion |
 | `HelioraGoogleMapsKey` | "" | Google Maps Platform key |
 | `HelioraWazeFeedUrl` | "" | Waze for Cities JSON feed URL |
@@ -256,9 +274,9 @@ Command:
 PYTHONPATH=. python3 tools/heliora_sim/fsd_scenarios.py
 ```
 
-Result: **50/50 PASS** (closed-loop FSD + Tesla nav + map fusion + Fleet RouteLine / route change / expired token + offline Marina route).
+Result: **52/52 PASS** (closed-loop FSD + Tesla nav + map fusion + Fleet RouteLine / route change / expired token / one fetch per route / budget hard-stop + offline Marina route).
 
-Unit tests: `pytest openpilot/selfdrive/heliora/test_fsd_parity.py openpilot/selfdrive/heliora/test_tesla_nav.py openpilot/selfdrive/heliora/test_tesla_fleet_nav.py openpilot/selfdrive/heliora/mapfusion/test_mapfusion.py` plus existing UAE tests. **117 passed**.
+Unit tests: `pytest openpilot/selfdrive/heliora/test_fsd_parity.py openpilot/selfdrive/heliora/test_tesla_nav.py openpilot/selfdrive/heliora/test_tesla_fleet_nav.py openpilot/selfdrive/heliora/mapfusion/test_mapfusion.py` plus existing UAE tests. **121 passed**.
 
 ## Tests still required on device
 

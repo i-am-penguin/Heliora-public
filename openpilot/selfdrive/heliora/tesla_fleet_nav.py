@@ -7,6 +7,7 @@ RouteLine (firmware 2024.26+). Tokens come from params only.
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import itertools
 import json
 import math
@@ -25,7 +26,16 @@ FLEET_API_EU = "https://fleet-api.prd.eu.vn.cloud.tesla.com"
 FLEET_API_NA = "https://fleet-api.prd.na.vn.cloud.tesla.com"
 HTTP_TIMEOUT_S = 6.0
 POLYLINE_PRECISION = 6
-POLL_INTERVAL_S = 20.0  # well under 60 realtime vehicle_data requests / minute
+
+# Tesla published pricing (developer.tesla.com billing-and-limits / home).
+DATA_REQUESTS_PER_USD = 500.0
+STREAMING_SIGNALS_PER_USD = 150_000.0
+COMMANDS_PER_USD = 1000.0
+WAKES_PER_USD = 50.0
+DEFAULT_BUDGET_USD = 10.0
+# Longest commonly documented Fleet Telemetry interval; fields still emit on change.
+TELEMETRY_INTERVAL_S = 21600
+TELEMETRY_ROUTE_FIELDS = ("RouteLine", "DestinationLocation", "DestinationName")
 
 
 @dataclass
@@ -326,3 +336,107 @@ def is_unauthorized(exc: Exception) -> bool:
   if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403):
     return True
   return False
+
+
+def is_asleep(exc: Exception) -> bool:
+  return isinstance(exc, urllib.error.HTTPError) and exc.code in (408, 404)
+
+
+def estimate_fleet_cost_usd(*, data_requests: int = 0, signals: int = 0, commands: int = 0, wakes: int = 0) -> float:
+  return (
+    float(data_requests) / DATA_REQUESTS_PER_USD
+    + float(signals) / STREAMING_SIGNALS_PER_USD
+    + float(commands) / COMMANDS_PER_USD
+    + float(wakes) / WAKES_PER_USD
+  )
+
+
+def recommended_telemetry_config(hostname: str = "relay.example") -> dict[str, Any]:
+  """Minimal on-change Fleet Telemetry config: only the three route fields."""
+  fields = {name: {"interval_seconds": TELEMETRY_INTERVAL_S} for name in TELEMETRY_ROUTE_FIELDS}
+  return {"hostname": hostname, "port": 443, "fields": fields}
+
+
+class FleetBudget:
+  """Monthly billable-event counter. Hard-stops before HelioraTeslaFleetBudgetUSD."""
+
+  def __init__(self, params=None, budget_usd: float = DEFAULT_BUDGET_USD, month: str | None = None):
+    self.params = params
+    self.budget_usd = float(budget_usd)
+    self.month = month or _utc_month()
+    self.data_requests = 0
+    self.signals = 0
+    self.commands = 0
+    self.wakes = 0
+    self._load()
+
+  def _load(self) -> None:
+    if self.params is None:
+      return
+    try:
+      stored = self.params.get("HelioraTeslaFleetBudgetMonth", return_default=True)
+      stored_s = stored.decode() if isinstance(stored, (bytes, bytearray)) else str(stored or "")
+      if stored_s and stored_s != self.month:
+        self._persist(reset=True)
+        return
+      self.data_requests = int(self.params.get("HelioraTeslaFleetDataRequests", return_default=True) or 0)
+      self.signals = int(self.params.get("HelioraTeslaFleetSignals", return_default=True) or 0)
+      self.commands = int(self.params.get("HelioraTeslaFleetCommands", return_default=True) or 0)
+      budget = self.params.get("HelioraTeslaFleetBudgetUSD", return_default=True)
+      if budget is not None:
+        self.budget_usd = float(budget)
+    except Exception:
+      pass
+
+  def spent_usd(self) -> float:
+    return estimate_fleet_cost_usd(
+      data_requests=self.data_requests, signals=self.signals, commands=self.commands, wakes=self.wakes,
+    )
+
+  def allows(self, *, data_requests: int = 0, signals: int = 0, commands: int = 0, wakes: int = 0) -> bool:
+    projected = estimate_fleet_cost_usd(
+      data_requests=self.data_requests + data_requests,
+      signals=self.signals + signals,
+      commands=self.commands + commands,
+      wakes=self.wakes + wakes,
+    )
+    return projected < self.budget_usd - 1e-12
+
+  def add(self, *, data_requests: int = 0, signals: int = 0, commands: int = 0, wakes: int = 0) -> None:
+    self.data_requests += data_requests
+    self.signals += signals
+    self.commands += commands
+    self.wakes += wakes
+    self._persist()
+
+  def _persist(self, reset: bool = False) -> None:
+    if reset:
+      self.data_requests = self.signals = self.commands = self.wakes = 0
+    if self.params is None:
+      return
+    try:
+      self.params.put("HelioraTeslaFleetBudgetMonth", self.month)
+      self.params.put("HelioraTeslaFleetDataRequests", int(self.data_requests))
+      self.params.put("HelioraTeslaFleetSignals", int(self.signals))
+      self.params.put("HelioraTeslaFleetCommands", int(self.commands))
+      self.params.put("HelioraTeslaFleetSpendUSD", float(round(self.spent_usd(), 4)))
+      self.params.put_bool("HelioraTeslaFleetBudgetBlocked", not self.allows())
+    except Exception:
+      pass
+
+
+def _utc_month() -> str:
+  return dt.datetime.now(dt.UTC).strftime("%Y-%m")
+
+
+def expected_monthly_cost_usd(*, routes_per_day: float = 4.0, days: int = 30, telemetry: bool = True,
+                              refreshes_per_day: float = 0.0) -> dict[str, float]:
+  routes = routes_per_day * days
+  refreshes = refreshes_per_day * days
+  if telemetry:
+    signals = routes * len(TELEMETRY_ROUTE_FIELDS)
+    cost = estimate_fleet_cost_usd(signals=int(signals))
+    return {"routes": routes, "signals": signals, "data_requests": 0.0, "usd": cost}
+  data = routes + refreshes
+  cost = estimate_fleet_cost_usd(data_requests=int(data))
+  return {"routes": routes, "signals": 0.0, "data_requests": data, "usd": cost}

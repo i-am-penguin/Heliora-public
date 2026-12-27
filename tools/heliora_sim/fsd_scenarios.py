@@ -445,6 +445,69 @@ def run_fleet_nav_checks() -> list[dict]:
     "notes": f"dest={changed.raw.get('destination_name')} source={changed.raw.get('route_source')}",
     "metrics": {},
   })
+  from openpilot.selfdrive.heliora.mapfusion.cache import MapCache
+  from openpilot.selfdrive.heliora.tesla_fleet_nav import FleetBudget
+  import tempfile
+  from pathlib import Path
+
+  class _P:
+    def __init__(self):
+      self.store = {
+        "HelioraTeslaFleetNav": True,
+        "HelioraTeslaFleetToken": "token",
+        "HelioraTeslaFleetVin": "VINTEST",
+        "HelioraTeslaFleetBudgetUSD": 10.0,
+      }
+    def get(self, key, return_default=False):
+      return self.store.get(key)
+    def put(self, key, value):
+      self.store[key] = value
+    def put_bool(self, key, value):
+      self.store[key] = bool(value)
+
+  calls = {"n": 0}
+  def _fetch(base, vin, token):
+    calls["n"] += 1
+    return {"response": {"drive_state": {
+      "active_route_destination": "Business Bay",
+      "active_route_latitude": 25.1860,
+      "active_route_longitude": 55.2630,
+    }}}
+  params = _P()
+  once = TeslaFleetNavProvider(
+    params=params, cache=MapCache(path=Path(tempfile.mkdtemp()) / "c.json", ttl_s=9999),
+    router=router, budget=FleetBudget(params), vehicle_fetch=_fetch,
+  )
+  once.note_vehicle_state(in_park=False)
+  once.fetch(25.1972, 55.2744, None, now)
+  for i in range(4):
+    once.note_vehicle_state(in_park=False)
+    once.fetch(25.1972, 55.2744, None, now + i + 1)
+  rows.append({
+    "scenario": "fleet_one_fetch_per_route",
+    "feature": "tesla_fleet",
+    "status": "PASS" if calls["n"] == 1 else "FAIL",
+    "notes": f"vehicle_data_calls={calls['n']}",
+    "metrics": {},
+  })
+  budget = FleetBudget(params, budget_usd=10.0)
+  budget.data_requests = 5000
+  blocked = TeslaFleetNavProvider(
+    params=params, cache=MapCache(path=Path(tempfile.mkdtemp()) / "b.json", ttl_s=9999),
+    router=router, budget=budget, vehicle_fetch=_fetch,
+  )
+  blocked.note_vehicle_state(in_park=False)
+  dead_budget = blocked.fetch(25.1972, 55.2744, None, now)
+  fused_budget = fuse_snapshots([
+    dead_budget, MapSnapshot("osm", now, confidence=0.55, maneuvers=[Maneuver(90, "turn", "right", "osm fallback")]),
+  ], now)
+  rows.append({
+    "scenario": "fleet_budget_hard_stop",
+    "feature": "tesla_fleet",
+    "status": "PASS" if dead_budget.raw.get("budget_blocked") and fused_budget.next_maneuver.instruction == "osm fallback" else "FAIL",
+    "notes": f"blocked={dead_budget.raw.get('budget_blocked')} fallback={fused_budget.next_maneuver.instruction if fused_budget.next_maneuver else None}",
+    "metrics": {},
+  })
   expired = TeslaFleetNavProvider(router=router, fixture={"token_expired": True, "active": True})
   dead = expired.fetch(25.1972, 55.2744, None, now)
   fused_dead = fuse_snapshots([

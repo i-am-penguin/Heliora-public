@@ -67,6 +67,7 @@ class FSDRuntime:
     self.enabled = False
     self.map_fusion_enabled = False
     self._fusion = None
+    self._fleet = None
     self._fused = None
     self._fusion_t = 0.0
     self._fusion_busy = False
@@ -99,9 +100,10 @@ class FSDRuntime:
     self.planner.follow_override_s = _pfloat(p, "HelioraFSDFollowSeconds", 0.0)
     self.map_fusion_enabled = master and _pbool(p, "HelioraMapFusion", False)
     if self.map_fusion_enabled and self._fusion is None:
+      self._fleet = TeslaFleetNavProvider(p, router=self.router)
       self._fusion = MapFusionEngine([
         TeslaNavProvider(p),
-        TeslaFleetNavProvider(p, router=self.router),
+        self._fleet,
         OsmProvider(router=self.router),
         GoogleProvider(p),
         WazeProvider(p),
@@ -252,6 +254,17 @@ class FSDRuntime:
           inp.right_blindspot = True
     except Exception:
       pass
+
+    if self._fleet is not None:
+      refresh = False
+      if self.params is not None:
+        try:
+          refresh = bool(self.params.get("HelioraTeslaFleetRefreshNow", return_default=True))
+          if refresh:
+            self.params.put_bool("HelioraTeslaFleetRefreshNow", False)
+        except Exception:
+          refresh = False
+      self._fleet.note_vehicle_state(in_park=bool(inp.in_park), refresh=refresh)
 
     gps = self._gps(sm)
     lat = lon = None
