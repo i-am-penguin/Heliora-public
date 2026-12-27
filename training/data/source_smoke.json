@@ -107,7 +107,7 @@
       "login_required": true,
       "deploy_ok": false,
       "status": "needs_owner_signup_or_local_path",
-      "detail": "lyft_level5 needs free registration/login: Register at woven.toyota/en/prediction-dataset."
+      "detail": "lyft_level5: register at woven.toyota, or download Kaggle philculliton/lyft-full-training-set with KAGGLE_USERNAME/KAGGLE_KEY or ~/.kaggle/kaggle.json, or set a local path."
     },
     {
       "name": "once",
@@ -196,6 +196,16 @@
       "sample_id": "synthetic_0",
       "region": "synthetic RHT highway",
       "safety_weight": 1.2
+    },
+    {
+      "name": "teslacam",
+      "size": "owner USB clips, ~1 min each, HW4 six-camera",
+      "license": "owner footage",
+      "access": "local",
+      "login_required": false,
+      "deploy_ok": true,
+      "status": "public_but_sample_missing",
+      "detail": "teslacam: set TESLACAM_DIR to the Tesla USB folder, or point --local-path teslacam=/path. prepare_teslacam writes comma2k19-style segments under teslacam_segments/."
     },
     {
       "name": "metadrive",

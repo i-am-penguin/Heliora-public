@@ -50,7 +50,26 @@ class BDD100KAdapter(SourceAdapter):
     "https://huggingface.co/datasets/dronefreak/BDD100K",
     "https://huggingface.co/datasets/ShantyCam/bdd100k-det",
     "https://www.kaggle.com/datasets/solesensei/solesensei_bdd100k",
+    "https://www.kaggle.com/datasets/marquis03/bdd100k",
+    "https://www.kaggle.com/datasets/a7madmostafa/bdd100k-yolo",
   )
+  KAGGLE_SLUGS = (
+    "solesensei/solesensei_bdd100k",
+    "marquis03/bdd100k",
+    "a7madmostafa/bdd100k-yolo",
+  )
+
+  def _maybe_fetch_kaggle(self) -> None:
+    if self._images():
+      return
+    from training.data.kaggle_auth import download_kaggle_dataset, kaggle_available
+    if not kaggle_available():
+      return
+    for slug in self.KAGGLE_SLUGS:
+      dest = self.data_root / "sources" / "bdd100k" / slug.split("/", 1)[1]
+      download_kaggle_dataset(slug, dest)
+      if self._images():
+        return
 
   def _images(self) -> list[Path]:
     hits: list[Path] = []
@@ -70,6 +89,7 @@ class BDD100KAdapter(SourceAdapter):
     return bool(self._images())
 
   def iter_samples(self, max_samples: int = 1) -> Iterator[UnifiedSample]:
+    self._maybe_fetch_kaggle()
     plan, action = plan_from_speed_curve(12.0)
     for i, path in enumerate(self._images()[:max_samples]):
       yield _image_sample(self, path, plan, action, 12.0, "US", False)

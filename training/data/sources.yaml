@@ -137,7 +137,10 @@ sources:
     region: US Palo Alto
     right_hand_traffic: true
     highway: false
-    notes: "Register at woven.toyota/en/prediction-dataset."
+    local_path_env: LYFT_ROOT
+    kaggle_datasets:
+      - philculliton/lyft-full-training-set
+    notes: "Register at woven.toyota/en/prediction-dataset, or download Kaggle philculliton/lyft-full-training-set with KAGGLE_USERNAME/KAGGLE_KEY or ~/.kaggle/kaggle.json."
 
   once:
     adapter: training.data.adapters.suites:OnceAdapter
@@ -162,7 +165,11 @@ sources:
     right_hand_traffic: true
     highway: mixed
     local_path_env: BDD100K_ROOT
-    notes: "Official bdd-data.berkeley.edu portal is dead. Use ETH https://dl.cv.ethz.ch/bdd100k/data/, Hugging Face copies (dronefreak/BDD100K, ShantyCam/bdd100k-det), or Kaggle, or set BDD100K_ROOT. Images have no 10 s ego pose."
+    kaggle_datasets:
+      - solesensei/solesensei_bdd100k
+      - marquis03/bdd100k
+      - a7madmostafa/bdd100k-yolo
+    notes: "Official bdd-data.berkeley.edu portal is dead. Use ETH https://dl.cv.ethz.ch/bdd100k/data/, Hugging Face copies, or Kaggle solesensei/solesensei_bdd100k, marquis03/bdd100k, a7madmostafa/bdd100k-yolo. Kaggle creds: KAGGLE_USERNAME/KAGGLE_KEY or ~/.kaggle/kaggle.json. Or set BDD100K_ROOT. Images have no 10 s ego pose."
 
   kitti:
     adapter: training.data.adapters.images:KittiAdapter
@@ -235,6 +242,19 @@ sources:
     right_hand_traffic: true
     highway: true
     notes: "If CARLA is not installed, the adapter emits the built-in kinematic RHT highway generator."
+
+  teslacam:
+    adapter: training.data.adapters.teslacam:TeslaCamAdapter
+    size: "owner USB clips, ~1 min each, HW4 six-camera"
+    license: owner footage
+    access: local
+    login_required: false
+    deploy_ok: true
+    local_path_env: TESLACAM_DIR
+    region: UAE
+    right_hand_traffic: true
+    highway: mixed
+    notes: "training/teslacam prepare_teslacam writes comma2k19-style segments (video.hevc + global_pose). Set TESLACAM_DIR to the TeslaCam USB folder."
 
   metadrive:
     adapter: training.data.adapters.synthetic:MetaDriveAdapter

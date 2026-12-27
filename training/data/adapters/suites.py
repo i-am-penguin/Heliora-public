@@ -204,6 +204,28 @@ class Argoverse2Adapter(_LocalOrLoginAdapter):
 
 class LyftAdapter(_LocalOrLoginAdapter):
   patterns = ("*.zarr", "*.json", "*.parquet")
+  KAGGLE_SLUG = "philculliton/lyft-full-training-set"
+
+  def _maybe_fetch_kaggle(self) -> None:
+    if self._files():
+      return
+    from training.data.kaggle_auth import download_kaggle_dataset, kaggle_available
+    if not kaggle_available():
+      return
+    download_kaggle_dataset(self.KAGGLE_SLUG, self.data_root / "sources" / "lyft_level5")
+
+  def has_local_sample(self) -> bool:
+    return super().has_local_sample()
+
+  def iter_samples(self, max_samples: int = 1):
+    self._maybe_fetch_kaggle()
+    yield from super().iter_samples(max_samples=max_samples)
+
+  def missing_reason(self) -> str:
+    return (
+      "lyft_level5: register at woven.toyota, or download Kaggle philculliton/lyft-full-training-set "
+      "with KAGGLE_USERNAME/KAGGLE_KEY or ~/.kaggle/kaggle.json, or set a local path."
+    )
 
 
 class OnceAdapter(_LocalOrLoginAdapter):

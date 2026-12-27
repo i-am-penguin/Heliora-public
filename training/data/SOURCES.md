@@ -26,6 +26,12 @@ comma-four weights are not trained on non-commercial or YouTube-ToS data.
   (or `HUGGING_FACE_HUB_TOKEN`) for gated repos such as PhysicalAI-AV. Without a
   token they fall back to ungated sources (comma, KITTI AWS, Argoverse S3, HF/ETH
   BDD mirrors, OpenDV CSV).
+- **Kaggle:** account `heliorauae27` exists. The key stays on Heliora's box, not in
+  this repo. Loaders read `KAGGLE_USERNAME`/`KAGGLE_KEY` or `~/.kaggle/kaggle.json`.
+  Mirrors: `solesensei/solesensei_bdd100k`, `marquis03/bdd100k`,
+  `a7madmostafa/bdd100k-yolo`, `philculliton/lyft-full-training-set`.
+- **TeslaCam:** `training.teslacam.ingest.prepare_teslacam` writes comma2k19-style
+  segments. Set `TESLACAM_DIR` to the USB folder.
 
 ## Owner signup list
 

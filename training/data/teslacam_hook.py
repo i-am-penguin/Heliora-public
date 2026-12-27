@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """TeslaCam ingestion hook for Heliora training.
 
-TODO(training/teslacam): when the training/teslacam branch lands, it should provide
-  training/teslacam/ingest.py exposing
-      prepare_teslacam(src: Path, dst: Path) -> int
+training/teslacam (44cb7397) provides
+  training.teslacam.ingest.prepare_teslacam(src, dst) -> int
   which converts a Tesla USB "TeslaCam" folder (RecentClips/SavedClips/SentryClips,
   *-front.mp4 etc.) into comma2k19-style segment folders:
       <dst>/<clip>/<n>/video.hevc

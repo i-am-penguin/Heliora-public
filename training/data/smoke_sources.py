@@ -85,8 +85,8 @@ def main() -> None:
   for r in report["sources"]:
     if (not r["login_required"]) and r["status"] not in ("loaded",):
       # OpenDV metadata is public; ONCE/BDD/KITTI/comma/synthetic/argoverse should load if samples exist.
-      if r["status"] == "public_but_sample_missing" and r["name"] in ("once",):
-        # ONCE is public via Google Drive/Baidu, but this VM hit a Drive quota wall.
+      if r["status"] == "public_but_sample_missing" and r["name"] in ("once", "teslacam"):
+        # ONCE Drive quota; TeslaCam needs the owner's USB folder on this VM.
         continue
       must.append(r["name"])
   if must or report["failures"]:
