@@ -1,3 +1,19 @@
+# Heliora — personal openpilot fork for 2026 Tesla Model Y (UAE)
+
+Private fork of [commaai/openpilot](https://github.com/commaai/openpilot) `master` (8acf040, the source of the openpilot v1.0.1 nightly-dev build), with `opendbc` vendored as plain files so this repo is self-contained.
+
+**Roadmap**
+
+1. Car recognition fix — **done**. Adds the steering (EPS) firmware `TeMYG4_Main_0.0.0 (92),Y4OC003.11.2` of the 2026 Model Y to the Model Y fingerprint list, so the car is no longer detected as MOCK ([commaai/opendbc#4219](https://github.com/commaai/opendbc/pull/4219)).
+2. Lateral offset setting to compensate for a mount that is off-centre or rotated sideways.
+3. Adjacent-vehicle lateral buffer: gently move away from a vehicle that is too close in the next lane, using Tesla blind-spot signals, then return to lane centre.
+4. UAE localisation: speed limits from the car's CAN messages, UAE signs and road conventions.
+5. Simulator plus fine-tuning of the driving model on an RTX 3090.
+
+> Development fork. Not reviewed by comma.ai. Test carefully, and keep supervising the car at all times.
+
+---
+
 <div align="center" style="text-align: center;">
 
 <h1>openpilot</h1>
