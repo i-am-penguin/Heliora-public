@@ -116,8 +116,11 @@ class TrafficActor:
   width_m: float = 1.90
   d_fn: Callable[[float, float], float] | None = None  # (t, ego_s) -> d
   v_fn: Callable[[float, float], float] | None = None  # (t, ego_s) -> v
+  kind: str = "car"
+  prev_d: float | None = None
 
   def step(self, dt: float, t: float, ego_s: float) -> None:
+    self.prev_d = self.d
     if self.v_fn is not None:
       self.v = max(0.0, float(self.v_fn(t, ego_s)))
     self.s += self.v * dt
@@ -208,7 +211,8 @@ class TeslaModelYPlant:
     return st
 
 
-def compute_traffic_signals(ego: EgoState, actors: list[TrafficActor], lane_width: float = DEFAULT_LANE_WIDTH_M) -> dict:
+def compute_traffic_signals(ego: EgoState, actors: list[TrafficActor], lane_width: float = DEFAULT_LANE_WIDTH_M,
+                           long_safety: bool = False) -> dict:
   """Compute Tesla BSM signals, lead vehicle kinematics, and exact edge-to-edge clearances."""
   left_bsm = False
   right_bsm = False
@@ -216,6 +220,7 @@ def compute_traffic_signals(ego: EgoState, actors: list[TrafficActor], lane_widt
   min_any_gap = None
   lead_dist = None
   lead_v = None
+  lead_kind = "car"
   left_close_dist = None   # lateral gap to closest left adjacent vehicle
   right_close_dist = None  # lateral gap to closest right adjacent vehicle
 
@@ -239,12 +244,30 @@ def compute_traffic_signals(ego: EgoState, actors: list[TrafficActor], lane_widt
     if min_any_gap is None or clearance < min_any_gap:
       min_any_gap = clearance
 
-    # Lead vehicle detection (same lane: |dd| < 1.6 m and ahead)
-    if ds > 0.0 and abs(dd) < 1.6:
+    # Lead vehicle detection (same lane: |dd| < 1.6 m and ahead).
+    # With Heliora longitudinal safety, also treat cutting-in vehicles and
+    # crossing / waiting pedestrians as leads before they fully enter the path.
+    in_path = abs(dd) < 1.6
+    ped = (getattr(act, "kind", "car") == "pedestrian") or act.length_m <= 1.0 or act.width_m <= 0.85
+    cutting_in = False
+    if long_safety and ds > 0.0:
+      prev_d = getattr(act, "prev_d", None)
+      actor_d = act.d - ego.d
+      if ped and abs(actor_d) < 4.2 and ds < 95.0:
+        in_path = True
+      elif abs(actor_d) < max(4.1, lane_width * 1.15):
+        # 100 Hz steps move |d| by ~0.01-0.02 m during a 2-3 s cut-in, so use a
+        # small epsilon rather than a 1.5 cm gate that can miss the manoeuvre.
+        if prev_d is not None and abs(act.d) + 1e-4 < abs(prev_d):
+          cutting_in = True
+        elif abs(actor_d) < 2.4:
+          cutting_in = True
+    if ds > 0.0 and (in_path or cutting_in):
       d_lead = ds - (half_ego_l + act.length_m / 2.0)
       if lead_dist is None or d_lead < lead_dist:
         lead_dist = d_lead
         lead_v = act.v
+        lead_kind = "pedestrian" if ped else getattr(act, "kind", "car")
 
     # Tesla blind-spot / adjacent vehicle zone: longitudinal [-12 m, +10 m], adjacent lane
     if -12.0 <= ds <= 10.0 and 1.2 <= abs(dd) <= lane_width * 1.35:
@@ -264,6 +287,7 @@ def compute_traffic_signals(ego: EgoState, actors: list[TrafficActor], lane_widt
     "right_bsm": right_bsm,
     "lead_dist": lead_dist,
     "lead_v": lead_v,
+    "lead_kind": lead_kind,
     "min_lat_gap": min_lat_gap,
     "min_any_gap": min_any_gap,
     "left_close_dist": left_close_dist,

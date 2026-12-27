@@ -257,6 +257,7 @@ def build_actor_from_config(a: ActorConfig) -> TrafficActor:
     width_m=a.width_m,
     d_fn=d_fn,
     v_fn=v_fn,
+    kind=a.kind,
   )
 
 

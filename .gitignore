@@ -98,3 +98,13 @@ build/
 .context/
 PLAN.md
 TASK.md
+
+# Detector weights are fetched on demand (Apache-2.0 YOLOX-Nano); not stored in git/LFS.
+openpilot/selfdrive/modeld/models/heliora_yolox_nano.onnx
+
+# Heliora simulation outputs (keep the written report; do not commit bulky JSON/HTML)
+sim_reports/
+sim_reports_full/*.json
+sim_reports_full/*.html
+sim_reports_full/*.jsonl
+sim_reports_full/*_checkpoint.jsonl

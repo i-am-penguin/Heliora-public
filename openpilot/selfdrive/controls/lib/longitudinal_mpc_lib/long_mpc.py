@@ -243,6 +243,9 @@ class LongitudinalMpc:
     self.last_cloudlog_t = 0
     self.crash_cnt = 0.0
     self.solution_status = 0
+    self._prev_lead_two_y = None
+    if not hasattr(self, "heliora_long_safety_enabled"):
+      self.heliora_long_safety_enabled = False
     # timers
     self.solve_time = 0.0
     self.x0 = np.zeros(X_DIM)
@@ -333,8 +336,27 @@ class LongitudinalMpc:
   def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard):
     t_follow = get_T_FOLLOW(personality)
 
-    lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, radarstate.leadOne)
-    lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, radarstate.leadTwo)
+    lead_one = radarstate.leadOne
+    lead_two = radarstate.leadTwo
+    # When Heliora longitudinal safety is enabled, treat a laterally closing
+    # secondary lead as the primary obstacle so cut-ins are braked earlier.
+    if self.heliora_long_safety_enabled and lead_two is not None and getattr(lead_two, "present", False):
+      y2 = abs(float(getattr(lead_two, "yRel", 0.0)))
+      closing = self._prev_lead_two_y is not None and y2 + 1e-3 < abs(self._prev_lead_two_y)
+      near_path = y2 < 2.4
+      in_range = 0.5 < float(lead_two.dRel) < 85.0
+      slower = float(lead_two.vLead) < float(self.x0[1]) - 0.3
+      if in_range and (closing or near_path) and (slower or near_path):
+        lead_one_missing = lead_one is None or not getattr(lead_one, "present", False)
+        closer_or_missing = lead_one_missing or float(lead_two.dRel) <= float(lead_one.dRel) + 4.0
+        if closer_or_missing:
+          lead_one = lead_two
+      self._prev_lead_two_y = float(getattr(lead_two, "yRel", 0.0))
+    elif lead_two is not None and getattr(lead_two, "present", False):
+      self._prev_lead_two_y = float(getattr(lead_two, "yRel", 0.0))
+
+    lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, lead_one)
+    lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, lead_two)
 
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance

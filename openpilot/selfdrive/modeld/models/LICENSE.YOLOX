@@ -1,0 +1,12 @@
+YOLOX
+Copyright (c) 2021-2022 Megvii Inc. All rights reserved.
+
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+The Heliora detector ships Megvii YOLOX-Nano ONNX weights
+(`heliora_yolox_nano.onnx`, SHA-256
+c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d)
+from https://github.com/Megvii-BaseDetection/YOLOX (Apache-2.0).
+Ultralytics YOLO / YOLOv5-v8 weights are intentionally not used (AGPL-3.0).

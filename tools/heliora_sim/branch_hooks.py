@@ -39,6 +39,9 @@ class BranchStack:
   uae_rules_module: Any = None
   multicam_fusion_obj: Any = None
   multicam_protocol_mod: Any = None
+  long_safety_obj: Any = None
+  long_safety_supported: bool = False
+  perception_mode: str = "realistic"
 
 
 def _probe_lateral_offset() -> tuple[Any, Any, Any, bool, list[str]]:
@@ -148,6 +151,16 @@ def _probe_multicam_module() -> tuple[Any, Any, list[str]]:
 
 def load_branch_stack() -> BranchStack:
   """Instantiate real openpilot & opendbc Tesla Model Y control stack from current PYTHONPATH."""
+  import os
+  import sys
+  target = os.environ.get("HELIORA_TARGET_REPO")
+  if target:
+    # Keep already-imported target-branch openpilot/opendbc. Only ensure the
+    # target roots stay ahead of the simulator checkout for any late imports.
+    for p in (os.path.join(target, "opendbc_repo"), target):
+      if p in sys.path:
+        sys.path.remove(p)
+      sys.path.insert(0, p)
   from opendbc.car.structs import car as car_structs
   from opendbc.car.tesla.carcontroller import CarController
   from opendbc.car.tesla.fingerprints import FW_VERSIONS
@@ -194,6 +207,20 @@ def load_branch_stack() -> BranchStack:
   except Exception:
     pass
   mc_fusion_obj, mc_proto_mod, mc_features = _probe_multicam_module()
+  long_safety_obj = None
+  long_safety_supported = False
+  try:
+    from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import HelioraLongitudinalSafety
+    long_safety_obj = HelioraLongitudinalSafety(
+      delay_s=float(getattr(CP, "longitudinalActuatorDelay", 0.15)),
+    )
+    # Simulator evaluates the overlay enabled, matching HelioraLateralBuffer's
+    # sim path. On-car default remains Param OFF.
+    long_safety_obj.set_enabled(True)
+    long_safety_supported = True
+    lat_features = lat_features + ["openpilot.selfdrive.controls.lib.heliora_longitudinal_safety.HelioraLongitudinalSafety"]
+  except Exception:
+    long_safety_obj = None
 
   # Instantiate CurveSpeed with UAE conservative tuning if the branch supports it
   cs_sig = inspect.signature(CurveSpeed.__init__)
@@ -233,6 +260,9 @@ def load_branch_stack() -> BranchStack:
     uae_rules_module=uae_rules_mod,
     multicam_fusion_obj=mc_fusion_obj,
     multicam_protocol_mod=mc_proto_mod,
+    long_safety_obj=long_safety_obj,
+    long_safety_supported=long_safety_supported,
+    perception_mode="realistic",
   )
 
 
