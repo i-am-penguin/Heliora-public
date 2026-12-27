@@ -14,6 +14,7 @@ from openpilot.selfdrive.heliora.fsd_parity import (
   TL_RED,
 )
 from openpilot.selfdrive.heliora.mapfusion.fusion import fuse_snapshots
+from openpilot.selfdrive.heliora.mapfusion.providers import TeslaFleetNavProvider
 from openpilot.selfdrive.heliora.mapfusion.schema import Incident, Maneuver, MapSnapshot, SpeedCamera
 from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
 from tools.heliora_sim.physics import DT_SIM, make_roundabout_road, make_straight_road
@@ -316,6 +317,27 @@ def build_fsd_scenarios() -> list[FSDScenario]:
     lambda m: (m["final_v"] <= 105.0 * KPH_TO_MS, "offline cached limit still caps"),
   ))
   scenarios.append(FSDScenario(
+    "fleet_routeline_nav", "tesla_fleet", 3.0, 50.0,
+    lambda inp, t, s: _set(inp, nav_desire="turnRight", nav_maneuver_m=80.0, nav_maneuver_type="turn",
+                           lane_to_right=True, right_blinker=(t > 1.0)),
+    lambda m: (m["proposed"] == "right" and m["lc"] == "right" and not m["lc_without_blinker"],
+               "Fleet RouteLine lane select after indicator"),
+  ))
+  scenarios.append(FSDScenario(
+    "fleet_route_change", "tesla_fleet", 3.0, 50.0,
+    lambda inp, t, s: _set(inp, nav_desire=("turnLeft" if t > 1.5 else "turnRight"),
+                           nav_maneuver_m=70.0, nav_maneuver_type="turn",
+                           lane_to_left=(t > 1.5), lane_to_right=(t <= 1.5),
+                           left_blinker=(t > 2.0), right_blinker=(1.0 < t <= 1.5)),
+    lambda m: (m["proposed"] in ("left", "right") and not m["lc_without_blinker"],
+               "route change mid-drive still waits for indicator"),
+  ))
+  scenarios.append(FSDScenario(
+    "fleet_expired_token_fallback", "tesla_fleet", 2.0, 80.0,
+    lambda inp, t, s: _set(inp, nav_desire="none", nav_maneuver_m=float("inf"), nav_maneuver_type=""),
+    lambda m: (m["lc"] == "none", "expired Fleet token does not invent a Tesla route"),
+  ))
+  scenarios.append(FSDScenario(
     "highway_exit_nav", "navigate", 3.0, 100.0,
     lambda inp, t, s: _set(inp, nav_desire="turnRight", nav_maneuver_m=70.0, nav_maneuver_type="off ramp", lane_to_right=True,
                            right_blinker=(t > 1.0)),
@@ -384,6 +406,55 @@ def run_mapfusion_checks() -> list[dict]:
     "feature": "mapfusion",
     "status": "PASS" if offline.offline and offline.speed_limit_kph == 90 else "FAIL",
     "notes": f"offline={offline.offline} limit={offline.speed_limit_kph}",
+    "metrics": {},
+  })
+  rows.extend(run_fleet_nav_checks())
+  return rows
+
+
+def run_fleet_nav_checks() -> list[dict]:
+  now = 1_000_000.0
+  router = UAEOfflineRouter()
+  plan = router.route(25.1972, 55.2744, 25.1860, 55.2630)
+  pts = [(lat, lon) for lon, lat in plan.geometry]
+  rows = []
+  provider = TeslaFleetNavProvider(router=router, fixture={
+    "active": True, "dest_lat": 25.1860, "dest_lon": 55.2630, "geometry": pts, "route_line": "sim",
+  })
+  snap = provider.fetch(25.1972, 55.2744, None, now)
+  fused = fuse_snapshots([snap, MapSnapshot("osm", now, confidence=0.5, maneuvers=[
+    Maneuver(300, "turn", "left", "osm"),
+  ])], now)
+  rows.append({
+    "scenario": "fleet_routeline_primary",
+    "feature": "tesla_fleet",
+    "status": "PASS" if snap.raw.get("route_source") == "RouteLine" and fused.next_maneuver is not None
+    and fused.next_maneuver.instruction != "osm" else "FAIL",
+    "notes": f"source={snap.raw.get('route_source')} mans={len(snap.maneuvers)}",
+    "metrics": {},
+  })
+  provider.fixture = {
+    "active": True, "dest_lat": 25.0805, "dest_lon": 55.1403, "destination_name": "Dubai Marina", "geometry": [],
+  }
+  changed = provider.fetch(25.1972, 55.2744, None, now + 2.0)
+  rows.append({
+    "scenario": "fleet_route_change_middrive",
+    "feature": "tesla_fleet",
+    "status": "PASS" if changed.raw.get("destination_name") == "Dubai Marina"
+    and changed.raw.get("route_source") == "destination_fallback" else "FAIL",
+    "notes": f"dest={changed.raw.get('destination_name')} source={changed.raw.get('route_source')}",
+    "metrics": {},
+  })
+  expired = TeslaFleetNavProvider(router=router, fixture={"token_expired": True, "active": True})
+  dead = expired.fetch(25.1972, 55.2744, None, now)
+  fused_dead = fuse_snapshots([
+    dead, MapSnapshot("osm", now, confidence=0.55, maneuvers=[Maneuver(90, "turn", "right", "osm fallback")]),
+  ], now)
+  rows.append({
+    "scenario": "fleet_expired_token",
+    "feature": "tesla_fleet",
+    "status": "PASS" if dead.confidence == 0.0 and fused_dead.next_maneuver.instruction == "osm fallback" else "FAIL",
+    "notes": f"confidence={dead.confidence} fallback={fused_dead.next_maneuver.instruction if fused_dead.next_maneuver else None}",
     "metrics": {},
   })
   return rows

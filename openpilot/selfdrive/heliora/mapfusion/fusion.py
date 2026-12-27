@@ -41,11 +41,11 @@ def fuse_snapshots(snaps: Iterable[MapSnapshot], now: float | None = None) -> Fu
     if snap.stale:
       fused.offline = True
     if snap.speed_limit_kph > 0.0:
-      limit_votes.append((snap.speed_limit_kph, w * (1.3 if snap.source == "tesla" else 1.0)))
+      limit_votes.append((snap.speed_limit_kph, w * (1.3 if snap.source in ("tesla", "tesla_fleet") else 1.0)))
     if snap.traffic_speed_kph > 0.0:
       traffic_votes.append((snap.traffic_speed_kph, w))
     if snap.maneuvers:
-      if snap.source == "tesla" and tesla_maneuver is None:
+      if snap.source in ("tesla", "tesla_fleet") and tesla_maneuver is None:
         tesla_maneuver = snap.maneuvers[0]
       elif other_maneuver is None:
         other_maneuver = snap.maneuvers[0]

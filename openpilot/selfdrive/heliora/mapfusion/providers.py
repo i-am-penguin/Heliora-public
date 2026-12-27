@@ -11,6 +11,17 @@ from typing import Any
 from openpilot.selfdrive.heliora.mapfusion.cache import MapCache
 from openpilot.selfdrive.heliora.mapfusion.schema import Incident, Maneuver, MapSnapshot, SpeedCamera
 from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
+from openpilot.selfdrive.heliora.tesla_fleet_nav import (
+  FLEET_API_EU,
+  POLL_INTERVAL_S,
+  fetch_vehicle_drive_state,
+  is_unauthorized,
+  map_match_route,
+  parse_telemetry_payload,
+  parse_vehicle_data,
+  refresh_access_token,
+  route_to_destination,
+)
 from openpilot.selfdrive.heliora.uae_osm import haversine_m
 
 HTTP_TIMEOUT_S = 4.0
@@ -74,6 +85,179 @@ class TeslaNavProvider(MapProvider):
       elif left and not right:
         snap.maneuvers.append(Maneuver(dist or 80.0, "off ramp", "left", "Tesla nav exit left"))
     return snap
+
+
+class TeslaFleetNavProvider(MapProvider):
+  """Primary Tesla screen route via Fleet API / telemetry relay. No Chassis CAN."""
+  name = "tesla_fleet"
+
+  def __init__(self, params=None, cache: MapCache | None = None, router: UAEOfflineRouter | None = None,
+               fixture: dict | None = None):
+    self.params = params
+    self.cache = cache or MapCache(ttl_s=90.0)
+    self.router = router if router is not None else UAEOfflineRouter()
+    self.fixture = fixture
+    self._last_poll = 0.0
+    self.last_dest: tuple[float, float] | None = None
+
+  def fetch(self, lat: float, lon: float, dest: tuple[float, float] | None, now: float) -> MapSnapshot:
+    snap = MapSnapshot(source=self.name, timestamp_s=now, confidence=0.92)
+    if self.fixture is not None:
+      return self._from_state_dict(self.fixture, lat, lon, now)
+    enabled = True
+    if self.params is not None:
+      try:
+        raw = self.params.get("HelioraTeslaFleetNav", return_default=True)
+        enabled = bool(raw) if not isinstance(raw, str) else raw not in ("", "0")
+      except Exception:
+        enabled = False
+    if not enabled:
+      snap.confidence = 0.0
+      return snap
+
+    token = _key(self.params, "HelioraTeslaFleetToken", "HELIORA_TESLA_FLEET_TOKEN")
+    vin = _key(self.params, "HelioraTeslaFleetVin", "HELIORA_TESLA_FLEET_VIN")
+    relay = _key(self.params, "HelioraTeslaFleetRelayUrl", "HELIORA_TESLA_FLEET_RELAY_URL")
+    base = _key(self.params, "HelioraTeslaFleetAudience", "HELIORA_TESLA_FLEET_AUDIENCE") or FLEET_API_EU
+
+    state = None
+    if relay:
+      try:
+        from openpilot.selfdrive.heliora.tesla_fleet_nav import http_json
+        state = parse_telemetry_payload(http_json(relay))
+        self.cache.put("tesla_fleet", _fleet_state_to_dict(state))
+      except Exception:
+        cached, stale = self.cache.get_stale_ok("tesla_fleet")
+        if cached:
+          return self._from_state_dict(cached, lat, lon, now, stale=True)
+    if state is None and token and vin:
+      if now - self._last_poll < POLL_INTERVAL_S:
+        cached, stale = self.cache.get_stale_ok("tesla_fleet")
+        if cached:
+          return self._from_state_dict(cached, lat, lon, now, stale=stale)
+      try:
+        payload = fetch_vehicle_drive_state(base, vin, token)
+        state = parse_vehicle_data(payload)
+        self._last_poll = now
+        self.cache.put("tesla_fleet", _fleet_state_to_dict(state))
+      except Exception as exc:
+        if is_unauthorized(exc) and self._try_refresh():
+          try:
+            token = _key(self.params, "HelioraTeslaFleetToken", "HELIORA_TESLA_FLEET_TOKEN")
+            payload = fetch_vehicle_drive_state(base, vin, token)
+            state = parse_vehicle_data(payload)
+            self._last_poll = now
+            self.cache.put("tesla_fleet", _fleet_state_to_dict(state))
+          except Exception:
+            state = None
+        if state is None:
+          cached, _stale = self.cache.get_stale_ok("tesla_fleet")
+          if cached and not is_unauthorized(exc):
+            return self._from_state_dict(cached, lat, lon, now, stale=True)
+          snap.confidence = 0.0
+          snap.stale = True
+          snap.raw = {"token_expired": is_unauthorized(exc)}
+          return snap
+    if state is None:
+      cached, stale = self.cache.get_stale_ok("tesla_fleet")
+      if cached:
+        return self._from_state_dict(cached, lat, lon, now, stale=True)
+      snap.confidence = 0.0
+      return snap
+    return self._state_to_snap(state, lat, lon, now, stale=False)
+
+  def _try_refresh(self) -> bool:
+    refresh = _key(self.params, "HelioraTeslaFleetRefresh", "HELIORA_TESLA_FLEET_REFRESH")
+    client_id = _key(self.params, "HelioraTeslaFleetClientId", "HELIORA_TESLA_FLEET_CLIENT_ID")
+    secret = _key(self.params, "HelioraTeslaFleetClientSecret", "HELIORA_TESLA_FLEET_CLIENT_SECRET")
+    if not refresh or not client_id:
+      return False
+    try:
+      tok = refresh_access_token(refresh, client_id, secret)
+      access = str(tok.get("access_token") or "")
+      new_refresh = str(tok.get("refresh_token") or refresh)
+      if not access:
+        return False
+      if self.params is not None:
+        self.params.put("HelioraTeslaFleetToken", access)
+        self.params.put("HelioraTeslaFleetRefresh", new_refresh)
+      return True
+    except Exception:
+      return False
+
+  def _from_state_dict(self, data: dict, lat: float, lon: float, now: float, stale: bool = False) -> MapSnapshot:
+    from openpilot.selfdrive.heliora.tesla_fleet_nav import FleetNavState
+    st = FleetNavState(
+      active=bool(data.get("active")),
+      destination_name=str(data.get("destination_name") or ""),
+      dest_lat=float(data.get("dest_lat") or 0.0),
+      dest_lon=float(data.get("dest_lon") or 0.0),
+      minutes_to_arrival=float(data.get("minutes_to_arrival") or 0.0),
+      miles_to_arrival=float(data.get("miles_to_arrival") or 0.0),
+      traffic_delay_min=float(data.get("traffic_delay_min") or 0.0),
+      route_line=str(data.get("route_line") or ""),
+      geometry=[tuple(p) for p in (data.get("geometry") or [])],
+      source=str(data.get("source") or "fixture"),
+      token_expired=bool(data.get("token_expired")),
+      stale=stale or bool(data.get("stale")),
+    )
+    if st.token_expired:
+      snap = MapSnapshot(source=self.name, timestamp_s=now, confidence=0.0, stale=True)
+      snap.raw = {"token_expired": True}
+      return snap
+    return self._state_to_snap(st, lat, lon, now, stale=st.stale)
+
+  def _state_to_snap(self, state, lat: float, lon: float, now: float, stale: bool) -> MapSnapshot:
+    snap = MapSnapshot(source=self.name, timestamp_s=now, confidence=0.92 if not stale else 0.4, stale=stale)
+    if not state.active:
+      snap.confidence = 0.0
+      return snap
+    if abs(state.dest_lat) > 0.1 and abs(state.dest_lon) > 0.1:
+      self.last_dest = (state.dest_lat, state.dest_lon)
+    geom: list[tuple[float, float]] = []
+    maneuvers: list[Maneuver] = []
+    if state.geometry:
+      geom, maneuvers = map_match_route(self.router, state.geometry)
+      snap.raw["route_source"] = "RouteLine"
+    elif self.last_dest is not None:
+      geom, maneuvers = route_to_destination(self.router, lat, lon, self.last_dest[0], self.last_dest[1])
+      snap.raw["route_source"] = "destination_fallback"
+    snap.geometry = geom
+    snap.maneuvers = maneuvers
+    snap.raw.update({
+      "destination_name": state.destination_name,
+      "dest_lat": state.dest_lat,
+      "dest_lon": state.dest_lon,
+      "minutes_to_arrival": state.minutes_to_arrival,
+      "miles_to_arrival": state.miles_to_arrival,
+      "traffic_delay_min": state.traffic_delay_min,
+    })
+    if self.params is not None and self.last_dest is not None:
+      try:
+        self.params.put("HelioraTeslaFleetDestLat", float(self.last_dest[0]))
+        self.params.put("HelioraTeslaFleetDestLon", float(self.last_dest[1]))
+        self.params.put("HelioraTeslaFleetDestName", state.destination_name)
+        self.params.put_bool("HelioraTeslaFleetActive", True)
+      except Exception:
+        pass
+    return snap
+
+
+def _fleet_state_to_dict(state) -> dict:
+  return {
+    "active": state.active,
+    "destination_name": state.destination_name,
+    "dest_lat": state.dest_lat,
+    "dest_lon": state.dest_lon,
+    "minutes_to_arrival": state.minutes_to_arrival,
+    "miles_to_arrival": state.miles_to_arrival,
+    "traffic_delay_min": state.traffic_delay_min,
+    "route_line": state.route_line,
+    "geometry": state.geometry,
+    "source": state.source,
+    "token_expired": state.token_expired,
+    "stale": state.stale,
+  }
 
 
 class OsmProvider(MapProvider):

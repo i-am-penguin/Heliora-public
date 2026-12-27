@@ -18,6 +18,7 @@ from openpilot.selfdrive.heliora.mapfusion.providers import (
   GoogleProvider,
   HereProvider,
   OsmProvider,
+  TeslaFleetNavProvider,
   TeslaNavProvider,
   TomTomProvider,
   WazeProvider,
@@ -100,6 +101,7 @@ class FSDRuntime:
     if self.map_fusion_enabled and self._fusion is None:
       self._fusion = MapFusionEngine([
         TeslaNavProvider(p),
+        TeslaFleetNavProvider(p, router=self.router),
         OsmProvider(router=self.router),
         GoogleProvider(p),
         WazeProvider(p),
@@ -297,6 +299,14 @@ class FSDRuntime:
           dest_ll = parse_waze_deeplink(link)
         except Exception:
           dest_ll = None
+      if dest_ll is None and self.params is not None:
+        try:
+          flat = float(self.params.get("HelioraTeslaFleetDestLat", return_default=True) or 0.0)
+          flon = float(self.params.get("HelioraTeslaFleetDestLon", return_default=True) or 0.0)
+          if abs(flat) > 0.1 and abs(flon) > 0.1:
+            dest_ll = (flat, flon)
+        except Exception:
+          pass
       now = time.monotonic()
       if (self._fused is None or now - self._fusion_t > 5.0) and not self._fusion_busy:
         self._fusion_busy = True

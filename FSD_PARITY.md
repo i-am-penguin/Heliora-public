@@ -107,6 +107,45 @@ Owner route `<dongle-id>/00000000--7a747f0735` was not reachable as a public rlo
 
 `tesla_nav.py` publishes next-branch distance/side, road class, map speed, and nav-active. Missing frames fall back cleanly.
 
+## Tesla screen route via Fleet API (no Chassis tap)
+
+`0x238` is Chassis CAN and is out of the stock harness. Heliora therefore reads the same screen route from Tesla's official Fleet API / Fleet Telemetry. No new cables.
+
+Verified against [Tesla Fleet Telemetry available data](https://developer.tesla.com/docs/fleet-api/fleet-telemetry/available-data), [vehicle endpoints](https://developer.tesla.com/docs/fleet-api/endpoints/vehicle-endpoints), and `teslamotors/fleet-telemetry` `vehicle_data.proto`:
+
+| Field | Where | vehicle_data equivalent | Notes |
+|---|---|---|---|
+| `active_route_destination` | `GET /api/1/vehicles/{vin}/vehicle_data` `drive_state` | `DestinationName` | Invalid / empty if no destination |
+| `active_route_latitude` / `active_route_longitude` | `drive_state` | `DestinationLocation` | Needs `vehicle_location` scope; request `endpoints=drive_state;location_data` |
+| `active_route_minutes_to_arrival` | `drive_state` | `MinutesToArrival` | Firmware 2024.26+ for telemetry |
+| `active_route_miles_to_arrival` | `drive_state` | `MilesToArrival` | Firmware 2024.26+ for telemetry |
+| `active_route_traffic_minutes_delay` | `drive_state` | `RouteTrafficMinutesDelay` | |
+| `active_route_energy_at_arrival` | `drive_state` | `ExpectedEnergyPercentAtTripArrival` | Logged only |
+| `RouteLine` | Fleet Telemetry only | none | Base64 of a precision-6 Google polyline. Not in `vehicle_data`. |
+| `RouteLastUpdated` | Fleet Telemetry | none | Tesla documents this field as broken; it returns no data |
+| `DestinationName` | Fleet Telemetry | `active_route_destination` | Requires `vehicle_location` |
+
+`vehicle_data_cached` never contains `drive_state`. Heliora does not call `wake_up`. Polling is every 20 s (limit is 60 realtime data requests / minute). Tesla recommends Fleet Telemetry over polling; `RouteLine` is only available that way.
+
+`tesla_fleet_nav.py` + `TeslaFleetNavProvider` (`source=tesla_fleet`):
+
+1. If a relay URL returns telemetry JSON with `RouteLine`, decode it, map-match onto the UAE graph, and use that as the primary route.
+2. Else poll `vehicle_data` for destination / ETA and route on the UAE graph (Google remains a voter).
+3. Expired / missing token: provider confidence 0; fusion falls back to OSM / Google / Mapbox.
+
+UAE / Middle East Fleet API base URL: `https://fleet-api.prd.eu.vn.cloud.tesla.com`. Some Middle East accounts have historically been reported on the NA host; set `HelioraTeslaFleetAudience` if `GET /api/1/users/region` says otherwise.
+
+### Fleet on-device setup (no account is created in this branch)
+
+1. Create a Tesla developer app at [developer.tesla.com](https://developer.tesla.com/). Store client id/secret in `HelioraTeslaFleetClientId` / `HelioraTeslaFleetClientSecret`.
+2. Host the app public key and register the partner account on the EU base URL.
+3. OAuth with scopes `openid offline_access vehicle_device_data vehicle_location`. Store the access token in `HelioraTeslaFleetToken` and the refresh token in `HelioraTeslaFleetRefresh`. Never hardcode tokens.
+4. Virtual key pairing is required for Fleet Telemetry config and commands. Reading `vehicle_data` needs the location scope; streaming `RouteLine` also needs the virtual key and firmware 2024.26+.
+5. Optional tiny relay: point `HelioraTeslaFleetRelayUrl` at a small server that receives Fleet Telemetry and serves the latest JSON (`RouteLine`, `DestinationLocation`, `DestinationName`, `MilesToArrival`, `MinutesToArrival`, `RouteTrafficMinutesDelay`).
+6. Set `HelioraTeslaFleetNav` and `HelioraTeslaFleetVin`.
+
+Pricing (Tesla billing docs): pay per use. Streaming 150,000 signals / $1, data requests 500 / $1, wakes 50 / $1, commands 1,000 / $1. Each account gets a **$10 monthly discount** that covers typical personal use. Default billing limit is 0 until a payment method and limit are set. Auth calls are free. UAE is not in Tesla's published billing-limit country list; confirm payment setup in the developer dashboard.
+
 ## Offline UAE graph
 
 Built from Geofabrik `gcc-states-latest.osm.pbf` (ODbL): motorable ways across the UAE, plus residential streets inside Dubai / Abu Dhabi / Sharjah boxes. Compact gzip on the comma four.
@@ -133,6 +172,7 @@ Each provider returns a `MapSnapshot`: route geometry, maneuvers, speed limit, t
 | Source | How | Config |
 |---|---|---|
 | Tesla screen nav | CAN `0x238` / DAS ACTIVE_NAV | `HelioraTeslaNav` |
+| Tesla Fleet route | Fleet API `vehicle_data` destination + optional telemetry `RouteLine` relay | `HelioraTeslaFleetNav`, token/refresh/VIN params |
 | Google Maps | Routes API `POST https://routes.googleapis.com/directions/v2:computeRoutes` with `routingPreference=TRAFFIC_AWARE`; Roads API `GET https://roads.googleapis.com/v1/speedLimits` | `HelioraGoogleMapsKey` or env `HELIORA_GOOGLE_MAPS_KEY`. Never hardcoded. |
 | Waze | Official Waze for Cities / Partner JSON feed only (`alerts`, `jams`, `irregularities`). Deep-link destination import `https://waze.com/ul?ll=lat,lon&navigate=yes`. | `HelioraWazeFeedUrl`, `HelioraWazeDeepLink` |
 | HERE | Traffic API v7 `https://data.traffic.hereapi.com/v7/incidents` | `HelioraHereKey` or `HELIORA_HERE_KEY` |
@@ -186,6 +226,11 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | `HelioraFSDToll` | 1 | Salik/Darb hold lane |
 | `HelioraFSDHazards` | 1 | Hazard-ahead slow |
 | `HelioraTeslaNav` | 0 | ON after on-device `0x238` confirmation |
+| `HelioraTeslaFleetNav` | 0 | Fleet API / telemetry screen route |
+| `HelioraTeslaFleetToken` | "" | Fleet API access token |
+| `HelioraTeslaFleetRefresh` | "" | Fleet API refresh token |
+| `HelioraTeslaFleetVin` | "" | Vehicle VIN |
+| `HelioraTeslaFleetRelayUrl` | "" | Optional telemetry relay for `RouteLine` |
 | `HelioraMapFusion` | 1 | Multi-source map fusion |
 | `HelioraGoogleMapsKey` | "" | Google Maps Platform key |
 | `HelioraWazeFeedUrl` | "" | Waze for Cities JSON feed URL |
@@ -199,7 +244,7 @@ Alpha longitudinal (`openpilotLongitudinalControl`) is required for the overlay 
 
 ## Navigation
 
-Priority: Tesla screen nav (when seen) → openpilot `navd` / Mapbox → offline UAE graph → map-fusion maneuver if the others are silent. `HelioraFSDNav` starts `navd` even if `NavigationEnabled` is off. Desires map to openpilot `Desire.turnLeft` / `turnRight` / `keepLeft` / `keepRight` / lane-change. Lane changes still wait for the indicator.
+Priority: Tesla CAN nav (when `0x238` is seen) → Tesla Fleet `RouteLine` / destination route → openpilot `navd` / Mapbox → offline UAE graph → other fusion maneuvers. `HelioraFSDNav` starts `navd` even if `NavigationEnabled` is off. Desires map to openpilot `Desire.turnLeft` / `turnRight` / `keepLeft` / `keepRight` / lane-change. Lane changes still wait for the indicator.
 
 ## Sims
 
@@ -211,9 +256,9 @@ Command:
 PYTHONPATH=. python3 tools/heliora_sim/fsd_scenarios.py
 ```
 
-Result: **44/44 PASS** (closed-loop FSD + Tesla nav + map fusion + offline Marina route).
+Result: **50/50 PASS** (closed-loop FSD + Tesla nav + map fusion + Fleet RouteLine / route change / expired token + offline Marina route).
 
-Unit tests: `pytest openpilot/selfdrive/heliora/test_fsd_parity.py openpilot/selfdrive/heliora/test_tesla_nav.py openpilot/selfdrive/heliora/mapfusion/test_mapfusion.py` plus existing UAE tests. **111 passed**.
+Unit tests: `pytest openpilot/selfdrive/heliora/test_fsd_parity.py openpilot/selfdrive/heliora/test_tesla_nav.py openpilot/selfdrive/heliora/test_tesla_fleet_nav.py openpilot/selfdrive/heliora/mapfusion/test_mapfusion.py` plus existing UAE tests. **117 passed**.
 
 ## Tests still required on device
 
@@ -222,3 +267,4 @@ Unit tests: `pytest openpilot/selfdrive/heliora/test_fsd_parity.py openpilot/sel
 - Confirm wiperSettings polarity.
 - Supervised road test of stop-and-go, indicator-gated LC, and nav desires.
 - Optional: paste Google / Waze / HERE / TomTom credentials and confirm hotspot fallback when the phone drops.
+- Configure Tesla Fleet OAuth on device and confirm `drive_state.active_route_*` while a screen route is active. Confirm `RouteLine` only if a telemetry relay is running.
