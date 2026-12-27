@@ -48,6 +48,9 @@ class LongitudinalPlanner:
     self.uae_sl_offset_kph = 0
     self.uae_curve_slowdown = False
     self.uae_speed_limit_kph = 0.0
+    self.uae_fog_control = False
+    self.uae_school_zone_control = False
+    self.uae_roundabout_yield = False
     self.uae_params_frame = 0
     self.update_uae_params()
 
@@ -67,8 +70,17 @@ class LongitudinalPlanner:
       self.uae_curve_slowdown = uae and self.params.get_bool("HelioraUAECurveSlowdown") and self.CP.openpilotLongitudinalControl
       offset = self.params.get("HelioraUAESpeedLimitOffsetKph", return_default=True)
       self.uae_sl_offset_kph = int(offset) if offset is not None else 0
-      limit = self.params.get("HelioraUAESpeedLimitKph", return_default=True)
-      self.uae_speed_limit_kph = float(limit) if limit is not None else 0.0
+      self.uae_fog_control = uae and self.params.get_bool("HelioraUAEFogSpeedControl") and self.CP.openpilotLongitudinalControl
+      self.uae_school_zone_control = uae and self.params.get_bool("HelioraUAESchoolZoneControl") and self.CP.openpilotLongitudinalControl
+      self.uae_roundabout_yield = uae and self.params.get_bool("HelioraUAERoundaboutYield") and self.CP.openpilotLongitudinalControl
+      fused = self.params.get("HelioraUAEFusedLimitKph", return_default=True)
+      can_lim = self.params.get("HelioraUAESpeedLimitKph", return_default=True)
+      f_val = float(fused) if fused is not None else 0.0
+      c_val = float(can_lim) if can_lim is not None else 0.0
+      if f_val > 0.0 and c_val > 0.0:
+        self.uae_speed_limit_kph = min(f_val, c_val)
+      else:
+        self.uae_speed_limit_kph = f_val if f_val > 0.0 else c_val
     except Exception:
       cloudlog.exception("Heliora UAE: failed to read params")
       self.uae_sl_control = False
