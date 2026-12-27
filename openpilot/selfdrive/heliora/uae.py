@@ -1,5 +1,5 @@
 """
-Heliora UAE localisation: pure logic (no cereal / params dependencies so it is unit-testable).
+Heliora UAE localization: pure logic (no cereal / params dependencies so it is unit-testable).
 
 Features (all gated by params, see README):
   * Decode Tesla's speed-limit signals from DAS_status (0x39B) on the party CAN bus.
@@ -163,7 +163,7 @@ def keep_right_advisory(limit_kph: float, v_ego_ms: float, lane_to_right: bool,
                         left_blinker: bool = False, right_blinker: bool = False) -> bool:
   """
   Advisory only. True when on a highway (posted limit >= 100 km/h), a lane exists to the right,
-  the car is well below the posted limit, and no blinker is on (driver may be manoeuvring).
+  the car is well below the posted limit, and no blinker is on (driver may be maneuvering).
   """
   if left_blinker or right_blinker or not lane_to_right:
     return False

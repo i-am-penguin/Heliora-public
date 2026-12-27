@@ -1,7 +1,7 @@
 """
 Heliora UAE onroad HUD overlay (passive / display only).
 
-Draws the speed limit recognised by the Tesla (km/h, published by card as HelioraUAESpeedLimitKph)
+Draws the speed limit recognized by the Tesla (km/h, published by card as HelioraUAESpeedLimitKph)
 as a Vienna-style red-ring sign, and an advisory "keep right" hint on highways when the car is well
 below the posted limit while a lane exists to its right. Never commands steering or lane changes.
 """
