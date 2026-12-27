@@ -74,7 +74,9 @@ class TestParams(OpenpilotTestCase):
 
   def test_get_bool(self):
     self.params.remove("IsMetric")
-    assert self.params.get_bool("IsMetric")  # Heliora: metric by default
+    # get_bool does not apply Params defaults; manager writes IsMetric=1 at start (Heliora UAE).
+    assert self.params.get_default_value("IsMetric")
+    assert not self.params.get_bool("IsMetric")
 
     self.params.put_bool("IsMetric", True, block=True)
     assert self.params.get_bool("IsMetric")
