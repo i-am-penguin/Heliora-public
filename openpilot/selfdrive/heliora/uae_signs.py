@@ -272,7 +272,7 @@ class UAESignDetector:
 
   def _load_digit_session(self) -> None:
     try:
-      import onnxruntime as ort  # type: ignore
+      import onnxruntime as ort  # type: ignore[import-not-found]
       providers = [p for p in ("QNNExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider")
                    if p in ort.get_available_providers()]
       if not providers:

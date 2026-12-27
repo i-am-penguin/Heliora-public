@@ -402,10 +402,17 @@ def apply_longitudinal(a_stock: float, should_stop_stock: bool, out: FSDOutputs)
   """Take the more conservative of stock planner and FSD overlay."""
   a = a_stock
   stop = should_stop_stock
-  if out.a_target < a:
+  # Stock MPC already follows leads. FSD follow-gap alone must not rewrite that plan.
+  reasons = set(out.reasons or [])
+  # Stock longitudinal MPC already handles lead follow, stationary leads, and model stops.
+  stock_handled = {"follow_gap", "stationary_lead", "model_should_stop"}
+  comfort_only = (not reasons) or reasons <= stock_handled
+  if comfort_only:
+    return float(a), bool(stop)
+  if math.isfinite(out.a_target) and out.a_target < a:
     a = out.a_target
   if out.should_stop:
     stop = True
-  if math.isfinite(out.v_cap_ms) and out.a_target < 0.0:
+  if math.isfinite(out.v_cap_ms) and math.isfinite(out.a_target) and out.a_target < 0.0:
     a = min(a, out.a_target)
   return float(a), bool(stop)

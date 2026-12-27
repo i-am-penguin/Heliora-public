@@ -628,12 +628,14 @@ class FSDPlanner:
       if out.creep and v < CREEP_SPEED_MS and not out.should_stop:
         out.a_target = clip_accel(max(out.a_target, 0.35), TESLA_ACCEL_MIN, 0.6)
     else:
-      out.a_target = 0.0
+      # No FSD reason to change the stock plan. A zero here would clamp replay and highway cruise.
+      out.a_target = float("inf")
 
-    # Never command accel above profile max
-    if out.a_target > out.accel_max:
+    # Never command accel above profile max when FSD actually chose an acceleration
+    if math.isfinite(out.a_target) and out.a_target > out.accel_max:
       out.a_target = out.accel_max
-    out.a_target = clip_accel(out.a_target)
+    if math.isfinite(out.a_target):
+      out.a_target = clip_accel(out.a_target)
     return out
 
 

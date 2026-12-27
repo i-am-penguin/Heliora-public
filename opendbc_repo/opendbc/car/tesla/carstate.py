@@ -149,6 +149,7 @@ class CarState(CarStateBase):
     except (KeyError, TypeError, ValueError):
       pass
     try:
+      self._optional_can(cp_ap_party, "DAS_status2")
       long_w = int(cp_ap_party.vl["DAS_status2"].get("DAS_longCollisionWarning", 0) or 0)
       self.das_long_warning = long_w
       # MCVL / MCVL2 and MCVR / MCVR2: Tesla DAS moving-cross-vehicle warnings
@@ -158,13 +159,21 @@ class CarState(CarStateBase):
       self.das_cross_left = False
       self.das_cross_right = False
     try:
-      stalk = int(cp_party.vl["SCCM_leftStalk"]["SCCM_turnIndicatorStalkStatus"])
-      # 1 UP_1 / 2 UP_2 = right on LHD Tesla; 3 DOWN_1 / 4 DOWN_2 = left
-      self.stalk_right = stalk in (1, 2)
-      self.stalk_left = stalk in (3, 4)
-    except (KeyError, TypeError, ValueError):
+      # Optional on older replay logs. Missing stalk frames must not invalidate CarState.
+      if "SCCM_leftStalk" not in cp_party.message_states and 0x249 not in cp_party.message_states:
+        cp_party._add_message("SCCM_leftStalk")
+      stalk_state = cp_party.message_states.get(0x249)
+      if stalk_state is not None:
+        stalk_state.ignore_alive = True
+      if stalk_state is not None and stalk_state.timestamps:
+        stalk = int(cp_party.vl["SCCM_leftStalk"]["SCCM_turnIndicatorStalkStatus"])
+        # 1 UP_1 / 2 UP_2 = right on LHD Tesla; 3 DOWN_1 / 4 DOWN_2 = left
+        self.stalk_right = stalk in (1, 2)
+        self.stalk_left = stalk in (3, 4)
+    except (KeyError, TypeError, ValueError, RuntimeError):
       pass
     try:
+      self._optional_can(cp_ap_party, "DAS_road")
       das_road = cp_ap_party.vl["DAS_road"]
       self.traffic_light = int(das_road.get("DAS_trafficLightColor", 0) or 0)
       self.stop_line_m = float(das_road.get("DAS_stopLineDist", 0.0) or 0.0)
@@ -182,10 +191,12 @@ class CarState(CarStateBase):
     except (KeyError, TypeError, ValueError):
       self.das_lane_departure = 0
     try:
+      self._optional_can(cp_ap_party, "DAS_status2")
       self.das_pp_offset_m = float(cp_ap_party.vl["DAS_status2"]["DAS_ppOffsetDesiredRamp"])
     except (KeyError, TypeError, ValueError):
       self.das_pp_offset_m = float("nan")
     try:
+      self._optional_can(cp_ap_party, "DAS_road")
       self.das_stop_line_dist_m = float(cp_ap_party.vl["DAS_road"]["DAS_stopLineDist"])
     except (KeyError, TypeError, ValueError):
       self.das_stop_line_dist_m = float("nan")
@@ -212,6 +223,18 @@ class CarState(CarStateBase):
     self.das_control = copy.copy(cp_ap_party.vl["DAS_control"])
 
     return ret
+
+  @staticmethod
+  def _optional_can(parser, name: str) -> None:
+    """Keep optional Heliora RX messages from invalidating CarState when a log lacks them."""
+    if name not in parser.vl:
+      parser._add_message(name)
+    msg = parser.dbc.name_to_msg.get(name)
+    if msg is None:
+      return
+    state = parser.message_states.get(msg.address)
+    if state is not None:
+      state.ignore_alive = True
 
   @staticmethod
   def get_can_parsers(CP):
