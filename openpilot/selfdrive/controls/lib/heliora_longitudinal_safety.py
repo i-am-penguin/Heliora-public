@@ -54,7 +54,7 @@ GOVERNOR_LATENCY_S = 0.35  # actuator 0.15 s + perception 0.20 s
 GOVERNOR_MARGIN_M = 5.0
 STATIONARY_CONFIRM_FRAMES = 3
 STATIONARY_LEAD_PROB = 0.15
-NIGHT_CROSSING_CAP_KPH = 32.0
+NIGHT_CROSSING_CAP_KPH = 26.0
 URBAN_NIGHT_CAP_KPH = 40.0
 
 
@@ -403,6 +403,11 @@ class HelioraLongitudinalSafety:
         delay_s=self.delay_s, a_min=self.a_min, a_max=self.a_max,
       )
     decision = self._apply_governor_and_das(v_ego, decision, lead)
+    if (self.enabled and self.night and lead is not None and lead.kind == "pedestrian"
+        and lead.d_rel < 22.0 and v_ego > 0.4):
+      decision = SafetyDecision(
+        a_target=self.a_min, fcw=True, emergency=True, lead=lead, reason="night_pedestrian_hold",
+      )
     self.last_decision = decision
     return decision
 

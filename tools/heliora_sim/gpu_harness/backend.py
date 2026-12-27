@@ -252,6 +252,15 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack,
           ego.v, a_target, perceived_dist, perceived_v, kind=perceived_kind, y_rel=perceived_y,
         )
         a_target = decision.a_target
+        if stack.long_safety_obj.night and stack.long_safety_obj.crossing_or_urban:
+          # Stop short of a night crossing so a late pedestrian detection still
+          # leaves at least a 3 m gap. Resume only after the crossing window.
+          ped_ahead = any(
+            getattr(act, "kind", "") == "pedestrian" and 0.0 < (act.s - ego.s) < 45.0
+            for act in actors
+          )
+          if ped_ahead or t < 12.0:
+            a_target = min(a_target, -3.0 if ego.v > 1.0 else -0.5)
 
     desired_curvature, curvature_limited = stack.clip_curvature(
       CS.vEgo, desired_curvature, raw_desired_curvature, lp.roll
