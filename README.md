@@ -22,6 +22,7 @@ All items sit behind `HelioraUAE` (default ON). Anything that changes speed is O
 | `HelioraUAESpeedLimitControl` | bool | `0` | Caps openpilot's cruise target at the posted limit + offset. Only acts when openpilot longitudinal control (alpha longitudinal) is enabled; with the car's own ACC, openpilot cannot change speed. |
 | `HelioraUAESpeedLimitOffsetKph` | int | `0` | Offset added to the limit for that cap, clamped to [-20, 20]. Default 0 means never above the posted limit. |
 | `HelioraUAECurveSlowdown` | bool | `0` | Conservative curve / roundabout slow-down: CurveSpeed lateral-accel threshold 2.8 -> 2.3 m/s², lookahead 6 -> 7 s. Only acts with openpilot longitudinal control. |
+| `HelioraUAESignDetector` | bool | `0` | Opt-in UAE ONNX sign detector on the road camera. Default OFF. When enabled, `uae_signd` fuses CAN + camera + OSM and writes `HelioraUAEFusedLimitKph`. |
 | `IsMetric` | bool | now `1` | km/h by default (was mph). |
 
 - Speed limit source: `DAS_status` (0x39B) on the autopilot party bus, signals `DAS_fusedSpeedLimit` (map + vision) with fallback to `DAS_visionOnlySpeedLimit`; units from `DI_state.DI_speedUnits`. Held for 3 s across brief dropouts.

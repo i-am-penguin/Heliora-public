@@ -26,6 +26,10 @@ def check_added_large_files(filenames: list[str], max_kb: int) -> int:
   for filename in filenames:
     if filename in ignored:
       continue
+    # Fork-only Heliora ONNX weights are stored in git, not LFS, because CI
+    # fetches LFS from the openpilot Hugging Face bucket.
+    if filename.startswith("openpilot/selfdrive/heliora/models/") and filename.endswith(".onnx"):
+      continue
 
     size_kb = math.ceil(os.stat(filename).st_size / 1024)
     if size_kb > max_kb:

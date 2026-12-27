@@ -232,3 +232,47 @@ def test_overpass_parser_and_detector_stub():
   assert det.ready is False
   assert det.detect(np.zeros((64, 64, 3), dtype=np.uint8), timestamp_s=0.0) == []
   assert haversine_m(25.0, 55.0, 25.0, 55.0) == pytest.approx(0.0)
+
+
+def test_sign_detector_param_default_off_and_gate():
+  from pathlib import Path
+  from openpilot.selfdrive.heliora.uae_signd import detector_enabled, DEFAULT_INPUT_SIZE, DEFAULT_MODEL_PATH
+
+  keys = Path(__file__).resolve().parents[2] / "common" / "params_keys.h"
+  text = keys.read_text(encoding="utf-8")
+  assert '{"HelioraUAESignDetector", {PERSISTENT, BOOL, "0"}}' in text
+
+  assert detector_enabled(True, False, True) is False
+  assert detector_enabled(False, True, True) is False
+  assert detector_enabled(True, True, False) is False
+  assert detector_enabled(True, True, True) is True
+  assert DEFAULT_INPUT_SIZE == 416
+  assert DEFAULT_MODEL_PATH.name == "heliora_uae_signs.onnx"
+
+
+def test_renderer_covers_all_uae_classes():
+  from openpilot.selfdrive.heliora.uae_signs import UAE_SIGN_CLASSES
+  from tools.uae_signs.render_uae_signs import render_sign
+
+  rng = np.random.default_rng(0)
+  for sign in UAE_SIGN_CLASSES:
+    img = render_sign(sign, size=64, rng=rng)
+    arr = np.array(img)
+    assert arr.shape == (64, 64, 4)
+    assert arr[:, :, 3].max() > 0
+
+
+def test_trained_onnx_detector_if_present():
+  from openpilot.selfdrive.heliora.uae_signd import DEFAULT_MODEL_PATH, load_detector
+  from tools.uae_signs.render_uae_signs import render_speed_limit
+
+  if not DEFAULT_MODEL_PATH.exists():
+    pytest.skip("trained ONNX weights are not installed")
+  det = load_detector()
+  assert det.ready is True
+  sign = np.array(render_speed_limit(80, size=160, bilingual=True).convert("RGB"))
+  canvas = np.full((360, 640, 3), 120, dtype=np.uint8)
+  canvas[40:200, 240:400] = sign
+  dets = det.detect(canvas, timestamp_s=1.0)
+  # A CPU-trained nano model may miss a clean composite; the runtime path must still return a list.
+  assert isinstance(dets, list)

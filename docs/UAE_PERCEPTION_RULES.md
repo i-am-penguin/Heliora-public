@@ -34,6 +34,7 @@ All behaviour-changing controls that affect vehicle speed default to **OFF** (`0
 | --- | --- | --- |
 | `HelioraUAE` | `1` | Passive speed-limit display & advisories |
 | `HelioraUAECameraSigns` | `1` | Passive camera sign recognition & CAN/camera fusion display |
+| `HelioraUAESignDetector` | `0` | **Opt-in**: run the UAE ONNX sign detector on the road camera (default OFF) |
 | `HelioraUAESpeedLimitControl` | `0` | **Opt-in**: cap cruise target at fused speed limit + offset |
 | `HelioraUAEFogSpeedControl` | `0` | **Opt-in**: cap cruise at 80 km/h when fog VMS gantry is detected |
 | `HelioraUAESchoolZoneControl` | `0` | **Opt-in**: cap cruise in active Mon–Fri UAE school zones (30 km/h Dubai from 1 Mar 2027) |
