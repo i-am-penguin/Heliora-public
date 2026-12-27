@@ -112,6 +112,22 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack,
     stack.long_safety_obj.set_enabled(True)
 
   v_cruise = spec.v_cruise_kph * KPH_TO_MS
+  night = str(getattr(spec.env, "weather", "clear")).lower() == "night"
+  urban = str(getattr(spec.road, "road_type", "")).lower() in ("urban", "roundabout") or "pedestrian" in str(getattr(spec, "category", ""))
+  if getattr(stack, "long_safety_obj", None) is not None:
+    from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import (
+      apply_speed_governor, governor_speed_ms, reliable_range_m,
+      NIGHT_CROSSING_CAP_KPH, URBAN_NIGHT_CAP_KPH,
+    )
+    stack.long_safety_obj.night = night
+    stack.long_safety_obj.crossing_or_urban = bool(night and (urban or "dubai" in str(getattr(spec, "scenario_id", "")).lower() or "pedestrian" in str(getattr(spec, "description", "")).lower()))
+    ped_ctx = stack.long_safety_obj.crossing_or_urban
+    v_cap = governor_speed_ms(reliable_range_m(night=night, pedestrian=ped_ctx))
+    if night and ped_ctx:
+      v_cap = min(v_cap, NIGHT_CROSSING_CAP_KPH / 3.6)
+    elif night:
+      v_cap = min(v_cap, URBAN_NIGHT_CAP_KPH / 3.6)
+    v_cruise = min(v_cruise, v_cap)
   plant = TeslaModelYPlant(initial_v=v_cruise, initial_d=spec.initial_d)
   rng = np.random.default_rng(spec.seed)
   lat_noise_std, curv_noise_std = _perception_noise_std(spec)

@@ -99,6 +99,11 @@ class CarState(CarStateBase):
 
     # AEB
     ret.stockAeb = cp_ap_party.vl["DAS_control"]["DAS_aebEvent"] == 1
+    # FCW is an extra longitudinal trigger. Stock AEB remains enabled in panda.
+    try:
+      self.stock_fcw = int(cp_ap_party.vl["DAS_status"]["DAS_forwardCollisionWarning"]) == 1
+    except (KeyError, TypeError, ValueError):
+      self.stock_fcw = False
 
     # LKAS
     ret.stockLkas = cp_ap_party.vl["DAS_steeringControl"]["DAS_steeringControlType"] == 2  # LANE_KEEP_ASSIST

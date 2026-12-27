@@ -12,8 +12,10 @@ from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import (
   actor_is_pedestrian,
   clip_accel,
   escalate_braking,
+  governor_speed_ms,
   is_physically_unstoppable,
   lead_two_is_cut_in,
+  reliable_range_m,
   required_gap,
   select_controlling_lead,
   stopping_distance,
@@ -102,3 +104,18 @@ class TestHelioraLongitudinalSafety(unittest.TestCase):
     self.assertEqual(time_to_collision(20.0, 20.0, 10.0), 2.0)
     self.assertGreater(time_to_collision(20.0, 10.0, 12.0), 100.0)
     self.assertGreater(required_gap(25.0, 0.0), required_gap(15.0, 0.0))
+
+  def test_governor_speed_fits_inside_reliable_range(self):
+    v = governor_speed_ms(reliable_range_m(night=False, pedestrian=False))
+    self.assertLess(stopping_distance(v, delay_s=0.35) + 5.0, reliable_range_m(night=False, pedestrian=False) + 0.2)
+    v91 = 91.0 / 3.6
+    self.assertGreater(stopping_distance(v91, delay_s=0.35), 94.5)
+    self.assertLess(v, v91)
+
+  def test_das_fcw_forces_emergency_brake(self):
+    safety = HelioraLongitudinalSafety()
+    safety.set_enabled(True)
+    safety.das_fcw = True
+    decision = safety.apply_lead(20.0, 0.0, None, None)
+    self.assertEqual(decision.a_target, TESLA_ACCEL_MIN)
+    self.assertTrue(decision.emergency)

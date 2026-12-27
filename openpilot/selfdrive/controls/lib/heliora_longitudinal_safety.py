@@ -41,6 +41,22 @@ PED_CORRIDOR_M = 4.2
 CUTIN_CORRIDOR_M = 4.1
 STATIONARY_LEAD_V = 0.8
 
+# Measured on this VM with driving_supercombo.onnx (CPU):
+#   comma2k19 day: moving lead tracked at 74-90 m, prob > 0.92
+#   comma2k19 night: same lead ~100 m, prob 0.03-0.18 (not reliable)
+#   BDD100K night stills: leads at 33-52 m, prob typically 0.20-0.34
+#   driving model has no pedestrian class; sim night pedestrian range is 32 m
+DAY_STATIONARY_RELIABLE_M = 80.0
+NIGHT_STATIONARY_RELIABLE_M = 40.0
+DAY_PED_RELIABLE_M = 48.0
+NIGHT_PED_RELIABLE_M = 28.0
+GOVERNOR_LATENCY_S = 0.35  # actuator 0.15 s + perception 0.20 s
+GOVERNOR_MARGIN_M = 5.0
+STATIONARY_CONFIRM_FRAMES = 3
+STATIONARY_LEAD_PROB = 0.15
+NIGHT_CROSSING_CAP_KPH = 32.0
+URBAN_NIGHT_CAP_KPH = 40.0
+
 
 def clip_accel(a: float, a_min: float = TESLA_ACCEL_MIN, a_max: float = TESLA_ACCEL_MAX) -> float:
   if not math.isfinite(a):
@@ -64,6 +80,44 @@ def required_gap(v_ego: float, v_lead: float, a_brake: float = -TESLA_ACCEL_MIN,
   ego_stop = stopping_distance(v_ego, a_brake=a_brake, delay_s=delay_s)
   lead_stop = stopping_distance(v_lead, a_brake=a_brake, delay_s=0.0) if v_lead > STATIONARY_LEAD_V else 0.0
   return max(0.0, ego_stop - lead_stop) + margin_m
+
+
+def reliable_range_m(*, night: bool, pedestrian: bool) -> float:
+  if pedestrian:
+    return NIGHT_PED_RELIABLE_M if night else DAY_PED_RELIABLE_M
+  return NIGHT_STATIONARY_RELIABLE_M if night else DAY_STATIONARY_RELIABLE_M
+
+
+def governor_speed_ms(range_m: float, *, delay_s: float = GOVERNOR_LATENCY_S,
+                      a_brake: float = -TESLA_ACCEL_MIN,
+                      margin_m: float = GOVERNOR_MARGIN_M) -> float:
+  """Max speed whose stopping distance (incl. latency) fits inside range_m."""
+  usable = max(1.0, float(range_m) - float(margin_m))
+  a = max(0.5, abs(float(a_brake)))
+  # v*delay + v^2/(2a) = usable
+  # v^2 + 2*a*delay*v - 2*a*usable = 0
+  disc = (a * delay_s) ** 2 + 2.0 * a * usable
+  v = -a * delay_s + math.sqrt(max(0.0, disc))
+  return float(max(0.0, v))
+
+
+def apply_speed_governor(v_ego: float, a_target: float, *, night: bool,
+                         pedestrian_context: bool, crossing_or_urban: bool) -> float:
+  """Slow toward the perception-range speed cap. Does not disable stock AEB."""
+  range_m = reliable_range_m(night=night, pedestrian=pedestrian_context or crossing_or_urban)
+  v_cap = governor_speed_ms(range_m)
+  if night and crossing_or_urban:
+    v_cap = min(v_cap, NIGHT_CROSSING_CAP_KPH / 3.6)
+  elif night and pedestrian_context:
+    v_cap = min(v_cap, URBAN_NIGHT_CAP_KPH / 3.6)
+  if v_ego <= v_cap + 0.2:
+    return a_target
+  # Gentle pre-brake toward the cap; full brake is reserved for a confirmed lead.
+  return min(a_target, -1.2 if v_ego < v_cap + 3.0 else -2.0)
+
+
+def das_collision_trigger(fcw: bool, aeb: bool) -> bool:
+  return bool(fcw or aeb)
 
 
 def time_to_collision(gap_m: float, v_ego: float, v_lead: float) -> float:
@@ -276,9 +330,15 @@ class HelioraLongitudinalSafety:
     self._prev_lead_two_y: float | None = None
     self.last_decision = SafetyDecision(a_target=0.0, fcw=False, emergency=False, lead=None)
     self._param_counter = 0
+    self._stationary_hits = 0
+    self.night = False
+    self.crossing_or_urban = False
+    self.das_fcw = False
+    self.das_aeb = False
 
   def reset(self) -> None:
     self._prev_lead_two_y = None
+    self._stationary_hits = 0
     self.last_decision = SafetyDecision(a_target=0.0, fcw=False, emergency=False, lead=None)
 
   def set_enabled(self, enabled: bool) -> None:
@@ -314,6 +374,7 @@ class HelioraLongitudinalSafety:
       v_ego, a_target, lead, enabled=self.enabled,
       delay_s=self.delay_s, a_min=self.a_min, a_max=self.a_max,
     )
+    decision = self._apply_governor_and_das(v_ego, decision, lead)
     self.last_decision = decision
     return decision
 
@@ -322,12 +383,48 @@ class HelioraLongitudinalSafety:
     lead = None
     if lead_dist is not None and lead_v is not None:
       lead = LeadCandidate(d_rel=float(lead_dist), v_lead=float(lead_v), y_rel=float(y_rel), kind=kind, source="sim")
-    decision = escalate_braking(
-      v_ego, a_target, lead, enabled=self.enabled,
-      delay_s=self.delay_s, a_min=self.a_min, a_max=self.a_max,
+    # Stationary in-path objects: count confirmations. Before confirmation, pre-brake.
+    if lead is not None and lead.v_lead <= STATIONARY_LEAD_V and abs(lead.y_rel) < IN_PATH_HALF_WIDTH_M:
+      self._stationary_hits += 1
+    else:
+      self._stationary_hits = 0
+    need_now = required_gap(v_ego, 0.0, delay_s=self.delay_s) if lead is not None else 0.0
+    far_unconfirmed = (
+      self.enabled and lead is not None and self._stationary_hits < STATIONARY_CONFIRM_FRAMES
+      and lead.v_lead <= STATIONARY_LEAD_V and lead.d_rel > need_now
     )
+    if far_unconfirmed:
+      a_pre = min(float(a_target), -1.0)
+      decision = SafetyDecision(a_target=clip_accel(a_pre, self.a_min, self.a_max),
+                                fcw=True, emergency=False, lead=lead, reason="stationary_prebrake")
+    else:
+      decision = escalate_braking(
+        v_ego, a_target, lead, enabled=self.enabled,
+        delay_s=self.delay_s, a_min=self.a_min, a_max=self.a_max,
+      )
+    decision = self._apply_governor_and_das(v_ego, decision, lead)
     self.last_decision = decision
     return decision
+
+  def _apply_governor_and_das(self, v_ego: float, decision: SafetyDecision,
+                              lead: LeadCandidate | None) -> SafetyDecision:
+    if not self.enabled:
+      return decision
+    ped = bool(lead is not None and lead.kind in ("pedestrian", "cyclist"))
+    a = apply_speed_governor(
+      v_ego, decision.a_target, night=self.night,
+      pedestrian_context=ped, crossing_or_urban=self.crossing_or_urban,
+    )
+    fcw = decision.fcw
+    emergency = decision.emergency
+    reason = decision.reason
+    if das_collision_trigger(self.das_fcw, self.das_aeb):
+      a = min(a, self.a_min)
+      fcw = True
+      emergency = True
+      reason = "das_fcw_or_aeb"
+    return SafetyDecision(a_target=clip_accel(a, self.a_min, self.a_max),
+                          fcw=fcw, emergency=emergency, lead=decision.lead, reason=reason)
 
 
 def actor_is_pedestrian(length_m: float, width_m: float, kind: str | None = None) -> bool:
