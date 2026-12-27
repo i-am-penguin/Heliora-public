@@ -153,7 +153,8 @@ def main() -> None:
   args = ap.parse_args()
 
   ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-  policy = ScarabPolicyHeads()
+  # Architecture tensors come from stock Scarab; fine-tuned values then overwrite them.
+  policy = ScarabPolicyHeads.from_onnx(args.base_onnx)
   policy.load_state_dict(ckpt["state_dict"])
   export_weights_to_onnx(args.base_onnx, policy, args.output_onnx, checkpoint_tag=args.tag)
   slices = get_output_slices(args.output_onnx)

@@ -79,10 +79,16 @@ def get_output_slices(onnx_path: Path) -> dict[str, slice]:
 
 
 class ScarabPolicyHeads(nn.Module):
-  """Exact PyTorch replica of openpilot 1.0 Scarab plan + action + residual_action heads."""
+  """Exact PyTorch replica of openpilot 1.0 Scarab plan + action + residual_action heads.
 
-  def __init__(self) -> None:
+  Construction always starts from comma's shipped driving_supercombo.onnx weights.
+  Random / scratch initialization is rejected so fine-tunes stay on the public
+  pretrained policy.
+  """
+
+  def __init__(self, onnx_path: Path | str | None = None) -> None:
     super().__init__()
+    self.init_source: str | None = None
     self.plan_norm = nn.LayerNorm(512, eps=1e-5)
     self.plan_fc1 = nn.Linear(512, 1024, bias=False)
     self.plan_fc2 = nn.Linear(1024, 512, bias=False)
@@ -101,6 +107,12 @@ class ScarabPolicyHeads(nn.Module):
     self.res_fc1 = nn.Linear(512, 1024, bias=False)
     self.res_fc2 = nn.Linear(1024, 512, bias=False)
     self.res_out = nn.Linear(512, 2, bias=True)
+    if onnx_path is None:
+      raise RuntimeError(
+        "ScarabPolicyHeads cannot start from random weights. "
+        "Load comma stock weights with ScarabPolicyHeads.from_onnx(driving_supercombo.onnx)."
+      )
+    self.load_stock_onnx(Path(onnx_path))
 
   def forward(self, select_4: torch.Tensor, select_7: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     hp = self.plan_norm(select_4)
@@ -135,12 +147,16 @@ class ScarabPolicyHeads(nn.Module):
         n_train += p.numel()
     return n_train
 
-  @classmethod
-  def from_onnx(cls, onnx_path: Path) -> "ScarabPolicyHeads":
-    model = cls()
+  def load_stock_onnx(self, onnx_path: Path) -> None:
+    onnx_path = Path(onnx_path)
+    if not onnx_path.exists() or onnx_path.stat().st_size < 1_000_000:
+      raise FileNotFoundError(
+        f"Stock pretrained ONNX missing or still an LFS pointer: {onnx_path}. "
+        "Run: python3 lfs.py --exclude '*big_driving*,*dmonitoring*' pull"
+      )
     onnx_model = onnx.load(str(onnx_path))
     inits = {i.name: numpy_helper.to_array(i).astype(np.float32) for i in onnx_model.graph.initializer}
-    state = model.state_dict()
+    state = self.state_dict()
     for onnx_name, pt_name in PARAM_MAP.items():
       if onnx_name not in inits:
         raise KeyError(f"Expected initializer {onnx_name} missing from {onnx_path}")
@@ -148,8 +164,12 @@ class ScarabPolicyHeads(nn.Module):
       if tuple(state[pt_name].shape) != tuple(arr.shape):
         raise ValueError(f"Shape mismatch for {pt_name}: expected {tuple(state[pt_name].shape)}, got {arr.shape}")
       state[pt_name] = torch.from_numpy(arr.copy())
-    model.load_state_dict(state)
-    return model
+    self.load_state_dict(state)
+    self.init_source = str(onnx_path)
+
+  @classmethod
+  def from_onnx(cls, onnx_path: Path) -> "ScarabPolicyHeads":
+    return cls(onnx_path)
 
 
 def export_weights_to_onnx(

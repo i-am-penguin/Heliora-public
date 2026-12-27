@@ -374,8 +374,14 @@ def train(cfg: dict[str, Any], force_reextract: bool = False, teacher_pack: Path
   train_loader = make_loader(train_idx, shuffle=True)
   val_loader = make_loader(val_idx, shuffle=False)
 
-  model = ScarabPolicyHeads.from_onnx(Path(cfg["model"]["base_onnx"])).to(device)
+  base_onnx = Path(cfg["model"]["base_onnx"])
+  model = ScarabPolicyHeads.from_onnx(base_onnx).to(device)
   n_trainable = model.set_trainable_scope(str(cfg["training"]["trainable_scope"]))
+  print(
+    f"[train] Fine-tune init: comma stock Scarab weights from {base_onnx} "
+    f"(MIT driving_supercombo.onnx). Vision backbone stays frozen; "
+    f"only policy heads are updated. Random/scratch init is disabled."
+  )
   print(f"[train] Trainable parameters ({cfg['training']['trainable_scope']}): {n_trainable:,}")
 
   criterion = SafetyFirstLoss(cfg["loss"]).to(device)
@@ -467,6 +473,8 @@ def train(cfg: dict[str, Any], force_reextract: bool = False, teacher_pack: Path
         "config": cfg,
         "feature_cache": str(cache_file),
         "teacher_name": teacher_name,
+        "init_source": str(base_onnx),
+        "init_policy": "comma_stock_scarab_supercombo",
         "val_metrics": va_metrics,
       }, best_ckpt)
 
@@ -479,6 +487,9 @@ def train(cfg: dict[str, Any], force_reextract: bool = False, teacher_pack: Path
     "teacher_name": teacher_name,
     "device": str(device),
     "feature_cache": str(cache_file),
+    "init_source": str(base_onnx),
+    "init_policy": "comma_stock_scarab_supercombo",
+    "backbone": "frozen_stock_scarab_onnx",
     "stock_val": stock_val,
     "history": history,
   }, indent=2))
