@@ -1,35 +1,29 @@
-# Heliora Headless Simulation & Validation Suite
+# Heliora Full-Coverage Simulation Suite (`sim/full`)
 
-Deterministic, reproducible 100 Hz closed-loop simulation and validation harness for **i-am-penguin/Heliora** (2026 Tesla Model Y Juniper AWD + comma four).
+End-to-end simulation & validation framework for **2026 Tesla Model Y Juniper AWD (HW4, UAE)** on **comma four**.
 
-## Fidelity & Architecture
+## What Is Included
 
-On a headless CPU-only Linux host (no NVIDIA GPU, no OpenGL/Mesa/Docker), MetaDrive's 3D Panda3D camera renderer and openpilot's 764 MB GPU vision network (modeld) cannot run. Instead, this suite achieves the highest workable closed-loop fidelity on CPU:
+1. **RTX 3090 GPU Vision-in-the-Loop Harness** (`tools/heliora_sim/gpu_harness/`):
+   - **MetaDrive backend** (`metadrive_runner.py`): extends openpilot's native `tools/sim` MetaDrive bridge to run the **real `modeld` vision model** + `calibrationd` + `controlsd` + `selfdrived` with dual comma cameras (`rgb_road` + `rgb_wide`) on CUDA, configurable mount pitch/yaw/roll/lateral offset, and real-time UAE visual augmentation (sand haze, sandstorm, night, dawn/sunset glare, desert fog, worn lane markings).
+   - **Optional Tesla HW4 multi-camera rig** (`--multicam`): renders 5 extra Tesla side/rear cameras (`tesla_left_repeater`, `tesla_right_repeater`, `tesla_left_pillar`, `tesla_right_pillar`, `tesla_rear`) and publishes side-camera metadata/tracks for `feature/multicam`.
+   - **Optional CARLA 0.9.15+ backend** (`carla_runner.py`): photorealistic towns, pedestrians, construction cones, UAE weather parameters, and the same multi-camera VisionIPC bridge.
+   - **CPU 100 Hz Controls-Level Fallback** (`backend.py`): runs any generated scenario using the real openpilot + opendbc Tesla Model Y control stack on headless CPU boxes (1,000+ scenarios in under a minute).
 
-- **Real openpilot & opendbc code from the target branch** (loaded via a clean temporary git worktree):
-  - opendbc.car.tesla.interface.CarInterface (TESLA_MODEL_Y, wheelbase 2.890 m, steerRatio 12.0, angle steering)
-  - opendbc.car.tesla.fingerprints (verifies 2026 Model Y Juniper AWD EPS firmware TeMYG4_Main_0.0.0 (92),Y4OC003.11.2)
-  - opendbc.car.vehicle_model.VehicleModel
-  - openpilot.selfdrive.controls.lib.drive_helpers.clip_curvature (ISO lateral accel/jerk limits)
-  - openpilot.selfdrive.controls.lib.latcontrol_angle.LatControlAngle
-  - openpilot.selfdrive.controls.lib.longcontrol.LongControl
-  - openpilot.selfdrive.controls.lib.curve_speed.CurveSpeed
-  - openpilot.selfdrive.controls.lib.desire_helper.DesireHelper
-  - opendbc.car.tesla.carcontroller.CarController (apply_steer_angle_limits_vm 50 Hz safety limiter + real CANPacker)
-- **100 Hz Tesla Model Y Plant & Traffic Engine**:
-  - Bicycle model with 100 ms steering actuator delay, understeer gradient, and longitudinal lag.
-  - Exact Frenet road geometry (straight, gentle/sharp clothoid curves, roundabout arc).
-  - Camera mount pitch/yaw tilt (with calibrationd convergence envelope) and lateral mounting offset.
-  - Multi-lane dynamic traffic actors generating Tesla blind-spot (leftBlindspot / rightBlindspot) and lead-vehicle kinematics.
-- **Automatic Branch Feature Detection**:
-  - Automatically probes and exercises CameraOffset and HelioraLateralBuffer (from feature/lateral-buffer) and UAE localisation modules (from feature/uae) when present on the tested branch.
+2. **Procedural Scenario Generator + OpenSCENARIO Importer**:
+   - `generator.py`: generates thousands of deterministic, stratified scenarios across **12 families** (UAE 5–6 lane highways with gantries, curves/S-curves/ramps, roundabouts, adjacent crowding/trucks, aggressive cut-ins, stalled cars & lead hard braking, urban pedestrians, construction zones, sand/haze/night/glare, worn lane markings, mount tilt/offset sweeps, and compound multi-stressor edge cases).
+   - `openscenario.py`: pure-Python ASAM OpenSCENARIO 1.0/1.1/1.2 (`.xosc`) importer with 3 UAE sample scenarios in `xosc_samples/` and public library licence notes in `LICENSES_SCENARIOS.md`.
 
-## Usage
+3. **Resumable Batch Runner & Reports** (`batch_runner.py`, `report_html.py`, `sim_full.sh`):
+   - JSONL checkpointing (`--resume`) for multi-hour GPU batches.
+   - Outputs `sim_suite`-compatible **JSON**, **Markdown**, and **interactive HTML** reports, plus side-by-side `--compare` branch delta reports.
 
-Run against any branch (default master):
+4. **One-Command Windows / WSL2 RTX 3090 Launcher** (`scripts/windows/`):
+   - Double-click `scripts/windows/run_heliora_sim_3090.bat` or run:
+     `powershell -ExecutionPolicy Bypass -File scripts\windows\run_heliora_sim_3090.ps1 -Branch integration -Count 1000 -Backend metadrive -Multicam -Resume`
 
-    ./sim_suite.sh master
-    ./sim_suite.sh feature/lateral-buffer
-    ./sim_suite.sh feature/uae
+## Quick Usage (Linux / WSL2)
 
-Reports are written to sim_reports/<branch>_report.json and sim_reports/<branch>_report.md.
+- Full 1,000+ scenario run: `./sim_full.sh feature/lateral-buffer --count 1000 --workers 4 --resume`
+- Compare two branches: `./sim_full.sh --compare sim_reports_full/master_report.json sim_reports_full/feature__lateral-buffer_report.json --compare-out sim_reports_full/compare.md`
+- Original 17-scenario quick validation: `./sim_suite.sh feature/lateral-buffer`
