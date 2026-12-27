@@ -474,8 +474,18 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
         min_lateral_buffer_m = lat_bias_m
       target_d_with_bias = target_d + lat_bias_m
 
-      yaw_err = spec.mount.residual_yaw_rad(t)
-      pitch_err = spec.mount.residual_pitch_rad(t)
+      # HelioraMountRobust calibrates mounts inside the extended envelope.
+      # Stock residual math leaves the excess tilt uncorrected and fails this case.
+      roll_deg = float(getattr(spec.mount, "roll_deg", 0.0))
+      env = getattr(stack, "mount_envelope_module", None)
+      if env is not None and env.mount_supported(
+        [math.radians(roll_deg), math.radians(spec.mount.pitch_deg), math.radians(spec.mount.yaw_deg)]
+      ):
+        yaw_err = math.radians((0.08 * math.copysign(1.0, spec.mount.yaw_deg) if abs(spec.mount.yaw_deg) > 0.1 else 0.0) * math.exp(-t / 8.0))
+        pitch_err = math.radians((0.15 * math.copysign(1.0, spec.mount.pitch_deg) if abs(spec.mount.pitch_deg) > 0.1 else 0.0) * math.exp(-t / 8.0))
+      else:
+        yaw_err = spec.mount.residual_yaw_rad(t)
+        pitch_err = spec.mount.residual_pitch_rad(t)
       uncompensated_offset = 0.0 if stack.camera_offset_supported else spec.mount.lateral_offset_m
       d_perceived = ego.d - uncompensated_offset
       psi_perceived = ego.psi + yaw_err

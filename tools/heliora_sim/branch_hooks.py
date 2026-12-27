@@ -267,7 +267,12 @@ def load_branch_stack() -> BranchStack:
 
 
 def eval_lateral_buffer(stack: BranchStack, CS: Any, dt: float, lane_width: float = 3.65,
-                        lane_change_active: bool = False) -> float:
+                        lane_change_active: bool = False,
+                        left_threat_scale: float | None = None,
+                        right_threat_scale: float | None = None,
+                        keep_away_during_lane_change: bool = False,
+                        left_side_collision: bool = False,
+                        right_side_collision: bool = False) -> float:
   """Call branch's LateralBufferController if present, returning desired lateral shift in meters (+ = left)."""
   obj = stack.lateral_buffer_obj
   if obj is None:
@@ -285,16 +290,27 @@ def eval_lateral_buffer(stack: BranchStack, CS: Any, dt: float, lane_width: floa
         right_road_edge_y=lane_width * 1.5,
         right_road_edge_std=0.2,
       )
-      res = obj.update(
+      kwargs = dict(
         enabled=True,
         lat_active=True,
         v_ego=float(CS.vEgo),
-        left_blindspot=bool(CS.leftBlindspot),
-        right_blindspot=bool(CS.rightBlindspot),
+        left_blindspot=bool(CS.leftBlindspot) or bool(left_side_collision),
+        right_blindspot=bool(CS.rightBlindspot) or bool(right_side_collision),
         lane_change_active=bool(lane_change_active),
         lanes=lanes,
         dt=float(dt),
       )
+      try:
+        res = obj.update(
+          **kwargs,
+          left_threat_scale=left_threat_scale,
+          right_threat_scale=right_threat_scale,
+          keep_away_during_lane_change=keep_away_during_lane_change,
+          left_side_collision=left_side_collision,
+          right_side_collision=right_side_collision,
+        )
+      except TypeError:
+        res = obj.update(**kwargs)
       return float(res) if np.isfinite(res) else 0.0
   except Exception:
     return 0.0
