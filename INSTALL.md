@@ -16,7 +16,7 @@ You will use three software branches:
 
 | Branch | What it is | When to use it |
 |---|---|---|
-| `release-candidate` | Heliora with the Model Y fingerprint fix, lateral buffer, and UAE features | Normal install |
+| `cloud/final-full` | Installable Heliora prebuilt for this Model Y | Normal install |
 | `device` | comma's openpilot v1.0.1 plus the Model Y fingerprint fix | Known-good fallback. Never edit this branch |
 | `master` | Source code used to build Heliora | Developers only |
 
@@ -93,7 +93,7 @@ A dry run creates the deploy key and prints what the installer would do. It does
 On the comma (in the SSH window):
 
 ```bash
-bash /data/heliora_deploy/heliora_install.sh --dry-run
+bash /data/heliora_deploy/heliora_install.sh --branch cloud/final-full --dry-run
 ```
 
 You should see the deploy public key and the line `dry-run complete; no software was changed`.
@@ -103,7 +103,7 @@ You should see the deploy public key and the line `dry-run complete; no software
 On the comma:
 
 ```bash
-bash /data/heliora_deploy/heliora_install.sh
+bash /data/heliora_deploy/heliora_install.sh --branch cloud/final-full
 ```
 
 The installer will:
@@ -112,7 +112,7 @@ The installer will:
 2. Create a deploy key if the comma does not already have one
 3. Print the public key
 4. Wait until that key can read the private Heliora repository
-5. Download `release-candidate` into `/data/openpilot.heliora`
+5. Download `cloud/final-full` into `/data/openpilot.heliora`
 6. Check that the download is the expected prebuilt (`git_src_commit`, aarch64 binaries, free space)
 7. Move the current `/data/openpilot` aside as a backup
 8. Put Heliora in `/data/openpilot`
@@ -151,6 +151,14 @@ ssh comma@192.168.43.1 "bash /data/heliora_deploy/heliora_healthcheck.sh"
 - Speeds are in km/h
 
 The first drive should be a quiet road. Keep supervising. The lateral buffer stays off until you turn it on. Speed-limit control and curve slow-down stay off until you turn them on.
+
+On that first drive, confirm:
+
+- The car fingerprints as `TESLA_MODEL_Y` with EPS firmware `TeMYG4_Main_0.0.0 (92),Y4OC003.11.2`
+- `DAS_road` is present on the Tesla party bus
+- Wiper polarity matches the stalk: wipers on should set the weather overlay, and wipers off should clear it
+
+You can also install from the comma screen: **Settings → Software**, then enter the custom software URL for branch `cloud/final-full` if that screen accepts a branch URL. The SSH installer above is the path that uses a read-only deploy key for this private repository.
 
 Useful params (optional, after you are happy with the install):
 
