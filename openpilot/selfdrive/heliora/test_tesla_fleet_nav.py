@@ -91,7 +91,7 @@ class TestFleetProvider(unittest.TestCase):
       snap,
       MapSnapshot("osm", NOW, confidence=0.5, maneuvers=[Maneuver(200, "turn", "left", "osm")]),
     ], NOW)
-    self.assertEqual(fused.next_maneuver.instruction, snap.maneuvers[0].instruction)
+    self.assertEqual((fused.next_maneuver.instruction if fused.next_maneuver is not None else ""), snap.maneuvers[0].instruction)
 
   def test_destination_fallback_without_routeline(self):
     provider = TeslaFleetNavProvider(router=ROUTER, fixture={
@@ -134,7 +134,7 @@ class TestFleetProvider(unittest.TestCase):
       snap,
       MapSnapshot("osm", NOW, confidence=0.55, maneuvers=[Maneuver(80, "turn", "right", "osm fallback")]),
     ], NOW)
-    self.assertEqual(fused.next_maneuver.instruction, "osm fallback")
+    self.assertEqual((fused.next_maneuver.instruction if fused.next_maneuver is not None else ""), "osm fallback")
     self.assertNotIn("tesla_fleet", fused.sources_used)
 
 
@@ -241,7 +241,7 @@ class TestFleetOncePerRoute(unittest.TestCase):
       snap,
       MapSnapshot("osm", NOW, confidence=0.55, maneuvers=[Maneuver(80, "turn", "right", "osm fallback")]),
     ], NOW)
-    self.assertEqual(fused.next_maneuver.instruction, "osm fallback")
+    self.assertEqual((fused.next_maneuver.instruction if fused.next_maneuver is not None else ""), "osm fallback")
 
   def test_monthly_cost_four_routes_per_day(self):
     tel = expected_monthly_cost_usd(routes_per_day=4, days=30, telemetry=True)

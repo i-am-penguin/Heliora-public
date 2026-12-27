@@ -624,7 +624,7 @@ def _waze_kind(typ: str, subtype: str) -> str:
 
 def _here_kind(typ: str) -> str:
   t = typ.lower()
-  if "clos" in t:
+  if "closure" in t or "closed" in t:
     return "closure"
   if "accident" in t:
     return "accident"

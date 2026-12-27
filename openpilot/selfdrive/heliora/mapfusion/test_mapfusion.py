@@ -59,7 +59,8 @@ class TestFusionVoting(unittest.TestCase):
       MapSnapshot("osm", NOW, confidence=0.5, maneuvers=[Maneuver(200, "turn", "left", "osm left")]),
       MapSnapshot("tesla", NOW, confidence=0.9, maneuvers=[Maneuver(80, "off ramp", "right", "tesla exit")]),
     ], NOW)
-    self.assertEqual(fused.next_maneuver.modifier, "right")
+    self.assertIsNotNone(fused.next_maneuver)
+    self.assertEqual(fused.next_maneuver.modifier if fused.next_maneuver is not None else "", "right")
     self.assertEqual(fused.lane_desire, "laneChangeRight")
 
   def test_offline_stale_cache_marks_offline(self):

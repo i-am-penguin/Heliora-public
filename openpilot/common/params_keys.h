@@ -198,7 +198,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraFSDEmergency", {PERSISTENT, BOOL, "1"}},
     {"HelioraFSDToll", {PERSISTENT, BOOL, "1"}},
     {"HelioraFSDHazards", {PERSISTENT, BOOL, "1"}},
-    {"HelioraDASTrafficLight", {CLEAR_ON_MANAGER_START, INT, "0"}},   // DAS_road colour
+    {"HelioraDASTrafficLight", {CLEAR_ON_MANAGER_START, INT, "0"}},   // DAS_road color
     {"HelioraDASStopLineM", {CLEAR_ON_MANAGER_START, FLOAT, "0.0"}},
     {"HelioraWipersActive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"HelioraFSDAdvisory", {CLEAR_ON_MANAGER_START, STRING, ""}},

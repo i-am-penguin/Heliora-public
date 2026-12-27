@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+from typing import Any, cast
 
 import numpy as np
 import requests
@@ -184,24 +185,26 @@ class RouteEngine:
       return
 
     assert self.route is not None and self.route_geometry is not None and self.last_position is not None
-    step = self.route[self.step_idx]
+    step = cast(dict[str, Any], self.route[self.step_idx])
     along_geometry, _ = along_path(self.route_geometry[self.step_idx], self.last_position)
-    distance_to_maneuver_along_geometry = step['distance'] - along_geometry
+    distance_to_maneuver_along_geometry = float(step['distance']) - along_geometry
 
     # Banner instructions are for the following maneuver step, don't use empty last step
     banner_step = step
-    if not len(banner_step['bannerInstructions']) and self.step_idx == len(self.route) - 1:
-      banner_step = self.route[max(self.step_idx - 1, 0)]
+    banners = banner_step.get('bannerInstructions') or []
+    if not len(banners) and self.step_idx == len(self.route) - 1:
+      banner_step = cast(dict[str, Any], self.route[max(self.step_idx - 1, 0)])
+      banners = banner_step.get('bannerInstructions') or []
 
     # Current instruction
     msg.navInstruction.maneuverDistance = distance_to_maneuver_along_geometry
-    set_banner(msg.navInstruction, banner_step['bannerInstructions'], distance_to_maneuver_along_geometry)
+    set_banner(msg.navInstruction, banners, distance_to_maneuver_along_geometry)
 
     # Total remaining distance and time: the rest of this step, then every step after it
-    remaining = 1.0 - along_geometry / max(step['distance'], 1)
-    future = self.route[self.step_idx + 1:]
-    msg.navInstruction.distanceRemaining = step['distance'] * remaining + sum(s['distance'] for s in future)
-    msg.navInstruction.timeRemaining = step['duration'] * remaining + sum(s['duration'] for s in future)
+    remaining = 1.0 - along_geometry / max(float(step['distance']), 1.0)
+    future = [cast(dict[str, Any], s) for s in self.route[self.step_idx + 1:]]
+    msg.navInstruction.distanceRemaining = float(step['distance']) * remaining + sum(float(s['distance']) for s in future)
+    msg.navInstruction.timeRemaining = float(step['duration']) * remaining + sum(float(s['duration']) for s in future)
 
     self.pm.send('navInstruction', msg)
 

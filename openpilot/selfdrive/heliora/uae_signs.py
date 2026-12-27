@@ -290,7 +290,10 @@ class UAESignDetector:
     chw, scale, (pad_x, pad_y) = letterbox_image(frame_rgb, self.input_size)
     inp = np.expand_dims(chw, axis=0)
     outputs = self._session.run(None, {self._input_name: inp})
-    detections = self._decode_outputs(outputs, timestamp_s, scale, pad_x, pad_y, source_camera)
+    raw_out = outputs[0] if isinstance(outputs, (list, tuple)) else outputs
+    if not isinstance(raw_out, np.ndarray):
+      return []
+    detections = self._decode_outputs([raw_out], timestamp_s, scale, pad_x, pad_y, source_camera)
     return self._refine_speed_digits(frame_rgb, detections)
 
   def _decode_outputs(

@@ -39,7 +39,7 @@ DESCRIPTIONS = {
   ),
   "HelioraFSD": tr_noop(
     "Master switch for Heliora FSD-parity overlays (traffic lights, navigate-on-route, auto lane change). " +
-    "Each behaviour also has its own param. Tesla panda accel limits are unchanged. Driver supervision is required."
+    "Each behavior also has its own param. Tesla panda accel limits are unchanged. Driver supervision is required."
   ),
   "AlwaysOnDM": tr_noop("Enable driver monitoring even when openpilot is not engaged."),
   'RecordFront': tr_noop("Upload data from the cabin camera and help improve the driver monitoring algorithm."),

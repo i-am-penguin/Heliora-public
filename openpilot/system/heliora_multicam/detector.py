@@ -201,6 +201,8 @@ class YoloxNanoDetector:
     t0 = time.perf_counter()
     out = self.session.run(None, {self.input_name: blob})[0]
     self.last_latency_ms = (time.perf_counter() - t0) * 1000.0
+    if not isinstance(out, np.ndarray):
+      return []
     return postprocess(out, scale, w, h, cam_id, conf_thr=self.conf_thr)
 
   def detect_batch(self, frames: Iterable[tuple[int, np.ndarray]]) -> list[RawBBoxDetection]:

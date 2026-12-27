@@ -121,12 +121,12 @@ def _pick_side(
 
   if _edge_confident(edge_y, edge_std):
     # Road edge is a hard outer bound; inset so the buffer stays on the pavement.
-    inset = float(edge_y) - sign * EDGE_INSET_M
+    inset = float(edge_y or 0.0) - sign * EDGE_INSET_M
     edge_conf = _clip01(1.0 - float(edge_std) / MAX_ROAD_EDGE_STD)
     candidates.append((inset, max(0.35, edge_conf), "road_edge"))
 
   if adjacent is not None and _finite(adjacent.y_m) and adjacent.confidence >= 0.4:
-    # Adjacent vehicle trajectory implies a neighbouring lane; bound is midway.
+    # Adjacent vehicle trajectory implies a neighboring lane; bound is midway.
     mid = 0.5 * (float(path_y) + float(adjacent.y_m))
     candidates.append((mid, _clip01(adjacent.confidence) * 0.70, "adjacent_vehicle"))
 
@@ -313,13 +313,13 @@ def decode_das_laneless_cues(
     valid = True
     raw = das_status2.get("DAS_ppOffsetDesiredRamp")
     if _finite(raw):
-      pp = float(raw)
+      pp = float(raw or 0.0)
 
   if das_road:
     valid = True
     raw_stop = das_road.get("DAS_stopLineDist")
     if _finite(raw_stop):
-      stop = float(raw_stop)
+      stop = float(raw_stop or 0.0)
     try:
       tl = int(das_road.get("DAS_trafficLightColor", 0) or 0)
     except (TypeError, ValueError):

@@ -129,6 +129,8 @@ class YoloxNano:
     canvas, scale, (pad_x, pad_y) = letterbox(image_bgr, INPUT_SIZE)
     blob = canvas.astype(np.float32).transpose(2, 0, 1)[None]
     out = self.session.run(None, {self.input_name: blob})[0]
+    if not isinstance(out, np.ndarray):
+      return []
     return self.decode(out, scale, pad_x, pad_y, image_bgr.shape[1], image_bgr.shape[0])
 
   def decode(self, raw: np.ndarray, scale: float, pad_x: int, pad_y: int,

@@ -462,12 +462,18 @@ def main(demo=False):
     if das_parser is not None and sm.updated.get("can", False):
       try:
         from openpilot.selfdrive.pandad import can_capnp_to_list
-        das_parser.update(can_capnp_to_list(sm["can"]))
-        last_can_cues = decode_das_laneless_cues(
-          dict(das_parser.vl["DAS_status"]) if "DAS_status" in das_parser.vl else None,
-          dict(das_parser.vl["DAS_status2"]) if "DAS_status2" in das_parser.vl else None,
-          dict(das_parser.vl["DAS_road"]) if "DAS_road" in das_parser.vl else None,
-        )
+        parser_vl = getattr(das_parser, "vl", None)
+        update_bytes = getattr(das_parser, "update_from_capnp_bytes", None)
+        if callable(update_bytes):
+          update_bytes(sm["can"])
+        elif hasattr(das_parser, "update"):
+          das_parser.update(can_capnp_to_list(sm["can"]))
+        if parser_vl is not None:
+          last_can_cues = decode_das_laneless_cues(
+            dict(parser_vl["DAS_status"]) if "DAS_status" in parser_vl else None,
+            dict(parser_vl["DAS_status2"]) if "DAS_status2" in parser_vl else None,
+            dict(parser_vl["DAS_road"]) if "DAS_road" in parser_vl else None,
+          )
       except Exception:
         pass
     desire = DH.desire
@@ -531,7 +537,9 @@ def main(demo=False):
       )
       if das_parser is not None and can_sock is not None:
         can_strs = messaging.drain_sock_raw(can_sock)
-        last_das_vision = das_parser.update_from_capnp_bytes(can_strs)
+        update_fn = getattr(das_parser, "update_from_capnp_bytes", None)
+        if callable(update_fn):
+          last_das_vision = update_fn(can_strs)
       fused_mc = fuse_can_vision(fused_mc, last_das_vision)
       last_fused_mc = fused_mc
       use_threat_scales = bool(fused_mc.multicam_active or fused_mc.can_vision_active)

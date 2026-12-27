@@ -1,7 +1,7 @@
 """Night-only inference stabiliser for the driving-model path.
 
 Used when camera frames are dark. It does not replace the model path; it
-smooths it, blends toward the road-edge centre and in-path lead trail, and
+smooths it, blends toward the road-edge center and in-path lead trail, and
 caps curvature rate. Day frames pass through unchanged.
 """
 from __future__ import annotations
@@ -71,8 +71,8 @@ class NightPathStabilizer:
       left = np.asarray(road_left_y, dtype=np.float64)
       right = np.asarray(road_right_y, dtype=np.float64)
       m = min(n, len(left), len(right))
-      centre = 0.5 * (left[:m] + right[:m])
-      y[:m] = (1.0 - self.edge_blend) * y[:m] + self.edge_blend * centre
+      center = 0.5 * (left[:m] + right[:m])
+      y[:m] = (1.0 - self.edge_blend) * y[:m] + self.edge_blend * center
 
     if lead_y is not None and math.isfinite(lead_y) and lead_prob >= 0.25 and abs(lead_y) < 1.8:
       y = (1.0 - self.lead_blend) * y + self.lead_blend * float(lead_y)

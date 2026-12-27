@@ -30,7 +30,7 @@ from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
 
 def _pbool(params, key: str, default: bool = False) -> bool:
   try:
-    # get_bool ignores keys.h defaults; get(..., return_default=True) honours them.
+    # get_bool ignores keys.h defaults; get(..., return_default=True) honors them.
     v = params.get(key, return_default=True)
     if v is None:
       return default
@@ -134,7 +134,7 @@ class FSDRuntime:
           return desire, dist, mtype
     except Exception:
       pass
-    if not self.planner.enable_nav or self.params is None or lat is None:
+    if not self.planner.enable_nav or self.params is None or lat is None or lon is None:
       return desire, dist, mtype
     try:
       dest = self.params.get("NavDestination")

@@ -115,7 +115,7 @@ class CarState(CarStateBase):
     # Seatbelt
     ret.seatbeltUnlatched = cp_party.vl["UI_warning"]["buckleStatus"] != 1
 
-    # Heliora UAE: speed limit recognised by the car (fused map+vision, fallback vision-only).
+    # Heliora UAE: speed limit recognized by the car (fused map+vision, fallback vision-only).
     # DAS_status.DAS_fusedSpeedLimit / DAS_visionOnlySpeedLimit: physical value (factor 5) in the
     # car's display units; 0 = UNKNOWN_SNA, 155 = NONE. Decoding mirrors selfdrive/heliora/uae.py.
     try:
