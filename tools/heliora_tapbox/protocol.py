@@ -72,11 +72,6 @@ class SideVehicleTrack:
   lateral_closing_mps: float  # Positive = moving closer to ego laterally
   confidence: float           # [0, 1]
   source_cam_id: int
-  cls_name: str = "vehicle"   # vehicle | motorcycle | pedestrian
-  x_m: float = 0.0            # ISO 8855 +forward (same as longitudinal_m)
-  y_m: float = 0.0            # ISO 8855 +left
-  vx_mps: float = 0.0         # ISO +forward relative velocity
-  vy_mps: float = 0.0         # ISO +left relative velocity
 
 
 @dataclass(frozen=True)
@@ -238,12 +233,7 @@ def decode_perception_packet(data: bytes | memoryview) -> tuple[PerceptionPacket
   except Exception as exc:
     raise ProtocolError(f"Malformed perception JSON: {exc}") from exc
 
-  from dataclasses import fields as _dc_fields
-  _track_keys = {f.name for f in _dc_fields(SideVehicleTrack)}
-  vehicles = tuple(
-    SideVehicleTrack(**{k: val for k, val in v.items() if k in _track_keys})
-    for v in obj.get("vehicles", ())
-  )
+  vehicles = tuple(SideVehicleTrack(**v) for v in obj.get("vehicles", ()))
   lanes_raw = obj.get("lanes", {})
   lanes = SideLaneObservation(
     left_lane_y_m=lanes_raw.get("left_lane_y_m"),
