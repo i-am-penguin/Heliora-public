@@ -66,8 +66,20 @@ class DesireHelper:
 
       elif self.lane_change_state == LaneChangeState.laneChangeStarting:
         self.lane_change_timer += DT_MDL
-
-        if lane_change_prob < 0.02 and self.lane_change_timer >= LANE_CHANGE_START_TIME:
+        left_blocked = bool(carstate.leftBlindspot) or bool(left_multicam_blocked)
+        right_blocked = bool(carstate.rightBlindspot) or bool(right_multicam_blocked)
+        abort_side = ((left_blocked and self.lane_change_direction == LaneChangeDirection.left) or
+                      (right_blocked and self.lane_change_direction == LaneChangeDirection.right))
+        if abort_side:
+          # Tesla flagged the target side after the change started: abort back to pre-lane-change
+          self.lane_change_timer = 0.0
+          if one_blinker:
+            self.lane_change_state = LaneChangeState.preLaneChange
+            self.lane_change_direction = self.get_lane_change_direction(carstate)
+          else:
+            self.lane_change_state = LaneChangeState.off
+            self.lane_change_direction = LaneChangeDirection.none
+        elif lane_change_prob < 0.02 and self.lane_change_timer >= LANE_CHANGE_START_TIME:
           self.lane_change_timer = 0.0
           if one_blinker:
             self.lane_change_state = LaneChangeState.preLaneChange

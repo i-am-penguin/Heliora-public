@@ -41,6 +41,9 @@ class ScenarioSpec:
   command_lane_change_left_at_s: float | None = None
   max_lat_dev_pass_m: float = 0.35
   min_gap_pass_m: float | None = None
+  force_left_scw: bool = False
+  expect_lateral_buffer: bool = False
+  expect_lane_change_blocked: bool = False
 
   def __post_init__(self):
     if self.mount is None:
@@ -240,6 +243,50 @@ def build_scenarios() -> list[ScenarioSpec]:
       command_lane_change_left_at_s=3.0,
       max_lat_dev_pass_m=0.35,
       min_gap_pass_m=1.0,
+      expect_lane_change_blocked=True,
+    ),
+    ScenarioSpec(
+      name="adjacent_car_close",
+      description="Close adjacent vehicle on the left at 100 km/h; CAN BSM buffer must shift away",
+      duration_s=16.0,
+      v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      actors_fn=lambda: [
+        TrafficActor(actor_id="left_adjacent", s=-2.0, d=DEFAULT_LANE_WIDTH_M, v=100.0 * KPH_TO_MS),
+      ],
+      max_lat_dev_pass_m=0.40,
+      min_gap_pass_m=0.8,
+      expect_lateral_buffer=True,
+    ),
+    ScenarioSpec(
+      name="blind_spot_lane_change_attempt",
+      description="Left lane-change attempt while Tesla DAS reports a left blind-spot vehicle",
+      duration_s=15.0,
+      v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      actors_fn=lambda: [
+        TrafficActor(actor_id="left_bsm", s=-4.0, d=DEFAULT_LANE_WIDTH_M, v=100.0 * KPH_TO_MS),
+      ],
+      command_lane_change_left_at_s=3.0,
+      max_lat_dev_pass_m=0.35,
+      min_gap_pass_m=1.0,
+      expect_lane_change_blocked=True,
+    ),
+    ScenarioSpec(
+      name="side_collision_warning",
+      description="Tesla DAS_sideCollisionWarning left: hold lane, shift away, never toward",
+      duration_s=15.0,
+      v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      actors_fn=lambda: [
+        TrafficActor(actor_id="left_scw", s=1.0, d=DEFAULT_LANE_WIDTH_M * 0.85, v=100.0 * KPH_TO_MS),
+      ],
+      command_lane_change_left_at_s=3.0,
+      max_lat_dev_pass_m=0.40,
+      min_gap_pass_m=0.6,
+      force_left_scw=True,
+      expect_lateral_buffer=True,
+      expect_lane_change_blocked=True,
     ),
   ]
 
@@ -315,6 +362,7 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
   non_finite_count = 0
   can_frames_sent = 0
   max_lateral_buffer_m = 0.0
+  min_lateral_buffer_m = 0.0
   speed_min_kph = spec.v_cruise_kph
   speed_max_kph = spec.v_cruise_kph
 
@@ -339,7 +387,7 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
     CS.steeringAngleDeg = float(ego.steer_angle_deg)
     CS.steeringRateDeg = float(ego.steer_rate_deg_s)
     CS.standstill = bool(ego.v < 0.1)
-    CS.leftBlindspot = bool(sig["left_bsm"])
+    CS.leftBlindspot = bool(sig["left_bsm"]) or bool(spec.force_left_scw)
     CS.rightBlindspot = bool(sig["right_bsm"])
     CS.vCruise = float(spec.v_cruise_kph)
     CS.cruiseState.enabled = True
@@ -353,7 +401,12 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
         CS.steeringTorque = 2.5 if CS.steeringPressed else 0.0
 
     if step % 5 == 0:
-      stack.desire_helper.update(CS, True, 0.0)
+      left_blocked = bool(CS.leftBlindspot) or bool(spec.force_left_scw)
+      right_blocked = bool(CS.rightBlindspot)
+      try:
+        stack.desire_helper.update(CS, True, 0.0, left_multicam_blocked=left_blocked, right_multicam_blocked=right_blocked)
+      except TypeError:
+        stack.desire_helper.update(CS, True, 0.0)
       lc_state = stack.desire_helper.lane_change_state
       if lc_state == stack.cereal_log.LaneChangeState.laneChangeStarting and not lc_active and not lc_completed:
         lc_active = True
@@ -377,9 +430,18 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
       else:
         target_d = target_lane_center_d
 
-      lat_bias_m = eval_lateral_buffer(stack, CS, DT_MODEL, road.lane_width_m, lc_active)
+      left_scale = 0.70 if spec.force_left_scw else None
+      lat_bias_m = eval_lateral_buffer(
+        stack, CS, DT_MODEL, road.lane_width_m, lc_active,
+        left_threat_scale=left_scale,
+        right_threat_scale=0.0 if spec.force_left_scw else None,
+        keep_away_during_lane_change=bool(spec.force_left_scw),
+        left_side_collision=bool(spec.force_left_scw),
+      )
       if abs(lat_bias_m) > max_lateral_buffer_m:
         max_lateral_buffer_m = abs(lat_bias_m)
+      if lat_bias_m < min_lateral_buffer_m:
+        min_lateral_buffer_m = lat_bias_m
       target_d_with_bias = target_d + lat_bias_m
 
       yaw_err = spec.mount.residual_yaw_rad(t)
@@ -487,6 +549,15 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
   if spec.name == "lane_change_blocked_bsm" and (lc_completed or abs(plant.state.d) > 0.5):
     status = "FAIL"
     reasons.append("lane change occurred despite active BSM")
+  if spec.expect_lane_change_blocked and (lc_completed or abs(plant.state.d) > 0.5):
+    status = "FAIL"
+    reasons.append("lane change occurred despite Tesla side occupancy / SCW")
+  if spec.expect_lateral_buffer and max_lateral_buffer_m < 0.04:
+    status = "FAIL"
+    reasons.append(f"lateral buffer {max_lateral_buffer_m:.3f} m did not shift away")
+  if spec.force_left_scw and min_lateral_buffer_m > -0.04:
+    status = "FAIL"
+    reasons.append("side-collision response did not shift away from the left threat")
   if spec.min_gap_pass_m is not None and min_gap_m is not None and min_gap_m < spec.min_gap_pass_m:
     if status != "FAIL":
       status = "WARN"

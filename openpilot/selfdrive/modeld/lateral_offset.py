@@ -157,12 +157,15 @@ class LateralBufferController:
                       lane_change_active: bool,
                       lanes: LaneGeometry,
                       left_threat_scale: float | None = None,
-                      right_threat_scale: float | None = None) -> float:
+                      right_threat_scale: float | None = None,
+                      keep_away_during_lane_change: bool = False,
+                      left_side_collision: bool = False,
+                      right_side_collision: bool = False) -> float:
     if not enabled:
       return 0.0
     if not math.isfinite(v_ego) or v_ego < self.min_speed_ms:
       return 0.0
-    if lane_change_active:
+    if lane_change_active and not keep_away_during_lane_change:
       return 0.0
 
     # Resolve continuous threat scales (multi-cam) or binary BSM fallback
@@ -220,7 +223,15 @@ class LateralBufferController:
       max_mag = min(max_mag, edge_mag)
 
     mag = min(self.max_offset * threat_scale, max_mag)
-    return desired_sign * mag
+    offset = desired_sign * mag
+    # Side-collision safety: never steer toward the warned side
+    if left_side_collision and offset > 0.0:
+      return 0.0
+    if right_side_collision and offset < 0.0:
+      return 0.0
+    if left_side_collision and right_side_collision:
+      return 0.0
+    return offset
 
   def update(self,
              *,
@@ -233,7 +244,10 @@ class LateralBufferController:
              lanes: LaneGeometry,
              dt: float,
              left_threat_scale: float | None = None,
-             right_threat_scale: float | None = None) -> float:
+             right_threat_scale: float | None = None,
+             keep_away_during_lane_change: bool = False,
+             left_side_collision: bool = False,
+             right_side_collision: bool = False) -> float:
     if not lat_active:
       self.reset()
       return 0.0
@@ -247,6 +261,9 @@ class LateralBufferController:
       lanes=lanes,
       left_threat_scale=left_threat_scale,
       right_threat_scale=right_threat_scale,
+      keep_away_during_lane_change=keep_away_during_lane_change,
+      left_side_collision=left_side_collision,
+      right_side_collision=right_side_collision,
     )
 
     dt_safe = max(0.0, float(dt)) if math.isfinite(dt) else 0.0

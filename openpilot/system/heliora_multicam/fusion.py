@@ -73,6 +73,27 @@ class FusedMultiCamOutput:
   rear_cross_active: bool = False
   rear_cross_closing_mps: float = 0.0
   rear_cross_side: str = ""
+  can_vision_active: bool = False
+  left_blindspot_level: int = 0
+  right_blindspot_level: int = 0
+  side_collision_warning: int = 0
+  side_collision_avoid: int = 0
+  lane_departure_warning: int = 0
+  auto_lane_change_state: int = 0
+  lss_state: int = 0
+  resolved_speed_limit_kph: float | None = None
+  fused_speed_limit: float = 0.0
+  vision_speed_limit: float = 0.0
+  acc_speed_limit_mph: float = 0.0
+  stop_line_dist_m: float = 0.0
+  traffic_light_color: int = 0
+  long_collision_warning: int = 0
+  acc_report: int = 0
+  stop_sign_ahead: bool = False
+  traffic_light_ahead: bool = False
+  left_side_collision: bool = False
+  right_side_collision: bool = False
+  keep_away_during_lane_change: bool = False
 
 
 def _compute_side_threat(tracks: tuple[SideVehicleTrack, ...], side: str) -> tuple[float, float | None]:

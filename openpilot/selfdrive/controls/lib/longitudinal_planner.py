@@ -50,12 +50,17 @@ class LongitudinalPlanner:
     self.j_desired_trajectory = np.zeros(CONTROL_N)
     self.extra_lead = None
     self.rear_cross_decel = 0.0
+    self.speed_limit_mps = None
 
   def update(self, sm):
     v_ego = sm['carState'].vEgo
     personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
+    speed_limit_mps = getattr(self, "speed_limit_mps", None)
+    if speed_limit_mps is not None and speed_limit_mps > 0.0:
+      # Tesla/UAE limit may only lower cruise, never raise it
+      v_cruise = min(v_cruise, float(speed_limit_mps))
     a_cruise_min = A_CRUISE_MIN
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0

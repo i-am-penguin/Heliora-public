@@ -69,8 +69,17 @@ def main():
               extra_lead = None
           if rear_enabled and getattr(mc, 'rearCrossActive', False) and sm['carState'].vEgo < 3.0:
             rear_cross_decel = -0.6
+      speed_limit_mps = None
+      if 'helioraMultiCamState' in sm.data and sm.seen.get('helioraMultiCamState', False):
+        mc_lim = sm['helioraMultiCamState']
+        age_lim_ms = max(0.0, (sm.logMonoTime['modelV2'] - sm.logMonoTime['helioraMultiCamState']) / 1e6) if sm.logMonoTime['helioraMultiCamState'] else 1e9
+        if getattr(mc_lim, 'canVisionActive', False) and age_lim_ms < 500.0:
+          lim_kph = float(getattr(mc_lim, 'resolvedSpeedLimitKph', 0.0) or 0.0)
+          if lim_kph > 0.0:
+            speed_limit_mps = lim_kph / 3.6
       longitudinal_planner.extra_lead = extra_lead
       longitudinal_planner.rear_cross_decel = rear_cross_decel
+      longitudinal_planner.speed_limit_mps = speed_limit_mps
       longitudinal_planner.update(sm)
       longitudinal_planner.publish(sm, pm)
 

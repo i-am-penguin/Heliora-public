@@ -52,6 +52,12 @@ from openpilot.selfdrive.modeld.lateral_offset import (
 )
 from openpilot.system.heliora_multicam.fusion import MultiCamFusionEngine
 from openpilot.system.heliora_multicam.ipc import perception_from_bytes
+from openpilot.selfdrive.heliora.tesla_can_vision import (
+  TeslaCanVision,
+  TeslaCanVisionParser,
+  clamp_away_from_collision,
+  fuse_can_vision,
+)
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
@@ -364,8 +370,11 @@ def main(demo=False):
   last_perception = None
   last_perception_age_ms = float("inf")
   last_fused_mc = None
+  last_das_vision = TeslaCanVision()
   last_lanes = LaneGeometry()
   last_lane_change_prob = 0.0
+  das_parser = None
+  can_sock = None
   buf_main, buf_extra = None, None
   meta_main = FrameMeta()
   meta_extra = FrameMeta()
@@ -375,6 +384,17 @@ def main(demo=False):
   else:
     CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
   cloudlog.info("modeld got CarParams: %s", CP.brand)
+  if CP.brand == "tesla":
+    try:
+      from opendbc.car import Bus
+      from opendbc.car.tesla.values import CANBUS, DBC
+      dbc_name = DBC[CP.carFingerprint][Bus.party]
+      das_parser = TeslaCanVisionParser(dbc_name, CANBUS.autopilot_party)
+      can_sock = messaging.sub_sock("can")
+    except Exception:
+      cloudlog.exception("tesla CAN vision parser failed to start")
+      das_parser = None
+      can_sock = None
 
   # TODO this needs more thought, use .2s extra for now to estimate other delays
   # TODO Move smooth seconds to action function
@@ -465,19 +485,32 @@ def main(demo=False):
         perception_age_ms=last_perception_age_ms if last_perception is not None else float("inf"),
         v_ego_mps=v_ego,
       )
+      if das_parser is not None and can_sock is not None:
+        can_strs = messaging.drain_sock_raw(can_sock)
+        last_das_vision = das_parser.update_from_capnp_bytes(can_strs)
+      fused_mc = fuse_can_vision(fused_mc, last_das_vision)
       last_fused_mc = fused_mc
+      use_threat_scales = bool(fused_mc.multicam_active or fused_mc.can_vision_active)
+      # Side-collision warning/avoid is a safety response and stays active even if the
+      # optional adjacent-vehicle buffer toggle is off. Without those signals the
+      # toggle still fully controls the BSM buffer.
+      scw_safety = bool(fused_mc.left_side_collision or fused_mc.right_side_collision)
       buf_offset = lateral_buffer.update(
-        enabled=lateral_buffer_enabled,
+        enabled=bool(lateral_buffer_enabled or scw_safety),
         lat_active=sm['carControl'].latActive,
         v_ego=v_ego,
-        left_blindspot=cs.leftBlindspot,
-        right_blindspot=cs.rightBlindspot,
+        left_blindspot=cs.leftBlindspot or fused_mc.left_side_collision,
+        right_blindspot=cs.rightBlindspot or fused_mc.right_side_collision,
         lane_change_active=lane_change_active,
         lanes=fused_mc.lanes,
         dt=DT_MDL,
-        left_threat_scale=fused_mc.left_threat_scale if fused_mc.multicam_active else None,
-        right_threat_scale=fused_mc.right_threat_scale if fused_mc.multicam_active else None,
+        left_threat_scale=fused_mc.left_threat_scale if use_threat_scales else None,
+        right_threat_scale=fused_mc.right_threat_scale if use_threat_scales else None,
+        keep_away_during_lane_change=bool(fused_mc.keep_away_during_lane_change),
+        left_side_collision=bool(fused_mc.left_side_collision),
+        right_side_collision=bool(fused_mc.right_side_collision),
       )
+      buf_offset = clamp_away_from_collision(buf_offset, last_das_vision)
       model_transform_main, model_transform_extra = camera_offset_helper.apply(
         base_transform_main, base_transform_extra,
         main_intrinsics, extra_intrinsics,
@@ -551,8 +584,9 @@ def main(demo=False):
       l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]
       r_lane_change_prob = desire_state[log.Desire.laneChangeRight]
       lane_change_prob = l_lane_change_prob + r_lane_change_prob
-      left_mc_blocked = bool(last_fused_mc.left_lane_change_blocked) if (last_fused_mc is not None and last_fused_mc.multicam_active) else False
-      right_mc_blocked = bool(last_fused_mc.right_lane_change_blocked) if (last_fused_mc is not None and last_fused_mc.multicam_active) else False
+      vision_active = last_fused_mc is not None and (last_fused_mc.multicam_active or last_fused_mc.can_vision_active)
+      left_mc_blocked = bool(last_fused_mc.left_lane_change_blocked) if vision_active else False
+      right_mc_blocked = bool(last_fused_mc.right_lane_change_blocked) if vision_active else False
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob,
                 left_multicam_blocked=left_mc_blocked, right_multicam_blocked=right_mc_blocked)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
@@ -601,6 +635,27 @@ def main(demo=False):
           st.cutInConfidence = float(last_fused_mc.cut_in.confidence)
           st.rearCrossActive = bool(last_fused_mc.rear_cross_active)
           st.rearCrossClosingMps = float(last_fused_mc.rear_cross_closing_mps)
+          st.canVisionActive = bool(last_fused_mc.can_vision_active)
+          st.leftBlindspotLevel = int(last_fused_mc.left_blindspot_level)
+          st.rightBlindspotLevel = int(last_fused_mc.right_blindspot_level)
+          st.sideCollisionWarning = int(last_fused_mc.side_collision_warning)
+          st.sideCollisionAvoid = int(last_fused_mc.side_collision_avoid)
+          st.laneDepartureWarning = int(last_fused_mc.lane_departure_warning)
+          st.autoLaneChangeState = int(last_fused_mc.auto_lane_change_state)
+          st.lssState = int(last_fused_mc.lss_state)
+          st.fusedSpeedLimit = float(last_fused_mc.fused_speed_limit)
+          st.visionSpeedLimit = float(last_fused_mc.vision_speed_limit)
+          st.accSpeedLimitMph = float(last_fused_mc.acc_speed_limit_mph)
+          st.resolvedSpeedLimitKph = float(last_fused_mc.resolved_speed_limit_kph or 0.0)
+          st.stopLineDistM = float(last_fused_mc.stop_line_dist_m)
+          st.trafficLightColor = int(last_fused_mc.traffic_light_color)
+          st.longCollisionWarning = int(last_fused_mc.long_collision_warning)
+          st.accReport = int(last_fused_mc.acc_report)
+          st.stopSignAhead = bool(last_fused_mc.stop_sign_ahead)
+          st.trafficLightAhead = bool(last_fused_mc.traffic_light_ahead)
+          st.leftSideCollision = bool(last_fused_mc.left_side_collision)
+          st.rightSideCollision = bool(last_fused_mc.right_side_collision)
+          st.keepAwayDuringLaneChange = bool(last_fused_mc.keep_away_during_lane_change)
         except Exception:
           pass
         pm.send('helioraMultiCamState', mc_msg)
