@@ -160,6 +160,9 @@ class Car:
     self.speed_limit_tracker = SpeedLimitTracker()
     self.published_speed_limit = None
     self.heliora_uae = self.params.get_bool("HelioraUAE")
+    self.published_traffic_light = None
+    self.published_stop_line = None
+    self.published_wipers = None
 
     # card is driven by can recv, expected at 100Hz
     self.rk = Ratekeeper(100, print_delay_threshold=None)
@@ -197,6 +200,7 @@ class Car:
     CS.vCruiseCluster = float(self.v_cruise_helper.v_cruise_cluster_kph)
 
     self.publish_speed_limit()
+    self.publish_fsd_can()
 
     return CS, RD
 
@@ -210,6 +214,23 @@ class Car:
     if limit_int != self.published_speed_limit:
       self.params.put("HelioraUAESpeedLimitKph", limit_int)
       self.published_speed_limit = limit_int
+
+  def publish_fsd_can(self) -> None:
+    """Publish DAS_road / wiper RX for the FSD overlay. RX only; no extra CAN TX."""
+    cs = self.CI.CS
+    light = int(getattr(cs, "traffic_light", 0) or 0)
+    stop_m = float(getattr(cs, "stop_line_m", 0.0) or 0.0)
+    wipers = bool(getattr(cs, "wipers_active", False))
+    if light != self.published_traffic_light:
+      self.params.put("HelioraDASTrafficLight", light)
+      self.published_traffic_light = light
+    stop_pub = round(stop_m, 1)
+    if stop_pub != self.published_stop_line:
+      self.params.put("HelioraDASStopLineM", float(stop_pub))
+      self.published_stop_line = stop_pub
+    if wipers != self.published_wipers:
+      self.params.put_bool("HelioraWipersActive", wipers)
+      self.published_wipers = wipers
 
   def state_publish(self, CS: car.CarState, RD: structs.RadarDataT | None):
     """carState and carParams publish loop"""

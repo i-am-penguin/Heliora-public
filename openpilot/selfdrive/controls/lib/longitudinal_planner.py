@@ -17,6 +17,8 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.selfdrive.heliora.uae import apply_speed_limit_cap
+from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime, apply_longitudinal
+from openpilot.selfdrive.heliora.fsd_parity import clip_accel
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -53,6 +55,7 @@ class LongitudinalPlanner:
     self.uae_roundabout_yield = False
     self.uae_params_frame = 0
     self.update_uae_params()
+    self.fsd = FSDRuntime(self.params)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -98,6 +101,13 @@ class LongitudinalPlanner:
     # Heliora UAE: optional cap at posted speed limit + user offset (default offset 0)
     v_cruise_kph = apply_speed_limit_cap(v_cruise_kph, self.uae_speed_limit_kph, self.uae_sl_offset_kph, self.uae_sl_control)
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
+    try:
+      fsd_out = self.fsd.update(sm)
+    except Exception:
+      cloudlog.exception("Heliora FSD overlay failed")
+      fsd_out = None
+    if fsd_out is not None and self.fsd.enabled and fsd_out.v_cap_ms < v_cruise:
+      v_cruise = fsd_out.v_cap_ms
     a_cruise_min = A_CRUISE_MIN
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0
@@ -164,6 +174,12 @@ class LongitudinalPlanner:
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
+
+    # Heliora FSD overlay: more conservative of stock plan and FSD, Tesla-clipped
+    if fsd_out is not None and self.fsd.enabled:
+      a_fsd, stop_fsd = apply_longitudinal(float(self.output_a_target), bool(self.output_should_stop), fsd_out)
+      self.output_a_target = float(np.clip(clip_accel(a_fsd), ACCEL_MIN, ACCEL_MAX))
+      self.output_should_stop = stop_fsd
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
 

@@ -132,11 +132,48 @@ class RouteEngine:
         self.step_idx = 0
       else:
         cloudlog.warning("Got empty route response")
-        self.clear_route()
+        if not self._apply_offline_route(destination):
+          self.clear_route()
 
     except requests.exceptions.RequestException:
       cloudlog.exception("failed to get route")
-      self.clear_route()
+      if not self._apply_offline_route(destination):
+        self.clear_route()
+
+  def _apply_offline_route(self, destination) -> bool:
+    """OSM-derived UAE graph fallback when Mapbox / comma nav is unreachable."""
+    try:
+      from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
+      if self.last_position is None:
+        return False
+      lon, lat = self.last_position
+      dest_lon, dest_lat = destination
+      plan = UAEOfflineRouter().route(lat, lon, dest_lat, dest_lon)
+      if not plan.valid:
+        return False
+      steps = []
+      geoms = []
+      for i, step in enumerate(plan.steps):
+        nxt = plan.steps[min(i + 1, len(plan.steps) - 1)]
+        geom = [(step.lon, step.lat), (nxt.lon, nxt.lat)]
+        steps.append({
+          "distance": step.distance_m,
+          "duration": step.duration_s,
+          "geometry": {"coordinates": geom},
+          "bannerInstructions": [{
+            "distanceAlongGeometry": step.distance_m,
+            "primary": {"text": step.instruction, "type": step.maneuver_type, "modifier": step.maneuver_modifier},
+          }],
+        })
+        geoms.append(np.array(geom, dtype=np.float64).reshape((-1, 2)))
+      self.route = steps
+      self.route_geometry = geoms
+      self.step_idx = 0
+      cloudlog.warning("Heliora offline UAE route applied")
+      return True
+    except Exception:
+      cloudlog.exception("Heliora offline route failed")
+      return False
 
   def send_instruction(self):
     msg = messaging.new_message('navInstruction', valid=True)

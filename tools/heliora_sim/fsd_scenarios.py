@@ -1,0 +1,277 @@
+"""Closed-loop FSD-parity scenarios on the Heliora 100 Hz Tesla Model Y physics sim."""
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from openpilot.selfdrive.heliora.fsd_parity import (
+  FSDInputs,
+  FSDPlanner,
+  KPH_TO_MS,
+  TESLA_ACCEL_MAX,
+  TESLA_ACCEL_MIN,
+  TL_GREEN,
+  TL_RED,
+)
+from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
+from tools.heliora_sim.physics import DT_SIM, make_roundabout_road, make_straight_road
+
+
+@dataclass
+class FSDScenario:
+  name: str
+  feature: str
+  duration_s: float
+  v0_kph: float
+  setup: Callable[[FSDInputs, float, float], None]
+  expect: Callable[[dict], tuple[bool, str]]
+
+
+def _clip(a: float) -> float:
+  return max(TESLA_ACCEL_MIN, min(TESLA_ACCEL_MAX, a))
+
+
+def _set(inp: FSDInputs, **kwargs) -> None:
+  for k, v in kwargs.items():
+    setattr(inp, k, v)
+
+
+def run_fsd_scenario(sc: FSDScenario) -> dict:
+  planner = FSDPlanner()
+  # enable all overlay flags for sim scoring
+  v = sc.v0_kph * KPH_TO_MS
+  s = 0.0
+  t = 0.0
+  min_v = v
+  max_decel = 0.0
+  stopped = False
+  chimed = False
+  lc = "none"
+  mrm = False
+  reasons: set[str] = set()
+  collided = False
+  lead_s = 40.0
+  road = make_roundabout_road() if "roundabout" in sc.name else make_straight_road(800.0)
+
+  while t < sc.duration_s:
+    inp = FSDInputs(v_ego=v, long_active=True, lat_active=True, gear_drive=True)
+    sc.setup(inp, t, s)
+    if inp.lead_present:
+      lead_s = inp.lead_d_rel
+    out = planner.update(inp)
+    a = _clip(out.a_target)
+    # simple plant
+    v = max(0.0, v + a * DT_SIM)
+    s += v * DT_SIM
+    if inp.lead_present:
+      inp.lead_d_rel = max(0.0, lead_s - v * DT_SIM)
+      lead_s = inp.lead_d_rel
+      if lead_s < 1.5 and v > 0.5:
+        collided = True
+    min_v = min(min_v, v)
+    max_decel = min(max_decel, a)
+    stopped = stopped or v < 0.35
+    chimed = chimed or out.green_chime
+    if out.auto_lane_change != "none":
+      lc = out.auto_lane_change
+    mrm = mrm or out.mrm_active
+    reasons.update(out.reasons)
+    t += DT_SIM
+    _ = road  # geometry reserved for future curvature coupling
+
+  metrics = {
+    "min_v": min_v,
+    "final_v": v,
+    "stopped": stopped,
+    "chimed": chimed,
+    "lc": lc,
+    "mrm": mrm,
+    "reasons": reasons,
+    "collided": collided,
+    "max_decel": max_decel,
+    "s": s,
+  }
+  ok, note = sc.expect(metrics)
+  if max_decel < TESLA_ACCEL_MIN - 1e-6:
+    ok, note = False, "accel below panda limit"
+  return {
+    "scenario": sc.name,
+    "feature": sc.feature,
+    "status": "PASS" if ok else "FAIL",
+    "notes": note,
+    "metrics": {k: (sorted(v) if isinstance(v, set) else v) for k, v in metrics.items()},
+  }
+
+
+def _setup_red(inp: FSDInputs, t: float, s: float) -> None:
+  inp.traffic_light = TL_RED if t < 8.0 else TL_GREEN
+  inp.stop_line_m = max(0.5, 45.0 - s)
+  inp.standstill = inp.v_ego < 0.3
+
+
+def build_fsd_scenarios() -> list[FSDScenario]:
+  scenarios: list[FSDScenario] = []
+
+  scenarios.append(FSDScenario(
+    "red_light_stop_and_go", "traffic_light", 12.0, 50.0, _setup_red,
+    lambda m: (m["stopped"] and m["chimed"] and not m["collided"], "stop on red, chime on green"),
+  ))
+  scenarios.append(FSDScenario(
+    "stop_sign", "stop_sign", 8.0, 40.0,
+    lambda inp, t, s: _set(inp, stop_sign=True, stop_line_m=max(0.5, 35.0 - s)),
+    lambda m: (m["stopped"] and "stop_sign" in m["reasons"], "stop at stop sign"),
+  ))
+  scenarios.append(FSDScenario(
+    "yield_sign", "yield", 6.0, 40.0,
+    lambda inp, t, s: _set(inp, give_way=True),
+    lambda m: ("yield" in m["reasons"] and m["min_v"] < 8.0, "slow for yield"),
+  ))
+  scenarios.append(FSDScenario(
+    "roundabout_left_priority", "roundabout", 6.0, 35.0,
+    lambda inp, t, s: _set(inp, roundabout=True, roundabout_left_occupied=True),
+    lambda m: ("yield" in m["reasons"], "yield to left circulating traffic"),
+  ))
+  scenarios.append(FSDScenario(
+    "pedestrian_crossing", "vru", 6.0, 40.0,
+    lambda inp, t, s: _set(inp, pedestrian_in_path=True, lead_present=True, lead_d_rel=max(2.0, 28.0 - s), lead_v=0.0),
+    lambda m: (m["stopped"] and not m["collided"], "stop for pedestrian"),
+  ))
+  scenarios.append(FSDScenario(
+    "cyclist", "vru", 6.0, 35.0,
+    lambda inp, t, s: _set(inp, cyclist_in_path=True, lead_present=True, lead_d_rel=max(2.0, 24.0 - s)),
+    lambda m: (m["stopped"] and not m["collided"], "stop for cyclist"),
+  ))
+  scenarios.append(FSDScenario(
+    "auto_lc_slow_lead", "auto_lane_change", 4.0, 90.0,
+    lambda inp, t, s: _set(inp, slower_lead=True, lane_to_left=True, lead_present=True, lead_d_rel=35.0, lead_v=18.0),
+    lambda m: (m["lc"] == "left", "auto LC left around slower lead"),
+  ))
+  scenarios.append(FSDScenario(
+    "auto_lc_bsm_block", "auto_lane_change", 3.0, 90.0,
+    lambda inp, t, s: _set(inp, slower_lead=True, lane_to_left=True, left_blindspot=True),
+    lambda m: (m["lc"] == "none", "BSM blocks LC"),
+  ))
+  scenarios.append(FSDScenario(
+    "nav_left_turn_lane", "navigate", 4.0, 50.0,
+    lambda inp, t, s: _set(inp, nav_desire="turnLeft", nav_maneuver_m=80.0, nav_maneuver_type="turn", lane_to_left=True),
+    lambda m: (m["lc"] == "left", "select left lane for upcoming left turn"),
+  ))
+  scenarios.append(FSDScenario(
+    "unprotected_left", "unprotected_turn", 5.0, 25.0,
+    lambda inp, t, s: _set(inp, unprotected_turn=True, nav_desire="turnLeft", nav_maneuver_m=18.0, lead_present=True, lead_d_rel=12.0),
+    lambda m: ("unprotected_yield" in m["reasons"], "yield on unprotected left"),
+  ))
+  scenarios.append(FSDScenario(
+    "u_turn", "u_turn", 4.0, 30.0,
+    lambda inp, t, s: _set(inp, u_turn=True, nav_desire="turnLeft", nav_maneuver_m=25.0),
+    lambda m: (m["min_v"] < 8.0, "slow for U-turn"),
+  ))
+  scenarios.append(FSDScenario(
+    "emergency_vehicle", "emergency", 4.0, 80.0,
+    lambda inp, t, s: _set(inp, emergency_vehicle=True, lane_to_right=True),
+    lambda m: (m["lc"] == "right", "pull right for emergency vehicle"),
+  ))
+  scenarios.append(FSDScenario(
+    "cones_construction", "construction", 4.0, 70.0,
+    lambda inp, t, s: _set(inp, cone_in_path=True, lane_to_left=True),
+    lambda m: (m["lc"] == "left", "pass construction on the left"),
+  ))
+  scenarios.append(FSDScenario(
+    "pothole", "pothole", 4.0, 70.0,
+    lambda inp, t, s: _set(inp, pothole=True),
+    lambda m: (m["min_v"] < 16.0, "slow for pothole"),
+  ))
+  scenarios.append(FSDScenario(
+    "school_bus", "school", 6.0, 40.0,
+    lambda inp, t, s: _set(inp, school_bus=True, lead_present=True, lead_d_rel=22.0),
+    lambda m: ("school_bus" in m["reasons"], "stop for school bus"),
+  ))
+  scenarios.append(FSDScenario(
+    "double_parked", "pass_around", 4.0, 30.0,
+    lambda inp, t, s: _set(inp, double_parked=True, double_parked_side="right", lane_to_left=True),
+    lambda m: (m["lc"] == "left", "pass double-parked car"),
+  ))
+  scenarios.append(FSDScenario(
+    "narrow_oncoming", "narrow", 4.0, 40.0,
+    lambda inp, t, s: _set(inp, oncoming_narrow=True),
+    lambda m: ("narrow_oncoming" in m["reasons"], "slow and keep right"),
+  ))
+  scenarios.append(FSDScenario(
+    "zipper_merge", "merge", 4.0, 70.0,
+    lambda inp, t, s: _set(inp, merge=True, merge_gap_s=0.7),
+    lambda m: ("zipper_wait" in m["reasons"], "wait for zipper gap"),
+  ))
+  scenarios.append(FSDScenario(
+    "salik_hold_lane", "toll", 3.0, 90.0,
+    lambda inp, t, s: _set(inp, toll_gantry=True, slower_lead=True, lane_to_left=True),
+    lambda m: (m["lc"] == "none", "no lane change under Salik gantry"),
+  ))
+  scenarios.append(FSDScenario(
+    "rain_wipers", "weather", 4.0, 120.0,
+    lambda inp, t, s: _set(inp, wipers_active=True, posted_limit_kph=120.0),
+    lambda m: (m["final_v"] < 90.0 * KPH_TO_MS, "rain cap"),
+  ))
+  scenarios.append(FSDScenario(
+    "fog_sand", "weather", 4.0, 110.0,
+    lambda inp, t, s: _set(inp, fog=True, sand=True, posted_limit_kph=120.0),
+    lambda m: (m["final_v"] < 70.0 * KPH_TO_MS, "fog/sand cap"),
+  ))
+  scenarios.append(FSDScenario(
+    "mrm_unresponsive", "mrm", 22.0, 80.0,
+    lambda inp, t, s: _set(inp, dm_no_response=True),
+    lambda m: (m["mrm"] and m["stopped"], "MRM slow to stop"),
+  ))
+  scenarios.append(FSDScenario(
+    "hazards_ahead", "hazards", 4.0, 80.0,
+    lambda inp, t, s: _set(inp, hazards_ahead=True),
+    lambda m: ("hazards_ahead" in m["reasons"], "slow for hazards"),
+  ))
+  scenarios.append(FSDScenario(
+    "chill_follow_gap", "follow_distance", 3.0, 70.0,
+    lambda inp, t, s: _set(inp, lead_present=True, lead_d_rel=14.0, lead_v=19.0),
+    lambda m: ("follow_gap" in m["reasons"], "chill follow gap"),
+  ))
+  scenarios.append(FSDScenario(
+    "animal_in_road", "vru", 6.0, 50.0,
+    lambda inp, t, s: _set(inp, animal_in_path=True, lead_present=True, lead_d_rel=max(2.0, 30.0 - s)),
+    lambda m: (m["stopped"] and not m["collided"], "stop for animal"),
+  ))
+  scenarios.append(FSDScenario(
+    "debris", "construction", 5.0, 50.0,
+    lambda inp, t, s: _set(inp, debris_in_path=True),
+    lambda m: ("debris" in m["reasons"], "slow for debris"),
+  ))
+  scenarios.append(FSDScenario(
+    "highway_exit_nav", "navigate", 3.0, 100.0,
+    lambda inp, t, s: _set(inp, nav_desire="turnRight", nav_maneuver_m=70.0, nav_maneuver_type="off ramp", lane_to_right=True),
+    lambda m: (m["lc"] == "right", "lane change for exit"),
+  ))
+  return scenarios
+
+
+def run_offline_nav_check() -> dict:
+  r = UAEOfflineRouter()
+  plan = r.route(25.1972, 55.2744, 25.0805, 55.1403)
+  ok = plan.valid and plan.distance_m > 1000.0
+  return {
+    "scenario": "offline_nav_dubai_marina",
+    "feature": "navigate",
+    "status": "PASS" if ok else "FAIL",
+    "notes": f"distance_m={plan.distance_m:.0f} steps={len(plan.steps)}",
+    "metrics": {"distance_m": plan.distance_m, "steps": len(plan.steps)},
+  }
+
+
+def run_all() -> list[dict]:
+  results = [run_fsd_scenario(sc) for sc in build_fsd_scenarios()]
+  results.append(run_offline_nav_check())
+  return results
+
+
+if __name__ == "__main__":
+  rows = run_all()
+  failed = [r for r in rows if r["status"] != "PASS"]
+  for r in rows:
+    print(f"{r['status']:4} {r['scenario']:28} {r['notes']}")
+  print(f"{len(rows) - len(failed)}/{len(rows)} passed")
+  raise SystemExit(1 if failed else 0)

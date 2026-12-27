@@ -13,6 +13,7 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.system import micd
 from openpilot.common.hardware import HARDWARE
+from openpilot.common.params import Params
 
 SAMPLE_RATE = 48000
 SAMPLE_BUFFER = 4096 # (approx 100ms)
@@ -184,6 +185,7 @@ class Soundd:
     micd.patch_sounddevice(sd)
 
     sm = messaging.SubMaster(['selfdriveState', 'soundPressure'])
+    params = Params()
 
     with self.get_stream(sd) as stream:
       rk = Ratekeeper(20)
@@ -199,6 +201,12 @@ class Soundd:
             self.current_volume = self.calculate_volume(float(self.spl_filter_weighted.x))
 
         self.get_audible_alert(sm)
+        try:
+          if params.get_bool("HelioraFSDGreenChimeNow"):
+            self.update_alert(AudibleAlert.prompt)
+            params.put_bool("HelioraFSDGreenChimeNow", False)
+        except Exception:
+          pass
 
         if self.current_alert in critical_max_sounds:
           elapsed = time.monotonic() - self.ramp_start_time

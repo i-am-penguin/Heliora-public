@@ -20,6 +20,13 @@ class CarState(CarStateBase):
 
     # Heliora UAE: Tesla speed limit decoded from DAS_status (km/h, 0 = unknown). Read by card.
     self.speed_limit_kph = 0.0
+    # Heliora FSD: DAS_road vision + UI_warning wipers (RX only; published by card).
+    self.traffic_light = 0
+    self.stop_line_m = 0.0
+    self.wipers_active = False
+    self.das_alc_state = 0
+    self.summon_available = False
+    self.autopark_ready = False
 
   def update_autopark_state(self, autopark_state: str, cruise_enabled: bool):
     autopark_now = autopark_state in ("ACTIVE", "COMPLETE", "SELFPARK_STARTED")
@@ -116,6 +123,27 @@ class CarState(CarStateBase):
     # Blindspot
     ret.leftBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearLeft"] != 0
     ret.rightBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearRight"] != 0
+
+    # Heliora FSD: extra DAS / UI RX (never used to TX gear, park, hazards, or blinkers)
+    try:
+      das_status = cp_ap_party.vl["DAS_status"]
+      self.das_alc_state = int(das_status.get("DAS_autoLaneChangeState", 0) or 0)
+      self.summon_available = int(das_status.get("DAS_summonAvailable", 0) or 0) != 0
+      self.autopark_ready = int(das_status.get("DAS_autoparkReady", 0) or 0) != 0
+    except (KeyError, TypeError, ValueError):
+      pass
+    try:
+      das_road = cp_ap_party.vl["DAS_road"]
+      self.traffic_light = int(das_road.get("DAS_trafficLightColor", 0) or 0)
+      self.stop_line_m = float(das_road.get("DAS_stopLineDist", 0.0) or 0.0)
+    except (KeyError, TypeError, ValueError):
+      self.traffic_light = 0
+      self.stop_line_m = 0.0
+    try:
+      wiper = int(cp_party.vl["UI_warning"]["wiperSettings"])
+      self.wipers_active = wiper not in (0, 255)
+    except (KeyError, TypeError, ValueError):
+      self.wipers_active = False
 
     # AEB
     ret.stockAeb = cp_ap_party.vl["DAS_control"]["DAS_aebEvent"] == 1

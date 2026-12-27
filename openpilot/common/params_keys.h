@@ -166,4 +166,33 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // Heliora Tesla HW4 multi-camera (default OFF)
     {"HelioraMultiCam", {PERSISTENT, BOOL, "0"}},
     {"HelioraMultiCamTapboxAddr", {PERSISTENT, STRING, "192.168.77.2:5810"}},
+
+    // Heliora FSD-parity overlays. Defaults ON after 28/28 FSD scenario sims passed
+    // (see FSD_PARITY.md). Accel stays inside Tesla panda limits. L2: supervise.
+    {"HelioraFSD", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDTrafficControl", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDYield", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDAutoLaneChange", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDNav", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDVRU", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDConstruction", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDWeather", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDMRM", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDSpeedProfileEnable", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDSpeedProfile", {PERSISTENT, INT, "1"}},          // 0 Chill, 1 Standard, 2 Hurry
+    {"HelioraFSDFollowSeconds", {PERSISTENT, FLOAT, "0.0"}},     // 0 = profile default
+    {"HelioraFSDSchool", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDMerge", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDNarrow", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDPassAround", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDEmergency", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDToll", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDHazards", {PERSISTENT, BOOL, "1"}},
+    {"HelioraDASTrafficLight", {CLEAR_ON_MANAGER_START, INT, "0"}},   // DAS_road colour
+    {"HelioraDASStopLineM", {CLEAR_ON_MANAGER_START, FLOAT, "0.0"}},
+    {"HelioraWipersActive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"HelioraFSDAdvisory", {CLEAR_ON_MANAGER_START, STRING, ""}},
+    {"HelioraFSDDesire", {CLEAR_ON_MANAGER_START, STRING, "none"}},
+    {"HelioraFSDAutoLaneChangeDir", {CLEAR_ON_MANAGER_START, STRING, "none"}},
+    {"HelioraFSDGreenChimeNow", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
 };

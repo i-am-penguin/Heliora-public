@@ -29,6 +29,10 @@ DESCRIPTIONS = {
     "Gently shift laterally (up to 0.25 m) away from a vehicle detected in the adjacent blind spot " +
     "above 40 km/h, staying inside lane lines and smoothly returning to centre when clear."
   ),
+  "HelioraFSD": tr_noop(
+    "Master switch for Heliora FSD-parity overlays (traffic lights, navigate-on-route, auto lane change). " +
+    "Each behaviour also has its own param. Tesla panda accel limits are unchanged. Driver supervision is required."
+  ),
   "AlwaysOnDM": tr_noop("Enable driver monitoring even when openpilot is not engaged."),
   'RecordFront': tr_noop("Upload data from the cabin camera and help improve the driver monitoring algorithm."),
   "IsMetric": tr_noop("Display speed in km/h instead of mph."),
@@ -64,6 +68,12 @@ class TogglesLayout(Widget):
       "HelioraLateralBuffer": (
         lambda: tr("Adjacent-Vehicle Lateral Buffer"),
         DESCRIPTIONS["HelioraLateralBuffer"],
+        "warning.png",
+        False,
+      ),
+      "HelioraFSD": (
+        lambda: tr("Heliora FSD Parity Overlays"),
+        DESCRIPTIONS["HelioraFSD"],
         "warning.png",
         False,
       ),
