@@ -2,7 +2,7 @@
 set -e
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
-cd $DIR
+cd "$DIR"
 
 source ../../../setup.sh
 
@@ -33,8 +33,8 @@ if [ "$1" == "--report" ]; then
 fi
 
 # test coverage
-GCOV="gcovr -r $DIR/../ --gcov-executable \"$GCOV_EXEC\" -d --fail-under-line=100 --fail-under-branch=100 --txt-metric branch -e ^libsafety"
-if ! GCOV_OUTPUT="$(eval $GCOV)"; then
+GCOV=(gcovr -r "$DIR/../" --gcov-executable "$GCOV_EXEC" -d --fail-under-line=100 --fail-under-branch=100 --txt-metric branch -e ^libsafety)
+if ! GCOV_OUTPUT="$("${GCOV[@]}")"; then
   echo -e "FAILED:\n$GCOV_OUTPUT"
   exit 1
 else
