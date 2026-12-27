@@ -220,16 +220,34 @@ class TestLateralBufferController(unittest.TestCase):
       )
     assert ctrl.current_offset == 0.0
 
-  def test_disabled_when_opposite_lane_not_confident(self):
+  def test_buffer_still_works_when_opposite_lane_not_confident(self):
+    # Painted lines faded: buffer must keep working from the model-path corridor.
     ctrl = LateralBufferController()
     low_prob = LaneGeometry(left_lane_y=-1.80, left_lane_prob=0.9, right_lane_y=1.80, right_lane_prob=0.3)
-    for _ in range(60):
+    for _ in range(80):
       off = ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
         lane_change_active=False, lanes=low_prob, dt=DT,
       )
-      assert off == 0.0
+    assert off < 0.0
+    assert abs(off) <= MAX_BUFFER_OFFSET + 1e-9
+
+  def test_buffer_works_with_no_lane_lines_using_road_edges(self):
+    ctrl = LateralBufferController()
+    no_lines = LaneGeometry(
+      left_lane_y=None, left_lane_prob=0.05,
+      right_lane_y=None, right_lane_prob=0.05,
+      left_road_edge_y=-3.60, left_road_edge_std=0.2,
+      right_road_edge_y=3.60, right_road_edge_std=0.2,
+    )
+    for _ in range(80):
+      off = ctrl.update(
+        enabled=True, lat_active=True, v_ego=25.0,
+        left_blindspot=True, right_blindspot=False,
+        lane_change_active=False, lanes=no_lines, dt=DT,
+      )
+    assert off < 0.0
 
   def test_bounded_by_confident_opposite_road_edge(self):
     ctrl = LateralBufferController()

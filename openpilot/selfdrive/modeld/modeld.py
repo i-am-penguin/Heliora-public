@@ -51,6 +51,7 @@ from openpilot.selfdrive.modeld.lateral_offset import (
   LaneGeometry,
   LateralBufferController,
 )
+from openpilot.selfdrive.heliora.laneless import AdjacentVehicle, CanLanelessCues, decode_das_laneless_cues
 from openpilot.system.heliora_multicam.fusion import MultiCamFusionEngine
 from openpilot.system.heliora_multicam.ipc import perception_from_bytes
 from openpilot.selfdrive.heliora.tesla_can_vision import (
@@ -337,8 +338,8 @@ def main(demo=False):
   pub_socks = ["modelV2", "drivingModelData", "cameraOdometry"] + (["chestnutGpuState"] if CHESTNUT else [])
   pm = PubMaster(pub_socks + (["helioraMultiCamState"] if "helioraMultiCamState" in SERVICE_LIST else []))
   sm_socks = ["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-              "carControl", "controlsState", "lateralDelay"]
-  ignore_mc: list[str] = []
+              "carControl", "controlsState", "lateralDelay", "can"]
+  ignore_mc: list[str] = ["can"]
   if "helioraMultiCamPerception" in SERVICE_LIST:
     sm_socks.append("helioraMultiCamPerception")
     # Optional on stock logs; fusion falls back when the feed is missing or stale.
@@ -380,6 +381,7 @@ def main(demo=False):
   last_das_vision = TeslaCanVision()
   last_lanes = LaneGeometry()
   last_lane_change_prob = 0.0
+  last_can_cues = CanLanelessCues()
   das_parser = None
   can_sock = None
   buf_main, buf_extra = None, None
@@ -402,6 +404,19 @@ def main(demo=False):
       cloudlog.exception("tesla CAN vision parser failed to start")
       das_parser = None
       can_sock = None
+
+  if CP.brand == "tesla":
+    try:
+      from opendbc.can.parser import CANParser
+      from opendbc.car.tesla.values import DBC, CANBUS
+      from opendbc.car import Bus
+      das_parser = CANParser(DBC[CP.carFingerprint][Bus.party], [
+        ("DAS_status", float("nan")),
+        ("DAS_status2", float("nan")),
+        ("DAS_road", float("nan")),
+      ], CANBUS.autopilot_party)
+    except Exception:
+      das_parser = None
 
   # TODO this needs more thought, use .2s extra for now to estimate other delays
   # TODO Move smooth seconds to action function
@@ -444,6 +459,17 @@ def main(demo=False):
       meta_extra = meta_main
 
     sm.update(0)
+    if das_parser is not None and sm.updated.get("can", False):
+      try:
+        from openpilot.selfdrive.pandad import can_capnp_to_list
+        das_parser.update(can_capnp_to_list(sm["can"]))
+        last_can_cues = decode_das_laneless_cues(
+          dict(das_parser.vl["DAS_status"]) if "DAS_status" in das_parser.vl else None,
+          dict(das_parser.vl["DAS_status2"]) if "DAS_status2" in das_parser.vl else None,
+          dict(das_parser.vl["DAS_road"]) if "DAS_road" in das_parser.vl else None,
+        )
+      except Exception:
+        pass
     desire = DH.desire
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
@@ -626,6 +652,19 @@ def main(demo=False):
 
       last_lane_change_prob = float(lane_change_prob)
       mv2 = modelv2_send.modelV2
+      adj_left = None
+      adj_right = None
+      if len(mv2.leadsV3):
+        for lead in mv2.leadsV3:
+          if lead.prob < 0.5 or not len(lead.y):
+            continue
+          y_lead = float(lead.y[0])
+          x_lead = float(lead.x[0]) if len(lead.x) else 0.0
+          veh = AdjacentVehicle(y_m=y_lead, x_m=x_lead, confidence=float(lead.prob))
+          if y_lead < -1.2 and (adj_left is None or abs(y_lead) < abs(adj_left.y_m)):
+            adj_left = veh
+          elif y_lead > 1.2 and (adj_right is None or abs(y_lead) < abs(adj_right.y_m)):
+            adj_right = veh
       last_lanes = LaneGeometry(
         left_lane_y=float(mv2.laneLines[1].y[0]) if len(mv2.laneLines) > 2 and len(mv2.laneLines[1].y) else None,
         left_lane_prob=float(mv2.laneLineProbs[1]) if len(mv2.laneLineProbs) > 2 else 0.0,
@@ -635,6 +674,9 @@ def main(demo=False):
         left_road_edge_std=float(mv2.roadEdgeStds[0]) if len(mv2.roadEdgeStds) > 1 else 1e6,
         right_road_edge_y=float(mv2.roadEdges[1].y[0]) if len(mv2.roadEdges) > 1 and len(mv2.roadEdges[1].y) else None,
         right_road_edge_std=float(mv2.roadEdgeStds[1]) if len(mv2.roadEdgeStds) > 1 else 1e6,
+        adjacent_left=adj_left,
+        adjacent_right=adj_right,
+        can_cues=last_can_cues,
       )
 
       fill_driving_model_data(drivingdata_send, modelv2_send)

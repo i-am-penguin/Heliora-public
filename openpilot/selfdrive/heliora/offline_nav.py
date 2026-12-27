@@ -357,8 +357,11 @@ def load_graph(path: str | Path | None = None) -> dict[str, Any]:
     with target.open("r", encoding="utf-8") as f:
       return json.load(f)
   if DEFAULT_GRAPH_GZ_PATH.exists():
-    with gzip.open(DEFAULT_GRAPH_GZ_PATH, "rt", encoding="utf-8") as f:
-      return json.load(f)
+    try:
+      with gzip.open(DEFAULT_GRAPH_GZ_PATH, "rt", encoding="utf-8") as f:
+        return json.load(f)
+    except OSError:
+      pass
   if DEFAULT_GRAPH_PATH.exists():
     with DEFAULT_GRAPH_PATH.open("r", encoding="utf-8") as f:
       return json.load(f)

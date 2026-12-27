@@ -1,0 +1,244 @@
+{
+  "meta": {
+    "model": "driving_supercombo.onnx",
+    "runtime": "onnxruntime CPU",
+    "runtime_s": 438.84,
+    "comma_segment": "/tmp/heliora-vision-data/comma2k19/Example_1/b0c9d2329ad1606b|2018-08-02--08-34-47/40",
+    "bdd_stills": 16,
+    "notes": [
+      "Mapillary Vistas requires a login; no frames were available on this VM.",
+      "OpenDV-YouTube clips were not downloaded (YouTube ToS / no local clips).",
+      "DrivingDojo was not present locally and was not downloaded.",
+      "BDD100K stills have no future GNSS; error is vs the model's own clear-frame path."
+    ]
+  },
+  "comma2k19": {
+    "clear_mean_err_m": {
+      "10.0": 0.0889,
+      "20.0": 0.1791,
+      "40.0": 0.3499
+    },
+    "by_condition": {
+      "clear": {
+        "n": 29,
+        "mean_err_m": {
+          "10.0": 0.0889,
+          "20.0": 0.1791,
+          "40.0": 0.3499
+        },
+        "ratio_vs_clear": {
+          "10.0": 1.0,
+          "20.0": 1.0,
+          "40.0": 1.0
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": true
+      },
+      "fade_30": {
+        "n": 29,
+        "mean_err_m": {
+          "10.0": 0.0894,
+          "20.0": 0.1799,
+          "40.0": 0.35
+        },
+        "ratio_vs_clear": {
+          "10.0": 1.006,
+          "20.0": 1.005,
+          "40.0": 1.0
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": true
+      },
+      "fade_60": {
+        "n": 29,
+        "mean_err_m": {
+          "10.0": 0.092,
+          "20.0": 0.1851,
+          "40.0": 0.3599
+        },
+        "ratio_vs_clear": {
+          "10.0": 1.035,
+          "20.0": 1.033,
+          "40.0": 1.029
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": true
+      },
+      "fade_90": {
+        "n": 29,
+        "mean_err_m": {
+          "10.0": 0.0965,
+          "20.0": 0.1938,
+          "40.0": 0.3719
+        },
+        "ratio_vs_clear": {
+          "10.0": 1.086,
+          "20.0": 1.082,
+          "40.0": 1.063
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": true
+      },
+      "erase_100": {
+        "n": 29,
+        "mean_err_m": {
+          "10.0": 0.0938,
+          "20.0": 0.1888,
+          "40.0": 0.3643
+        },
+        "ratio_vs_clear": {
+          "10.0": 1.055,
+          "20.0": 1.054,
+          "40.0": 1.041
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": true
+      },
+      "sand": {
+        "n": 29,
+        "mean_err_m": {
+          "10.0": 0.1016,
+          "20.0": 0.2045,
+          "40.0": 0.3966
+        },
+        "ratio_vs_clear": {
+          "10.0": 1.143,
+          "20.0": 1.142,
+          "40.0": 1.134
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": true
+      },
+      "night": {
+        "n": 29,
+        "mean_err_m": {
+          "10.0": 0.1058,
+          "20.0": 0.2186,
+          "40.0": 0.4549
+        },
+        "ratio_vs_clear": {
+          "10.0": 1.19,
+          "20.0": 1.221,
+          "40.0": 1.3
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": true
+      }
+    }
+  },
+  "bdd100k": {
+    "clear_mean_err_m": {
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "40.0": 0.0
+    },
+    "by_condition": {
+      "clear": {
+        "n": 16,
+        "mean_err_m": {
+          "10.0": 0.0,
+          "20.0": 0.0,
+          "40.0": 0.0
+        },
+        "ratio_vs_clear": {
+          "10.0": 0.0,
+          "20.0": 0.0,
+          "40.0": 0.0
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": false
+      },
+      "fade_30": {
+        "n": 16,
+        "mean_err_m": {
+          "10.0": 0.0024,
+          "20.0": 0.0069,
+          "40.0": 0.0251
+        },
+        "ratio_vs_clear": {
+          "10.0": 0.048,
+          "20.0": 0.137,
+          "40.0": 0.503
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": false
+      },
+      "fade_60": {
+        "n": 16,
+        "mean_err_m": {
+          "10.0": 0.0042,
+          "20.0": 0.0104,
+          "40.0": 0.0413
+        },
+        "ratio_vs_clear": {
+          "10.0": 0.085,
+          "20.0": 0.209,
+          "40.0": 0.826
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": false
+      },
+      "fade_90": {
+        "n": 16,
+        "mean_err_m": {
+          "10.0": 0.0057,
+          "20.0": 0.0194,
+          "40.0": 0.0708
+        },
+        "ratio_vs_clear": {
+          "10.0": 0.115,
+          "20.0": 0.387,
+          "40.0": 1.416
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": false
+      },
+      "erase_100": {
+        "n": 16,
+        "mean_err_m": {
+          "10.0": 0.0059,
+          "20.0": 0.0222,
+          "40.0": 0.0899
+        },
+        "ratio_vs_clear": {
+          "10.0": 0.117,
+          "20.0": 0.445,
+          "40.0": 1.798
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": false
+      },
+      "sand": {
+        "n": 16,
+        "mean_err_m": {
+          "10.0": 0.0093,
+          "20.0": 0.0283,
+          "40.0": 0.1489
+        },
+        "ratio_vs_clear": {
+          "10.0": 0.185,
+          "20.0": 0.566,
+          "40.0": 2.977
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": false
+      },
+      "night": {
+        "n": 16,
+        "mean_err_m": {
+          "10.0": 0.0071,
+          "20.0": 0.0258,
+          "40.0": 0.1512
+        },
+        "ratio_vs_clear": {
+          "10.0": 0.142,
+          "20.0": 0.516,
+          "40.0": 3.024
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": false
+      }
+    }
+  },
+  "n_rows": 315
+}

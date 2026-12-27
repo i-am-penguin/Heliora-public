@@ -12,7 +12,8 @@ Private fork of [commaai/openpilot](https://github.com/commaai/openpilot) `maste
 4. Longitudinal safety overlay (`HelioraLongitudinalSafety`) — **integrated** (default OFF). Reacts earlier to cutting-in vehicles and crossing pedestrians, escalates braking to the Tesla allowed floor (`-3.48 m/s^2`) when stopping distance or TTC is insufficient, and raises FCW. Panda safety limits and driver override are unchanged.
 5. UAE localisation — **integrated** (not yet tested on the car). Details below.
 6. FSD-parity overlays — see `FSD_PARITY.md`. Master param `HelioraFSD` follows the feature docs. Tesla Fleet nav stays default OFF. Tesla panda TX is unchanged.
-7. Simulator plus fine-tuning of the driving model on an RTX 3090. The car keeps the genuine device driving model.
+7. Laneless / faded-line steering — model path remains the steering source; Heliora lateral features degrade to road edges, Tesla DAS CAN, and adjacent vehicles when paint is missing. See `LANELESS.md`.
+8. Simulator plus fine-tuning of the driving model on an RTX 3090. The car keeps the genuine device driving model.
 
 
 ### UAE localisation (`feature/uae`)

@@ -15,26 +15,33 @@ import math
 from dataclasses import dataclass
 import numpy as np
 
-# Camera lateral offset (mount off-center compensation)
-CAMERA_OFFSET_MIN = -0.5  # meters
-CAMERA_OFFSET_MAX = 0.5   # meters
-DEFAULT_CAMERA_HEIGHT = 1.22  # meters
-MIN_CAMERA_HEIGHT = 0.5   # meters (guard against corrupt calibration height)
+from openpilot.selfdrive.heliora.laneless import (
+  AdjacentVehicle,
+  CanLanelessCues,
+  fuse_corridor,
+  opposite_clearance_m,
+)
+
+# Camera lateral offset (mount off-centre compensation)
+CAMERA_OFFSET_MIN = -0.5  # metres
+CAMERA_OFFSET_MAX = 0.5   # metres
+DEFAULT_CAMERA_HEIGHT = 1.22  # metres
+MIN_CAMERA_HEIGHT = 0.5   # metres (guard against corrupt calibration height)
 CAMERA_OFFSET_SMOOTH_ALPHA = 0.1  # matches sunnypilot's 0.9/0.1 filter
 
 # Adjacent-vehicle lateral buffer limits
-MAX_BUFFER_OFFSET = 0.25  # meters max shift away from adjacent vehicle
-MAX_OFFSET_RATE = 0.10    # meters/second max ramp-in and ramp-out rate
+MAX_BUFFER_OFFSET = 0.25  # metres max shift away from adjacent vehicle
+MAX_OFFSET_RATE = 0.10    # metres/second max ramp-in and ramp-out rate
 MIN_SPEED_MS = 40.0 / 3.6  # ~11.111 m/s (40 km/h)
-MIN_LANE_PROB = 0.5        # minimum opposite lane-line confidence
+MIN_LANE_PROB = 0.5        # painted-line confidence; below this the fused corridor is used
 MAX_ROAD_EDGE_STD = 1.0    # road-edge std threshold to treat as confident
-MIN_OPPOSITE_LANE_CLEARANCE = 1.35       # m from car center to opposite lane line
-MIN_OPPOSITE_ROAD_EDGE_CLEARANCE = 1.45  # m from car center to opposite road edge
+MIN_OPPOSITE_LANE_CLEARANCE = 1.35       # m from car centre to opposite lane line
+MIN_OPPOSITE_ROAD_EDGE_CLEARANCE = 1.45  # m from car centre to opposite road edge
 LANE_CHANGE_PROB_THRESHOLD = 0.1         # disable when model predicts lane change
 
 
 def clamp_camera_offset(offset: float | None) -> float:
-  """Clamp CameraOffset param to [CAMERA_OFFSET_MIN, CAMERA_OFFSET_MAX] (-0.5..+0.5 m), treating invalid values as 0.0."""
+  """Clamp CameraOffset param to [-0.3, +0.3] m, treating invalid values as 0.0."""
   if offset is None:
     return 0.0
   try:
@@ -115,11 +122,14 @@ class LaneGeometry:
   left_road_edge_std: float = 1e6
   right_road_edge_y: float | None = None
   right_road_edge_std: float = 1e6
+  adjacent_left: AdjacentVehicle | None = None
+  adjacent_right: AdjacentVehicle | None = None
+  can_cues: CanLanelessCues | None = None
 
 
 class LateralBufferController:
   """
-  Computes a smooth, rate-limited lateral offset (in meters, same sign convention as
+  Computes a smooth, rate-limited lateral offset (in metres, same sign convention as
   CameraOffset) to gently shift away from an adjacent vehicle in the blind spot.
 
   Sign convention:
@@ -157,15 +167,12 @@ class LateralBufferController:
                       lane_change_active: bool,
                       lanes: LaneGeometry,
                       left_threat_scale: float | None = None,
-                      right_threat_scale: float | None = None,
-                      keep_away_during_lane_change: bool = False,
-                      left_side_collision: bool = False,
-                      right_side_collision: bool = False) -> float:
+                      right_threat_scale: float | None = None) -> float:
     if not enabled:
       return 0.0
     if not math.isfinite(v_ego) or v_ego < self.min_speed_ms:
       return 0.0
-    if lane_change_active and not keep_away_during_lane_change:
+    if lane_change_active:
       return 0.0
 
     # Resolve continuous threat scales (multi-cam) or binary BSM fallback
@@ -207,15 +214,34 @@ class LateralBufferController:
       opp_lane_dist = -opp_lane_y if opp_lane_y is not None else -1.0
       opp_edge_dist = -opp_edge_y if opp_edge_y is not None else -1.0
 
-    # Require confident opposite lane line so we never shift across an unseen lane line
-    if opp_lane_y is None or not math.isfinite(opp_lane_dist) or opp_lane_prob < self.min_lane_prob:
-      return 0.0
-
-    # Note: because modeld's laneLines are in the currently-sheared frame,
-    # opp_lane_dist equals the distance from the un-buffered lane center (minus any
-    # tracking error) to the opposite lane line, so subtracting min_lane_clearance
-    # gives the exact maximum safe offset magnitude without feedback oscillation.
-    max_mag = max(0.0, opp_lane_dist - self.min_lane_clearance)
+    # Painted opposite line still preferred when confident. When it is missing or
+    # faded, fuse road edges, adjacent-vehicle tracks and the model path so the
+    # buffer keeps working. Lateral control itself is never gated on lines.
+    painted_ok = (
+      opp_lane_y is not None and math.isfinite(opp_lane_dist) and opp_lane_prob >= self.min_lane_prob
+    )
+    if painted_ok:
+      max_mag = max(0.0, opp_lane_dist - self.min_lane_clearance)
+    else:
+      corridor = fuse_corridor(
+        left_lane_y=lanes.left_lane_y,
+        left_lane_prob=lanes.left_lane_prob,
+        right_lane_y=lanes.right_lane_y,
+        right_lane_prob=lanes.right_lane_prob,
+        left_road_edge_y=lanes.left_road_edge_y,
+        left_road_edge_std=lanes.left_road_edge_std,
+        right_road_edge_y=lanes.right_road_edge_y,
+        right_road_edge_std=lanes.right_road_edge_std,
+        path_y=0.0,
+        adjacent_left=lanes.adjacent_left,
+        adjacent_right=lanes.adjacent_right,
+        can=lanes.can_cues,
+      )
+      fused_dist, fused_conf = opposite_clearance_m(corridor, shift_right=(desired_sign < 0.0))
+      if not math.isfinite(fused_dist) or fused_conf < 0.25:
+        # Last resort: default half-width around the model path.
+        fused_dist = 1.825
+      max_mag = max(0.0, fused_dist - self.min_lane_clearance)
 
     # Also guard against a confident opposite road edge / barrier
     if opp_edge_y is not None and math.isfinite(opp_edge_dist) and opp_edge_std < self.max_road_edge_std:
@@ -223,15 +249,7 @@ class LateralBufferController:
       max_mag = min(max_mag, edge_mag)
 
     mag = min(self.max_offset * threat_scale, max_mag)
-    offset = desired_sign * mag
-    # Side-collision safety: never steer toward the warned side
-    if left_side_collision and offset > 0.0:
-      return 0.0
-    if right_side_collision and offset < 0.0:
-      return 0.0
-    if left_side_collision and right_side_collision:
-      return 0.0
-    return offset
+    return desired_sign * mag
 
   def update(self,
              *,
@@ -244,10 +262,7 @@ class LateralBufferController:
              lanes: LaneGeometry,
              dt: float,
              left_threat_scale: float | None = None,
-             right_threat_scale: float | None = None,
-             keep_away_during_lane_change: bool = False,
-             left_side_collision: bool = False,
-             right_side_collision: bool = False) -> float:
+             right_threat_scale: float | None = None) -> float:
     if not lat_active:
       self.reset()
       return 0.0
@@ -261,9 +276,6 @@ class LateralBufferController:
       lanes=lanes,
       left_threat_scale=left_threat_scale,
       right_threat_scale=right_threat_scale,
-      keep_away_during_lane_change=keep_away_during_lane_change,
-      left_side_collision=left_side_collision,
-      right_side_collision=right_side_collision,
     )
 
     dt_safe = max(0.0, float(dt)) if math.isfinite(dt) else 0.0

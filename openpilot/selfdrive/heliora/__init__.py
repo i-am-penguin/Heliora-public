@@ -1,1 +1,1 @@
-"""Heliora helpers for UAE localization, Tesla CAN vision, FSD-parity overlays, and road rules."""
+"""Heliora helpers for UAE localization, Tesla CAN vision, FSD-parity overlays, laneless corridors, and road rules."""

@@ -35,6 +35,10 @@ class CarState(CarStateBase):
     self.das_long_warning = 0
     self.stalk_left = False
     self.stalk_right = False
+    # Heliora laneless CAN cues (DAS_status / DAS_status2 / DAS_road). Python-only; not on CarState capnp.
+    self.das_lane_departure = 0
+    self.das_pp_offset_m = float("nan")
+    self.das_stop_line_dist_m = float("nan")
 
   def update_autopark_state(self, autopark_state: str, cruise_enabled: bool):
     autopark_now = autopark_state in ("ACTIVE", "COMPLETE", "SELFPARK_STARTED")
@@ -172,6 +176,19 @@ class CarState(CarStateBase):
       self.wipers_active = wiper not in (0, 255)
     except (KeyError, TypeError, ValueError):
       self.wipers_active = False
+    # Laneless cues: LDW, path-planner offset, DAS_road (0x25D) stop line / lights.
+    try:
+      self.das_lane_departure = int(cp_ap_party.vl["DAS_status"]["DAS_laneDepartureWarning"])
+    except (KeyError, TypeError, ValueError):
+      self.das_lane_departure = 0
+    try:
+      self.das_pp_offset_m = float(cp_ap_party.vl["DAS_status2"]["DAS_ppOffsetDesiredRamp"])
+    except (KeyError, TypeError, ValueError):
+      self.das_pp_offset_m = float("nan")
+    try:
+      self.das_stop_line_dist_m = float(cp_ap_party.vl["DAS_road"]["DAS_stopLineDist"])
+    except (KeyError, TypeError, ValueError):
+      self.das_stop_line_dist_m = float("nan")
 
     # AEB
     ret.stockAeb = cp_ap_party.vl["DAS_control"]["DAS_aebEvent"] == 1
