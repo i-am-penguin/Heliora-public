@@ -2,19 +2,23 @@
 
 Branch: `cloud/side-fusion` (from `feature/multicam`)
 
-This change makes Tesla HW4 repeater, pillar, rear, and front-wide cameras produce tracks that planning can use. Detection stays on the tap-box. Comma consumes tracks, fuses them behind Params, and falls back to stock comma + Tesla CAN BSM whenever the feed is off, missing, or stale. Panda safety limits are unchanged.
+Tesla HW4 repeater, pillar, rear, and front-wide cameras produce tracks that planning can use. Detection stays on the tap-box. Comma consumes tracks, fuses them behind Params, and falls back to stock comma + Tesla CAN BSM whenever the feed is off, missing, or stale. Panda safety limits are unchanged.
+
+This revision adds a real-image evaluation, an owner TeslaCam pseudo-label pipeline, and a retrained detector that mixes domain-randomised renders with COCO so the model does not forget real photographs.
 
 ## Models and licences
 
 | Artifact | Role | Licence |
 |---|---|---|
 | YOLOX-Nano architecture + official `yolox_nano.onnx` / `.pth` (Megvii 0.1.1rc0) | Compact detector, 0.91 M params, 416×416, 1.08 GFLOPs | Apache-2.0 |
-| COCO 2017 pretrain (upstream YOLOX) | person / motorcycle / car / bus / truck | Annotations CC BY 4.0 |
-| `heliora_yolox_nano.onnx` | Fine-tune of the Apache-2.0 weights on Tesla-rig renders | Apache-2.0 weights + Heliora fine-tune |
+| COCO 2017 | Pretrain + licensed mix-in / official val eval | Annotations CC BY 4.0 |
+| `heliora_yolox_nano.onnx` | Deployed fine-tune: randomised Tesla-rig renders + COCO train subset | Apache-2.0 weights + Heliora fine-tune |
+| OWLv2 base (`google/owlv2-base-patch16-ensemble`) | Open-vocabulary teacher for eval labels and owner TeslaCam pseudo-labels | Apache-2.0 |
+| Public Tesla FSD drive clips (`cfahlgren1/tesla-fsd-drive-5min`) | Real side/rear **evaluation only** | CC BY 4.0; **not** used to train deployed weights |
 | Heliora tracker, calibration, fusion, renderer | Original fork code | MIT (openpilot / Heliora) |
 | Ultralytics YOLOv8/v11 | **Not used** | AGPL-3.0, excluded |
 
-Public multi-camera sets such as nuScenes and Waymo were not used: their licences are non-commercial or otherwise incompatible with vehicle deployment. comma2k19 (MIT) has no Tesla side-camera boxes. Fine-tuning therefore used the COCO-pretrained YOLOX-Nano head plus 1,000 labelled frames rendered from the production tap-box calibration (repeaters, pillars, rear). Front-wide is included at runtime for early cut-in, using the same detector.
+Public multi-camera sets such as nuScenes, Waymo, and WoodScape were not used for training. WoodScape data is proprietary. The owner's TeslaCam USB footage is the deployable real-data path (`tools/heliora_side_det/pseudo_label.py`).
 
 Kept COCO classes:
 
@@ -22,28 +26,69 @@ Kept COCO classes:
 - `bicycle`, `motorcycle` → motorcycle
 - `car`, `bus`, `truck` → vehicle
 
-## Training
+## Real-image evaluation
 
-- Dataset: 200 scenes × 5 side cameras = 1,000 images, 1,093 boxes, 15% val (`tools/heliora_side_det/make_dataset.py`)
-- Fine-tune: 5 epochs, batch 8, AdamW lr 8e-5, CPU, loss 4.49 → 2.02
-- Export: ONNX opset 11, input `images[1,3,416,416]`, output `[1,3549,85]`, TensorRT-ready via `export_onnx_trt.py`
+Source: 120 frames from public HW4 TeslaCam clips (3 clips × 5 cameras: left/right repeater, left/right pillar, back). Teacher: OWLv2, score ≥ 0.30, NMS, ego-body and geometry filters. Spot-check of 18 overlays removed signpost false positives and confirmed rear-fisheye truck/car boxes and adjacent repeater vehicles. Ground truth is teacher + spot-check, not human-exhaustive labels. IoU 0.5, detector conf 0.25.
 
-### Detector metrics (held-out Tesla-rig val, IoU 0.5, conf 0.25)
+The first sim-only fine-tune scored well on synthetic val and poorly on real frames. That is why real-set recall is now the keep/reject gate.
+
+### Real Tesla side/rear set (120 images, 484 reviewed boxes)
+
+| Model | Precision | Recall | Vehicle recall |
+|---|---:|---:|---:|
+| Pretrained YOLOX-Nano | 0.579 | 0.213 | 0.213 |
+| Sim-only fine-tune (previous deploy) | 0.347 | 0.157 | 0.157 |
+| Retrain: randomised renders + COCO (**kept**) | 0.575 | **0.221** | 0.222 |
+
+The retrained model improved real-set recall over the previous deploy (0.157 → 0.221) and slightly over the pretrained head, so it replaced `heliora_yolox_nano.onnx`.
+
+### Official COCO val subset (80 images, 733 boxes) — forgetting check
 
 | Model | Precision | Recall | Vehicle R | Motorcycle R | Pedestrian R |
 |---|---:|---:|---:|---:|---:|
-| Pretrained YOLOX-Nano | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
-| Heliora fine-tune | 0.864 | 0.921 | 0.938 | 0.844 | 0.946 |
+| Pretrained YOLOX-Nano | 0.665 | 0.431 | 0.442 | 0.429 | 0.425 |
+| Sim-only fine-tune | 0.303 | 0.162 | 0.219 | 0.104 | 0.156 |
+| Retrain: randomised renders + COCO | 0.702 | 0.403 | 0.380 | 0.445 | 0.395 |
 
-The pretrained COCO model does not fire on the synthetic rig; the fine-tune does. On real Tesla frames the Apache-2.0 COCO head remains the starting point, and the fine-tuned ONNX is the sim-adapted runtime default when present.
+The sim-only model forgot real photographs. Mixing COCO restored most of that recall.
+
+Motorcycle/pedestrian counts on the Tesla eval set are too small after filtering to quote a stable per-class recall.
+
+## Training (deployed weights)
+
+- Rendered set: 160 scenes × 6 cameras = 960 images, domain randomisation on
+- Mix-in: 280 COCO train2017 images with person/bicycle/car/motorcycle/bus/truck boxes
+- Fine-tune starts from official YOLOX-Nano weights, 4 epochs, batch 8, lr 6e-5, CPU
+- Loss 5.43 → 3.55
+- Public Tesla frames were **not** used in this training set
+
+Domain randomisation: lighting/gain, sun glare, sand haze, night, motion blur, asphalt/sky texture, and radial lens distortion scaled by each Tesla camera HFOV (repeater 80°, pillar 85°, rear/front-wide 120°).
+
+## Owner TeslaCam pseudo-label pipeline
+
+`training/teslacam` was not on the remote yet, so the pipeline implements the specified USB layout directly:
+
+```text
+TeslaCam/SavedClips|SentryClips|RecentClips/<timestamp>/<timestamp>-<camera>.mp4
+cameras: front, left_repeater, right_repeater, left_pillar, right_pillar, back
+```
+
+```bash
+python3 tools/heliora_side_det/pseudo_label.py \
+  --teslacam /path/to/TeslaCam --out /path/to/out --finetune --device cuda
+```
+
+Windows + RTX 3090:
+
+```bat
+tools\heliora_side_det\windows\run_teslacam_finetune_3090.bat E:\TeslaCam
+```
+
+That footage is owned by the driver, so a later fine-tune on it is deployable. Do not point this trainer at the public eval clips.
 
 ## 3D tracks
 
-Each 2D box is lifted with the camera’s calibrated ray / ground-plane intersection, blended with a class height prior at long range. The alpha-beta tracker emits:
-
-- ISO position `(x_m, y_m)` relative to the ego rear axle
-- relative velocity `(vx_mps, vy_mps)`
-- lateral gap, closing speeds, class, confidence, source camera
+Each 2D box is lifted with the camera’s calibrated ray / ground-plane intersection, blended with a class height prior at long range. The alpha-beta tracker emits ISO position `(x_m, y_m)`, relative velocity, lateral gap, closing speeds, class, confidence, and source camera.
 
 ## Planning fusion (Params, default OFF)
 
@@ -53,76 +98,36 @@ Each 2D box is lifted with the camera’s calibrated ray / ground-plane intersec
 | `HelioraSideDetector` | 0 | Documents tap-box detector enable (`--detect`) |
 | `HelioraCutInLead` | 0 | Side/front-wide cut-in may add a **closer** longitudinal lead |
 | `HelioraRearCross` | 0 | Rear-cross at low speed may add mild decel only |
-| `HelioraLateralBuffer` | 0 | Existing distance-scaled buffer (0 m at 2.0 m gap → 0.25 m at ≤1.0 m) |
+| `HelioraLateralBuffer` | 0 | Distance-scaled buffer (0 m at 2.0 m gap → 0.25 m at ≤1.0 m) |
 
-Fusion outputs:
-
-1. Adjacent-lane occupancy for the lateral buffer
-2. Blind-spot and rear TTC lane-change gating, now passed into `DesireHelper`
-3. Early cut-in lead candidate; never replaces a closer stock lead
-4. Rear-cross awareness
-
-Fallback: disabled / missing / stale (>150 ms) → exact CAN BSM behaviour. Cut-in injection and rear-cross braking can only add caution. Panda torque/angle limits and safety configs were not modified.
-
-IPC: tap-box HMP1 → `heliora_multicam` daemon → cereal `helioraMultiCamPerception` → `modeld` fusion → `helioraMultiCamState` → `plannerd`.
+Fallback: disabled / missing / stale (>150 ms) → exact CAN BSM behaviour. Cut-in injection and rear-cross braking can only add caution. Panda limits were not modified.
 
 ## Latency
 
-Measured on this VM (CPU ONNX Runtime, 640×400 letterboxed to 416):
+CPU ONNX Runtime on this VM, 640×400 letterboxed to 416: about 12 ms/camera. Jetson Orin NX FP16 estimate remains ~2.5–4 ms/camera, ~15–25 ms for five cameras sequential.
 
-| | mean | p95 |
-|---|---:|---:|
-| Fine-tuned YOLOX-Nano, 1 camera | 11.8 ms | 12.1 ms |
-| 5 side cameras sequential | ~59 ms | — |
-| 6 cameras incl. front-wide | ~71 ms | — |
+## Sim before/after
 
-Jetson estimates (not measured on the tap-box; YOLOX-Nano is 1.08 GFLOPs):
+CPU Tesla-rig scenarios, detector on. Previous deploy = sim-only fine-tune. After = randomised+COCO retrain.
 
-| Device | FP16 TensorRT / cam | 5-cam sequential | Fits 20 Hz (50 ms)? |
-|---|---:|---:|---|
-| Orin NX | ~2.5–4 ms | ~15–25 ms | yes |
-| Orin Nano Super | ~4–8 ms | ~25–40 ms | yes, tight |
+| Scenario | Detector off | Before (sim-only) | After (kept retrain) |
+|---|---|---|---|
+| Adjacent crowding | fallback PASS | occupancy both sides PASS (L21/R20) | occupancy both sides PASS (L21/R21) |
+| Aggressive cut-in | fallback PASS | cut-in 13/21, right occ 21/21 PASS | cut-in 18/21, right occ 19/21 PASS |
+| Fast rear approach | fallback PASS | left LC block 16/21 PASS | left LC block 17/21 PASS |
+| Rear-cross pedestrian | fallback PASS | rear-cross 20/21 PASS | rear-cross 20/21 PASS |
 
-Build the engine on the Jetson:
+All detector-on scenarios still PASS. No new sim regressions.
 
-```bash
-python3 -m openpilot.system.heliora_multicam.export_onnx_trt \
-  --onnx openpilot/system/heliora_multicam/models/heliora_yolox_nano.onnx \
-  --engine models/heliora_yolox_nano_fp16.engine --fp16
-```
-
-Tap-box:
-
-```bash
-python3 -m tools.heliora_tapbox.service --mode v4l2 --detect --no-frames
-```
-
-Enable on the comma: `HelioraMultiCam=1`, `HelioraLateralBuffer=1`, and optionally `HelioraCutInLead=1`, `HelioraRearCross=1`.
-
-## Sim validation
-
-CPU Tesla-rig scenarios (`tools/heliora_sim/side_fusion_eval.py`), detector off vs on:
-
-| Scenario | Detector off | Detector on |
-|---|---|---|
-| Adjacent crowding | stock fallback PASS | occupancy + LC block both sides PASS |
-| Aggressive cut-in | stock fallback PASS | right occupancy 21/21, cut-in 14/21 PASS |
-| Fast rear approach | stock fallback PASS | left LC blocked 20/21 PASS |
-| Rear-cross pedestrian | stock fallback PASS | rear-cross 20/21 PASS |
-| Stock fallback regression | PASS | — |
-
-`sim/full` CPU suite vs `feature/multicam` (same 17 scenarios): **16 PASS, 1 FAIL** on both. The FAIL is the pre-existing `mount_tilt_extreme` case. No status deltas.
-
-`adjacent_crowding` + `aggressive_cut_ins` batch (27 including xosc samples): **19 PASS, 4 WARN, 4 FAIL** on both branches. Same scenario names. No new regressions.
-
-GPU MetaDrive `--multicam` was not run: this VM has no NVIDIA GPU.
+`sim/full` CPU suite vs `feature/multicam` remains 16 PASS / 1 pre-existing FAIL (`mount_tilt_extreme`). GPU MetaDrive `--multicam` was not run: this VM has no NVIDIA GPU.
 
 ## Unit tests
 
 ```text
 pytest openpilot/system/heliora_multicam/tests/test_multicam.py \
-       openpilot/system/heliora_multicam/tests/test_side_fusion.py
-19 passed
+       openpilot/system/heliora_multicam/tests/test_side_fusion.py \
+       openpilot/system/heliora_multicam/tests/test_pseudo_label.py
+22 passed
 ```
 
 ## VM specs
@@ -132,15 +137,25 @@ pytest openpilot/system/heliora_multicam/tests/test_multicam.py \
 | `nproc` | 4 |
 | CPU | Intel Xeon Processor, 4 cores, 1 thread/core, x86_64 KVM |
 | RAM | 15 GiB total |
-| GPU | none (`nvidia-smi` not available) |
-| Detector train / eval | CPU PyTorch 2.5.1 + ONNX Runtime 1.32.0 |
+| GPU | none |
+| Teacher / train / eval | CPU; OWLv2 ~4.5 s/frame at 640 px, YOLOX ~12 ms/frame |
 
 ## Reproduce
 
 ```bash
-PYTHONPATH=.:opendbc_repo python3 tools/heliora_side_det/make_dataset.py --out /tmp/heliora_side_det_data
-PYTHONPATH=.:opendbc_repo:/tmp/yolox/YOLOX python3 tools/heliora_side_det/finetune_yolox.py
-PYTHONPATH=.:opendbc_repo python3 tools/heliora_side_det/eval_detector.py --onnx openpilot/system/heliora_multicam/models/heliora_yolox_nano.onnx
-PYTHONPATH=.:opendbc_repo python3 tools/heliora_sim/side_fusion_eval.py --onnx openpilot/system/heliora_multicam/models/heliora_yolox_nano.onnx
-PYTHONPATH=.:opendbc_repo python3 tools/heliora_sim/runner.py --branch cloud/side-fusion --target-repo . --out-dir /tmp/side_fusion_sim_suite
+# real eval set (public TeslaCam, eval only)
+PYTHONPATH=.:opendbc_repo python3 tools/heliora_side_det/collect_real_eval.py
+PYTHONPATH=.:opendbc_repo python3 tools/heliora_side_det/filter_existing_labels.py
+PYTHONPATH=.:opendbc_repo python3 tools/heliora_side_det/eval_real.py \
+  --data /tmp/real_eval/dataset \
+  --onnx openpilot/system/heliora_multicam/models/yolox_nano.onnx \
+  --onnx openpilot/system/heliora_multicam/models/heliora_yolox_nano.onnx
+
+# retrain mix
+PYTHONPATH=.:opendbc_repo python3 tools/heliora_side_det/make_dataset.py --out /tmp/heliora_side_det_data_v2
+PYTHONPATH=.:opendbc_repo python3 tools/heliora_side_det/mix_coco.py --sim /tmp/heliora_side_det_data_v2 --out /tmp/heliora_mix_v2
+PYTHONPATH=.:opendbc_repo:/tmp/yolox/YOLOX python3 tools/heliora_side_det/finetune_yolox.py --data /tmp/heliora_mix_v2
+
+PYTHONPATH=.:opendbc_repo python3 tools/heliora_sim/side_fusion_eval.py \
+  --onnx openpilot/system/heliora_multicam/models/heliora_yolox_nano.onnx
 ```

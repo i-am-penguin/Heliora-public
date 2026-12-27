@@ -127,6 +127,11 @@ def render_camera(
   horizon = int(h * (0.42 + 0.04 * rng.normal()))
   horizon = int(np.clip(horizon, int(h * 0.28), int(h * 0.58)))
   img[horizon:] = road
+  # Procedural asphalt / sky texture so renders are less flat than solid fills
+  sky_grad = np.linspace(1.08, 0.88, horizon, dtype=np.float32)[:, None, None]
+  img[:horizon] = np.clip(img[:horizon].astype(np.float32) * sky_grad, 0, 255).astype(np.uint8)
+  asphalt = rng.integers(-10, 11, size=(h - horizon, w, 1), dtype=np.int16)
+  img[horizon:] = np.clip(img[horizon:].astype(np.int16) + asphalt, 0, 255).astype(np.uint8)
 
   # Lane markings via ground projection of ISO lane lines at y = ±1.825, ±5.475
   mark = (230, 230, 230) if weather != "night" else (140, 140, 140)
@@ -191,15 +196,108 @@ def render_camera(
       actor.cls_name,
     ))
 
+  img, boxes = apply_domain_randomisation(img, boxes, cfg.hfov_deg, rng, weather)
+  return RenderedView(cam_id=cam_id, image=img, boxes=boxes)
+
+
+def _radial_distort(img: np.ndarray, boxes: list, k1: float) -> tuple[np.ndarray, list]:
+  """Apply barrel distortion approximating Tesla wide/fisheye FOVs and warp box corners."""
+  h, w = img.shape[:2]
+  if abs(k1) < 1e-4:
+    return img, boxes
+  ys, xs = np.indices((h, w), dtype=np.float32)
+  cx, cy = (w - 1) * 0.5, (h - 1) * 0.5
+  nx = (xs - cx) / max(cx, 1.0)
+  ny = (ys - cy) / max(cy, 1.0)
+  r2 = nx * nx + ny * ny
+  factor = 1.0 + k1 * r2
+  map_x = (nx * factor) * cx + cx
+  map_y = (ny * factor) * cy + cy
+  try:
+    import cv2
+    warped = cv2.remap(img, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+  except Exception:
+    warped = img
+  new_boxes = []
+  for x1, y1, x2, y2, cls in boxes:
+    corners = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+    mapped = []
+    for u, v in corners:
+      nx_ = (u - cx) / max(cx, 1.0)
+      ny_ = (v - cy) / max(cy, 1.0)
+      # inverse-ish: undistort sample so label follows the warped pixels
+      r2_ = nx_ * nx_ + ny_ * ny_
+      f = 1.0 / max(1.0 + k1 * r2_, 1e-3)
+      mapped.append((nx_ * f * cx + cx, ny_ * f * cy + cy))
+    us = [p[0] for p in mapped]
+    vs = [p[1] for p in mapped]
+    new_boxes.append((
+      float(np.clip(min(us), 0, w - 1)),
+      float(np.clip(min(vs), 0, h - 1)),
+      float(np.clip(max(us), 0, w - 1)),
+      float(np.clip(max(vs), 0, h - 1)),
+      cls,
+    ))
+  return warped, new_boxes
+
+
+def apply_domain_randomisation(
+  img: np.ndarray,
+  boxes: list,
+  hfov_deg: float,
+  rng: np.random.Generator,
+  weather: str,
+) -> tuple[np.ndarray, list]:
+  out = img.astype(np.float32)
+  h, w = img.shape[:2]
+
+  # Lighting / exposure
+  gain = float(rng.uniform(0.72, 1.28))
+  out *= gain
+
   if weather == "sand_haze":
     veil = np.array([138, 185, 218], dtype=np.float32)
-    img = (0.62 * img.astype(np.float32) + 0.38 * veil).astype(np.uint8)
+    yy = np.linspace(0.85, 0.30, h, dtype=np.float32)[:, None, None]
+    alpha = float(rng.uniform(0.22, 0.48))
+    out = out * (1.0 - alpha * yy) + veil * (alpha * yy)
   elif weather == "night":
-    img = (img.astype(np.float32) * 0.55).astype(np.uint8)
+    out *= float(rng.uniform(0.28, 0.55))
+    yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+    xx = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+    cone = np.clip((yy - 0.45) * 2.0, 0.0, 1.0) * np.exp(-2.2 * xx ** 2)
+    out += cone[:, :, None] * float(rng.uniform(25.0, 55.0))
+  elif weather == "sun_glare":
+    yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+    xx = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+    cx = float(rng.uniform(-0.45, 0.45))
+    bloom = np.exp(-((xx - cx) ** 2 / 0.16 + (yy - 0.28) ** 2 / 0.05))
+    glare = np.array([185.0, 235.0, 255.0], dtype=np.float32)
+    out += bloom[:, :, None] * float(rng.uniform(50.0, 120.0)) * (glare / 255.0)
 
-  noise = rng.normal(0.0, 3.0, size=img.shape)
-  img = np.clip(img.astype(np.float32) + noise, 0, 255).astype(np.uint8)
-  return RenderedView(cam_id=cam_id, image=img, boxes=boxes)
+  # Real-photo-like texture: asphalt grain + sky gradient already present; add chroma noise
+  grain = rng.normal(0.0, float(rng.uniform(2.0, 6.5)), size=out.shape)
+  out += grain
+  img_u8 = np.clip(out, 0, 255).astype(np.uint8)
+
+  # Motion blur on a subset of frames
+  if rng.random() < 0.35:
+    k = int(rng.choice([3, 5, 7]))
+    kernel = np.zeros((k, k), dtype=np.float32)
+    if rng.random() < 0.5:
+      kernel[k // 2, :] = 1.0 / k
+    else:
+      kernel[:, k // 2] = 1.0 / k
+    try:
+      import cv2
+      img_u8 = cv2.filter2D(img_u8, -1, kernel)
+    except Exception:
+      pass
+
+  # Lens distortion scaled by the real Tesla HFOV
+  k1 = 0.04 + 0.0035 * max(0.0, float(hfov_deg) - 60.0)
+  k1 *= float(rng.uniform(0.75, 1.25))
+  img_u8, boxes = _radial_distort(img_u8, boxes, k1)
+  return img_u8, boxes
 
 
 def render_rig(actors: list[Actor3D], rng: np.random.Generator | None = None, weather: str = "clear") -> dict[TeslaCameraId, RenderedView]:
@@ -209,7 +307,7 @@ def render_rig(actors: list[Actor3D], rng: np.random.Generator | None = None, we
 
 
 def random_scene(rng: np.random.Generator) -> tuple[list[Actor3D], str]:
-  weather = str(rng.choice(["clear", "clear", "sand_haze", "night"]))
+  weather = str(rng.choice(["clear", "clear", "sand_haze", "night", "sun_glare"]))
   actors: list[Actor3D] = []
   n = int(rng.integers(1, 6))
   palette = {
