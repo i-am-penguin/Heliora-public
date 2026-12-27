@@ -8,6 +8,7 @@ Designed for RTX 3090 (24 GB VRAM) with PyTorch mixed precision (bf16/fp16) and 
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import math
 from pathlib import Path
@@ -32,10 +33,12 @@ from training.models.scarab_policy import (
 
 
 def extract_or_load_features(cfg: dict[str, Any], force_reextract: bool = False) -> Path:
-  cache_dir = Path(cfg["data"]["feature_cache_dir"])
+  cache_dir = Path(os.environ.get("HELIORA_CACHE_DIR") or cfg["data"]["feature_cache_dir"])
   cache_dir.mkdir(parents=True, exist_ok=True)
   use_syn = bool(cfg["data"].get("use_synthetic", False))
   tag = "synthetic" if use_syn else f"c2k19_m{cfg['data']['max_frames_per_segment']}_s{cfg['data']['frame_stride']}"
+  if not use_syn and cfg["data"].get("extra_data_dirs"):
+    tag += "_x" + str(len(cfg["data"]["extra_data_dirs"]))
   cache_file = cache_dir / f"features_{tag}.npz"
 
   if cache_file.exists() and not force_reextract:
@@ -74,6 +77,12 @@ def extract_or_load_features(cfg: dict[str, Any], force_reextract: bool = False)
       seg_list.append(sample.segment_id)
   else:
     segs = find_comma2k19_segments(Path(cfg["data"]["comma2k19_dir"]))
+    for extra in cfg["data"].get("extra_data_dirs") or []:
+      if Path(extra).exists():
+        segs += find_comma2k19_segments(Path(extra))
+    max_segments = int(cfg["data"].get("max_segments") or 0)
+    if max_segments > 0:
+      segs = segs[:max_segments]
     if not segs:
       raise FileNotFoundError(
         f"No comma2k19 segments found in {cfg['data']['comma2k19_dir']}. "
@@ -291,6 +300,9 @@ def main() -> None:
   ap.add_argument("--teacher-pack", type=Path, default=None)
   ap.add_argument("--synthetic", action="store_true")
   ap.add_argument("--force-reextract", action="store_true")
+  ap.add_argument("--extra-data-dir", action="append", default=None,
+                  help="Additional comma2k19-format data root (e.g. ingested TeslaCam). Repeatable.")
+  ap.add_argument("--max-segments", type=int, default=None)
   args = ap.parse_args()
 
   cfg = yaml.safe_load(args.config.read_text())
@@ -308,6 +320,10 @@ def main() -> None:
     cfg["data"]["comma2k19_dir"] = str(args.comma2k19_dir)
   if args.synthetic:
     cfg["data"]["use_synthetic"] = True
+  if args.extra_data_dir:
+    cfg["data"]["extra_data_dirs"] = [str(p) for p in args.extra_data_dir]
+  if args.max_segments is not None:
+    cfg["data"]["max_segments"] = args.max_segments
 
   train(cfg, force_reextract=args.force_reextract, teacher_pack=args.teacher_pack)
 

@@ -103,11 +103,18 @@ def evaluate_models(
   val_fraction: float = 0.2,
   synthetic: bool = False,
   use_cuda: bool = False,
+  extra_dirs: list[Path] | None = None,
+  max_segments: int = 0,
 ) -> dict[str, Any]:
   if synthetic or comma2k19_dir is None:
     all_samples = list(iter_synthetic_samples(num_frames=max_frames))
   else:
     segs = find_comma2k19_segments(comma2k19_dir)
+    for extra in extra_dirs or []:
+      if Path(extra).exists():
+        segs += find_comma2k19_segments(Path(extra))
+    if max_segments and max_segments > 0:
+      segs = segs[:max_segments]
     if not segs:
       raise FileNotFoundError(f"No comma2k19 segments in {comma2k19_dir}")
     all_samples = []
@@ -145,6 +152,8 @@ def main() -> None:
   ap.add_argument("--synthetic", action="store_true")
   ap.add_argument("--cuda", action="store_true")
   ap.add_argument("--output-json", type=Path, required=True)
+  ap.add_argument("--extra-data-dir", action="append", default=None)
+  ap.add_argument("--max-segments", type=int, default=0)
   args = ap.parse_args()
 
   report = evaluate_models(
@@ -156,6 +165,8 @@ def main() -> None:
     val_fraction=args.val_fraction,
     synthetic=args.synthetic,
     use_cuda=args.cuda,
+    extra_dirs=args.extra_data_dir,
+    max_segments=args.max_segments,
   )
   args.output_json.parent.mkdir(parents=True, exist_ok=True)
   args.output_json.write_text(json.dumps(report, indent=2))

@@ -122,16 +122,78 @@ def check_eval_metrics(eval_report: dict, gate_cfg: dict) -> list[str]:
   return failures
 
 
-def run_sim_suite(sim_script: Path, branch: str) -> tuple[bool, str]:
-  if not sim_script.exists():
-    return False, f"sim_suite script not found at {sim_script} (expected from sim/validation branch)"
+def _safe(branch: str) -> str:
+  return branch.replace("/", "__").replace(" ", "_")
+
+
+def _run_suite(sim_script: Path, branch: str) -> tuple[int, dict | None, str]:
+  repo_root = sim_script.resolve().parent
   try:
-    proc = subprocess.run([str(sim_script), branch], capture_output=True, text=True, check=False)
-    if proc.returncode == 0:
-      return True, "sim_suite passed (exit 0)"
-    return False, f"sim_suite failed (exit {proc.returncode}): {(proc.stderr or proc.stdout)[-400:]}"
+    proc = subprocess.run([str(sim_script.resolve()), branch], cwd=str(repo_root), capture_output=True, text=True, check=False)
   except Exception as e:
-    return False, f"sim_suite execution error: {e}"
+    return 99, None, f"sim_suite execution error: {e}"
+  report_path = repo_root / "sim_reports" / f"{_safe(branch)}_report.json"
+  report = None
+  if report_path.exists():
+    try:
+      report = json.loads(report_path.read_text())
+    except Exception:
+      report = None
+  tail = (proc.stderr or proc.stdout)[-400:]
+  return proc.returncode, report, tail
+
+
+def _status_map(report: dict) -> dict[str, str]:
+  return {r["scenario"]: r["status"] for r in report.get("results", [])}
+
+
+def run_sim_suite(sim_script: Path, branch: str, baseline: str = "master",
+                  candidate_onnx: Path | None = None) -> tuple[bool, str, dict]:
+  """Run the sim suite on the branch and on the baseline, and pass if no regression.
+
+  The suite exits 1 when ANY scenario fails, and stock master itself fails
+  'mount_tilt_extreme', so an absolute exit-0 requirement could never pass.
+  Safety rule used here: the candidate branch must not FAIL any scenario that the
+  baseline passes, and must not turn more scenarios into FAIL than the baseline.
+  """
+  details: dict = {"baseline_branch": baseline, "branch": branch}
+  if not sim_script.exists():
+    return False, f"sim_suite script not found at {sim_script} (expected from sim/validation branch)", details
+
+  rc_b, base_rep, tail_b = _run_suite(sim_script, baseline)
+  if base_rep is None or rc_b not in (0, 1):
+    return False, f"baseline sim run failed to produce a report (exit {rc_b}): {tail_b}", details
+  rc_c, cand_rep, tail_c = _run_suite(sim_script, branch)
+  if cand_rep is None or rc_c not in (0, 1):
+    return False, f"candidate sim run failed to produce a report (exit {rc_c}): {tail_c}", details
+
+  base = _status_map(base_rep)
+  cand = _status_map(cand_rep)
+  base_fail = sorted(s for s, st in base.items() if st == "FAIL")
+  cand_fail = sorted(s for s, st in cand.items() if st == "FAIL")
+  regressions = sorted(s for s in cand_fail if base.get(s) != "FAIL")
+  missing = sorted(s for s in base if s not in cand)
+  details.update({
+    "baseline_commit": base_rep.get("meta", {}).get("git", {}).get("commit"),
+    "candidate_commit": cand_rep.get("meta", {}).get("git", {}).get("commit"),
+    "baseline_summary": base_rep.get("summary"),
+    "candidate_summary": cand_rep.get("summary"),
+    "baseline_exit": rc_b,
+    "candidate_exit": rc_c,
+    "baseline_failed_scenarios": base_fail,
+    "candidate_failed_scenarios": cand_fail,
+    "regressed_scenarios": regressions,
+    "missing_scenarios": missing,
+    "note": ("The sim suite drives openpilot's controls with synthetic perception and does not run the "
+             "driving model, so it validates the branch's control stack; the model itself is judged by the "
+             "held-out eval metrics."),
+  })
+  if candidate_onnx is not None:
+    details["candidate_onnx"] = str(candidate_onnx)
+  ok = not regressions and not missing and len(cand_fail) <= len(base_fail)
+  msg = (f"sim no-regression {'PASS' if ok else 'FAIL'}: baseline({baseline}) failed={base_fail or 'none'}, "
+         f"candidate({branch}) failed={cand_fail or 'none'}, regressions={regressions or 'none'}")
+  return ok, msg, details
 
 
 def main() -> None:
@@ -141,6 +203,8 @@ def main() -> None:
   ap.add_argument("--config", type=Path, default=Path("training/config/default.yaml"))
   ap.add_argument("--sim-suite", type=Path, default=Path("./sim_suite.sh"))
   ap.add_argument("--branch", type=str, default="training/pipeline")
+  ap.add_argument("--baseline-branch", type=str, default="master")
+  ap.add_argument("--verdict-json", type=Path, default=None, help="Optional path to write the verdict JSON.")
   ap.add_argument("--promote-to", type=Path, default=None, help="Destination path if ALL gates pass.")
   ap.add_argument("--dry-run-no-sim", action="store_true", help="Verify ONNX+eval gates only; NEVER promotes.")
   args = ap.parse_args()
@@ -153,9 +217,10 @@ def main() -> None:
   eval_errs = check_eval_metrics(eval_report, gate_cfg)
 
   sim_ok = False
+  sim_details: dict = {}
   sim_msg = "skipped (--dry-run-no-sim; promotion disabled)"
   if not args.dry_run_no_sim:
-    sim_ok, sim_msg = run_sim_suite(args.sim_suite, args.branch)
+    sim_ok, sim_msg, sim_details = run_sim_suite(args.sim_suite, args.branch, args.baseline_branch, args.candidate_onnx)
 
   verdict = {
     "onnx_integrity_pass": len(onnx_errs) == 0,
@@ -164,9 +229,13 @@ def main() -> None:
     "eval_failures": eval_errs,
     "sim_suite_pass": sim_ok,
     "sim_suite_message": sim_msg,
+    "sim_suite_details": sim_details,
     "approved_for_promotion": (len(onnx_errs) == 0 and len(eval_errs) == 0 and sim_ok and not args.dry_run_no_sim),
   }
   print(json.dumps(verdict, indent=2))
+  if args.verdict_json is not None:
+    args.verdict_json.parent.mkdir(parents=True, exist_ok=True)
+    args.verdict_json.write_text(json.dumps(verdict, indent=2))
 
   if verdict["approved_for_promotion"]:
     if args.promote_to is not None:

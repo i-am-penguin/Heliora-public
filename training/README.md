@@ -1,4 +1,20 @@
-# Heliora Driving Model Training & Teacher–Student Distillation Pipeline
+# Heliora Driving Model Training Pipeline
+
+## Run it on your Windows PC (RTX 3090) — 2 steps
+
+1. Download the `training/pipeline` branch of the private Heliora repo (GitHub → Code → Download ZIP, branch `training/pipeline`) and unzip it. Or, if you use git: `git clone -b training/pipeline https://github.com/i-am-penguin/Heliora.git`.
+2. Open the folder `training\windows`, right-click **`heliora_train.ps1`** → **Run with PowerShell**.
+
+That's all. The script installs WSL2 + Ubuntu 24.04 if missing (if Windows asks for a restart, restart, open Ubuntu once to create your Linux user, then run the script again). It then sets up CUDA PyTorch, pulls the shipped model, downloads all 10 comma2k19 chunks (~95 GB, MIT), extracts features, runs Alpamayo-R1-10B 4-bit teacher labeling (falls back to the consensus teacher if the download, VRAM or install fails), trains, exports, evaluates against stock, runs the safety gate (held-out eval + sim suite), and writes the approved model and `SUMMARY.md`.
+
+- Results are copied to `heliora_results\` next to the repo. Logs: `heliora_results\latest.log`.
+- Re-running after an interruption resumes where it stopped. Start over with `.\heliora_train.ps1 -Fresh`.
+- Options: `-Chunks 2` (only chunks 1–2), `-Smoke` (tiny CPU test), `-NoAlpamayo`, `-TeslaCamDir "E:\TeslaCam"` (TeslaCam hook; footage is inventoried now and ingested automatically once `training/teslacam` lands).
+- Keep ~150 GB free disk for all 10 chunks. If "Run with PowerShell" is blocked by policy, run `powershell -ExecutionPolicy Bypass -File .\heliora_train.ps1`.
+- Estimated time on an RTX 3090: downloads 0.5–3 h (depends on internet), feature extraction ~2–4 h, Alpamayo labeling ~4–10 h (skipped automatically if unavailable), training < 1 h, eval + gate + compile check < 30 min. Roughly **8–18 h** end to end, mostly unattended.
+
+---
+
 
 This directory implements a safety-first, end-to-end **Teacher → Student Distillation & Policy Fine-Tuning Pipeline** for a 2026 Tesla Model Y (UAE, right-hand traffic) running openpilot 1.0 on **comma four**.
 
