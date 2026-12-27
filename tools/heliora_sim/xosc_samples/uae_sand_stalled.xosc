@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OpenSCENARIO>
+  <FileHeader revMajor="1" revMinor="1" date="2026-12-27T12:00:00" description="UAE Sand Haze Stalled Vehicle Ahead (OpenSCENARIO 1.1)" author="Heliora"/>
+  <Entities>
+    <ScenarioObject name="ego"><Vehicle name="tesla_model_y" vehicleCategory="car"/></ScenarioObject>
+    <ScenarioObject name="stalled_sedan"><Vehicle name="sedan" vehicleCategory="car"/></ScenarioObject>
+  </Entities>
+  <Storyboard>
+    <Init>
+      <Actions>
+        <GlobalAction><EnvironmentAction><Environment name="UAESandHaze"><TimeOfDay animation="false" dateTime="2026-12-27T17:30:00"/><Weather><Fog visualRange="220.0"/></Weather></Environment></EnvironmentAction></GlobalAction>
+        <Private entityRef="ego">
+          <PrivateAction><TeleportAction><Position><LanePosition roadId="1" laneId="-2" offset="0.0" s="10.0"/></Position></TeleportAction></PrivateAction>
+          <PrivateAction><LongitudinalAction><SpeedAction><SpeedActionTarget><AbsoluteTargetSpeed value="22.2"/></SpeedActionTarget></SpeedAction></LongitudinalAction></PrivateAction>
+        </Private>
+        <Private entityRef="stalled_sedan">
+          <PrivateAction><TeleportAction><Position><LanePosition roadId="1" laneId="-2" offset="0.1" s="115.0"/></Position></TeleportAction></PrivateAction>
+          <PrivateAction><LongitudinalAction><SpeedAction><SpeedActionTarget><AbsoluteTargetSpeed value="0.0"/></SpeedActionTarget></SpeedAction></LongitudinalAction></PrivateAction>
+        </Private>
+      </Actions>
+    </Init>
+  </Storyboard>
+</OpenSCENARIO>
