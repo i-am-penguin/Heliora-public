@@ -44,6 +44,10 @@ class ScenarioSpec:
   force_left_scw: bool = False
   expect_lateral_buffer: bool = False
   expect_lane_change_blocked: bool = False
+  line_prob: float = 0.95
+  fade_mid_curve: bool = False
+  perception_noise_m: float = 0.0
+  construction_shift_m: float = 0.0
 
   def __post_init__(self):
     if self.mount is None:
@@ -288,6 +292,181 @@ def build_scenarios() -> list[ScenarioSpec]:
       expect_lateral_buffer=True,
       expect_lane_change_blocked=True,
     ),
+    # Laneless / faded-line family (paired with clear-line baselines above)
+    ScenarioSpec(
+      name="nolines_straight",
+      description="No lane lines, straight 100 km/h (model path only)",
+      duration_s=20.0, v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      initial_d=0.15,
+      line_prob=0.05, max_lat_dev_pass_m=0.42,
+    ),
+    ScenarioSpec(
+      name="nolines_curve",
+      description="No lane lines, R=450 m curve at 100 km/h",
+      duration_s=25.0, v_cruise_kph=100.0,
+      road_fn=lambda: make_curve_road(radius_m=450.0, lead_in_m=100.0, transition_m=80.0, arc_m=500.0),
+      line_prob=0.05, max_lat_dev_pass_m=0.50,
+    ),
+    ScenarioSpec(
+      name="faded_30",
+      description="Faded lane lines at 30% visibility, straight 100 km/h",
+      duration_s=20.0, v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      initial_d=0.15,
+      line_prob=0.30, max_lat_dev_pass_m=0.42,
+    ),
+    ScenarioSpec(
+      name="faded_60",
+      description="Faded lane lines at 60% visibility, straight 100 km/h",
+      duration_s=20.0, v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      initial_d=0.15,
+      line_prob=0.60, max_lat_dev_pass_m=0.42,
+    ),
+    ScenarioSpec(
+      name="faded_90",
+      description="Faded lane lines at 90% visibility, straight 100 km/h",
+      duration_s=20.0, v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      initial_d=0.15,
+      line_prob=0.90, max_lat_dev_pass_m=0.42,
+    ),
+    ScenarioSpec(
+      name="lines_disappear_mid_curve",
+      description="Lane lines disappear mid-curve",
+      duration_s=25.0, v_cruise_kph=100.0,
+      road_fn=lambda: make_curve_road(radius_m=450.0, lead_in_m=100.0, transition_m=80.0, arc_m=500.0),
+      line_prob=0.95, fade_mid_curve=True, max_lat_dev_pass_m=0.50,
+    ),
+    ScenarioSpec(
+      name="sand_over_lines",
+      description="Sand covering lane lines at 100 km/h",
+      duration_s=20.0, v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      initial_d=0.15,
+      line_prob=0.18, perception_noise_m=0.008, max_lat_dev_pass_m=0.45,
+    ),
+    ScenarioSpec(
+      name="clear_construction_shift",
+      description="Construction lane shift with clear lines (baseline)",
+      duration_s=20.0, v_cruise_kph=80.0,
+      road_fn=lambda: make_straight_road(1000.0),
+      line_prob=0.95, construction_shift_m=0.45, max_lat_dev_pass_m=0.50,
+    ),
+    ScenarioSpec(
+      name="construction_shift",
+      description="Construction lane shift with conflicting old paint",
+      duration_s=20.0, v_cruise_kph=80.0,
+      road_fn=lambda: make_straight_road(1000.0),
+      line_prob=0.40, construction_shift_m=0.45, max_lat_dev_pass_m=0.50,
+    ),
+    ScenarioSpec(
+      name="clear_residential_parked",
+      description="Residential street with parked cars and clear lines (baseline)",
+      duration_s=18.0, v_cruise_kph=40.0,
+      road_fn=lambda: make_straight_road(600.0),
+      initial_d=0.15,
+      line_prob=0.95, max_lat_dev_pass_m=0.45,
+      actors_fn=lambda: [
+        TrafficActor(actor_id="parked_left", s=20.0, d=DEFAULT_LANE_WIDTH_M - 0.20, v=0.0),
+      ],
+    ),
+    ScenarioSpec(
+      name="clear_merge",
+      description="Merge with clear lines (baseline)",
+      duration_s=20.0, v_cruise_kph=80.0,
+      road_fn=lambda: make_straight_road(1000.0),
+      line_prob=0.95, max_lat_dev_pass_m=0.50,
+      actors_fn=lambda: [
+        TrafficActor(actor_id="merge_car", s=30.0, d=DEFAULT_LANE_WIDTH_M, v=70.0 * KPH_TO_MS),
+      ],
+    ),
+    ScenarioSpec(
+      name="straight_40",
+      description="Straight lane keeping at 40 km/h (residential baseline)",
+      duration_s=18.0, v_cruise_kph=40.0,
+      road_fn=lambda: make_straight_road(600.0),
+      initial_d=0.15,
+    ),
+    ScenarioSpec(
+      name="unmarked_residential_parked",
+      description="Unmarked residential street with parked cars at 40 km/h",
+      duration_s=18.0, v_cruise_kph=40.0,
+      road_fn=lambda: make_straight_road(600.0),
+      initial_d=0.15,
+      line_prob=0.08, max_lat_dev_pass_m=0.45,
+      actors_fn=lambda: [
+        TrafficActor(actor_id="parked_left", s=20.0, d=DEFAULT_LANE_WIDTH_M - 0.20, v=0.0),
+      ],
+    ),
+    ScenarioSpec(
+      name="desert_soft_edges",
+      description="Desert road with soft edges, no paint",
+      duration_s=20.0, v_cruise_kph=80.0,
+      road_fn=lambda: make_straight_road(1100.0),
+      initial_d=0.15,
+      line_prob=0.06, perception_noise_m=0.010, max_lat_dev_pass_m=0.50,
+    ),
+    ScenarioSpec(
+      name="night_unmarked",
+      description="Night unmarked road",
+      duration_s=20.0, v_cruise_kph=70.0,
+      road_fn=lambda: make_straight_road(1000.0),
+      initial_d=0.15,
+      line_prob=0.07, perception_noise_m=0.008, max_lat_dev_pass_m=0.48,
+    ),
+    ScenarioSpec(
+      name="roundabout_unmarked",
+      description="Unmarked roundabout at 32 km/h",
+      duration_s=25.0, v_cruise_kph=32.0,
+      road_fn=lambda: make_roundabout_road(radius_m=35.0),
+      line_prob=0.10, max_lat_dev_pass_m=0.60,
+    ),
+    ScenarioSpec(
+      name="merge_nolines",
+      description="Merge with no lane lines",
+      duration_s=20.0, v_cruise_kph=80.0,
+      road_fn=lambda: make_straight_road(1000.0),
+      line_prob=0.08, max_lat_dev_pass_m=0.50,
+      actors_fn=lambda: [
+        TrafficActor(actor_id="merge_car", s=30.0, d=DEFAULT_LANE_WIDTH_M, v=70.0 * KPH_TO_MS),
+      ],
+    ),
+    ScenarioSpec(
+      name="nolines_mount_tilt",
+      description="No lines plus in-envelope mount tilt (+6 deg pitch, +3 deg yaw)",
+      duration_s=20.0, v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      initial_d=0.15,
+      mount=CameraMount(pitch_deg=6.0, yaw_deg=3.0, lateral_offset_m=0.0),
+      line_prob=0.05, max_lat_dev_pass_m=0.45,
+    ),
+    ScenarioSpec(
+      name="faded_mount_tilt",
+      description="Faded 60% lines plus in-envelope mount tilt",
+      duration_s=20.0, v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      initial_d=0.15,
+      mount=CameraMount(pitch_deg=6.0, yaw_deg=3.0, lateral_offset_m=0.0),
+      line_prob=0.60, max_lat_dev_pass_m=0.45,
+    ),
+    ScenarioSpec(
+      name="nolines_adjacent_left",
+      description="No lane lines, adjacent vehicle crowding left (buffer must still shift)",
+      duration_s=20.0, v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      line_prob=0.05, max_lat_dev_pass_m=0.50, min_gap_pass_m=0.90,
+      actors_fn=lambda: [
+        TrafficActor(
+          actor_id="left_crowder",
+          s=-2.0,
+          d=DEFAULT_LANE_WIDTH_M - 0.45,
+          v=100.0 * KPH_TO_MS,
+          v_fn=lambda t, _s: 100.0 * KPH_TO_MS if t < 11.0 else 125.0 * KPH_TO_MS,
+        )
+      ],
+    ),
   ]
 
 
@@ -461,18 +640,25 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
         target_d = target_lane_center_d
 
       left_scale = 0.70 if spec.force_left_scw else None
+      line_prob = spec.line_prob
+      if spec.fade_mid_curve and ego.s > 140.0:
+        line_prob = 0.06
       lat_bias_m = eval_lateral_buffer(
         stack, CS, DT_MODEL, road.lane_width_m, lc_active,
         left_threat_scale=left_scale,
         right_threat_scale=0.0 if spec.force_left_scw else None,
         keep_away_during_lane_change=bool(spec.force_left_scw),
         left_side_collision=bool(spec.force_left_scw),
+        line_prob=line_prob,
+        soft_edges=spec.perception_noise_m > 0.12,
       )
       if abs(lat_bias_m) > max_lateral_buffer_m:
         max_lateral_buffer_m = abs(lat_bias_m)
       if lat_bias_m < min_lateral_buffer_m:
         min_lateral_buffer_m = lat_bias_m
       target_d_with_bias = target_d + lat_bias_m
+      if spec.construction_shift_m and ego.s > 80.0:
+        target_d_with_bias += spec.construction_shift_m
 
       # HelioraMountRobust calibrates mounts inside the extended envelope.
       # Stock residual math leaves the excess tilt uncorrected and fails this case.

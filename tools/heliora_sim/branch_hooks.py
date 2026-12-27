@@ -272,7 +272,9 @@ def eval_lateral_buffer(stack: BranchStack, CS: Any, dt: float, lane_width: floa
                         right_threat_scale: float | None = None,
                         keep_away_during_lane_change: bool = False,
                         left_side_collision: bool = False,
-                        right_side_collision: bool = False) -> float:
+                        right_side_collision: bool = False,
+                        line_prob: float = 0.95,
+                        soft_edges: bool = False) -> float:
   """Call branch's LateralBufferController if present, returning desired lateral shift in meters (+ = left)."""
   obj = stack.lateral_buffer_obj
   if obj is None:
@@ -282,13 +284,13 @@ def eval_lateral_buffer(stack: BranchStack, CS: Any, dt: float, lane_width: floa
       half_w = lane_width / 2.0
       lanes = stack.lane_geometry_cls(
         left_lane_y=-half_w,
-        left_lane_prob=0.95,
+        left_lane_prob=float(line_prob),
         right_lane_y=half_w,
-        right_lane_prob=0.95,
+        right_lane_prob=float(line_prob),
         left_road_edge_y=-lane_width * 1.5,
-        left_road_edge_std=0.2,
+        left_road_edge_std=0.8 if soft_edges else 0.2,
         right_road_edge_y=lane_width * 1.5,
-        right_road_edge_std=0.2,
+        right_road_edge_std=0.8 if soft_edges else 0.2,
       )
       kwargs = dict(
         enabled=True,
