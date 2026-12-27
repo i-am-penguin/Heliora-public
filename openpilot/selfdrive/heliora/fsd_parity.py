@@ -1,0 +1,700 @@
+"""
+Heliora FSD-parity planner overlays for 2026 Tesla Model Y HW4 + comma four.
+
+Pure logic (no cereal / panda). All commanded accelerations stay inside the
+Tesla opendbc / panda limits (-3.48 .. +2.0 m/s^2). Driver override is never
+modified. Features that need gear, park, summon, hazard, or blinker TX are
+rejected here: panda Tesla TX is limited to DAS_steeringControl, DAS_control,
+and APS_eacMonitor.
+
+Inputs already on the car:
+  * DAS_road (0x25D): DAS_trafficLightColor, DAS_stopLineDist
+  * DAS_status (0x39B): blind spots, speed limit, side collision, ALC state
+  * DAS_status2 / DAS_settings, turn stalk / UI_warning blinkers and wipers
+  * modelV2 leads, shouldStop, lane lines, road edges
+  * openpilot driverMonitoringState.noResponseForceDecel (already slows to stop)
+  * UAE rule engine / OSM index (school, roundabout, toll, tunnel)
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from enum import IntEnum
+from typing import Any
+
+TESLA_ACCEL_MIN = -3.48
+TESLA_ACCEL_MAX = 2.0
+KPH_TO_MS = 1.0 / 3.6
+
+# DAS_road.DAS_trafficLightColor
+TL_NONE = 0
+TL_RED = 1
+TL_GREEN = 2
+TL_YELLOW = 3
+
+# DAS_status.DAS_sideCollisionWarning / Avoid
+SCW_NONE = 0
+SCA_NONE = 0
+
+STOP_LINE_INVALID_M = 127.0
+STOP_LINE_HOLD_M = 3.5
+CREEP_SPEED_MS = 1.2
+CREEP_START_M = 12.0
+COMFORT_BRAKE = 2.4
+HARD_BRAKE = 3.2
+YELLOW_GO_TTC_S = 1.6
+LEAD_STOP_GAP_M = 6.0
+PED_CORRIDOR_M = 4.0
+NARROW_ROAD_EDGE_M = 2.4
+DOUBLE_PARK_OFFSET_M = 0.35
+MERGE_GAP_S = 1.6
+FOLLOW_CHILL_S = 1.80
+FOLLOW_STANDARD_S = 1.45
+FOLLOW_HURRY_S = 1.25
+WEATHER_RAIN_CAP_KPH = 80.0
+WEATHER_FOG_CAP_KPH = 60.0
+WEATHER_NIGHT_FACTOR = 0.92
+SCHOOL_BUS_CAP_KPH = 30.0
+EMERGENCY_SLOW_KPH = 40.0
+MRM_DECEL = -1.2
+CONE_SLOW_KPH = 50.0
+POTHOLE_SLOW_KPH = 40.0
+
+
+class SpeedProfile(IntEnum):
+  CHILL = 0
+  STANDARD = 1
+  HURRY = 2
+
+
+class TrafficLight(IntEnum):
+  NONE = 0
+  RED = 1
+  GREEN = 2
+  YELLOW = 3
+
+
+def clip_accel(a: float, a_min: float = TESLA_ACCEL_MIN, a_max: float = TESLA_ACCEL_MAX) -> float:
+  if not math.isfinite(a):
+    return 0.0
+  return float(min(a_max, max(a_min, a)))
+
+
+def stopping_accel(v_ego: float, distance_m: float, stop_gap_m: float = STOP_LINE_HOLD_M,
+                   comfort: float = COMFORT_BRAKE) -> float:
+  """Constant-decel to stop `stop_gap_m` before a point `distance_m` ahead."""
+  if not math.isfinite(v_ego) or not math.isfinite(distance_m):
+    return 0.0
+  remain = distance_m - stop_gap_m
+  if remain <= 0.15:
+    return TESLA_ACCEL_MIN if v_ego > 0.3 else 0.0
+  a = -(v_ego * v_ego) / (2.0 * remain)
+  if a < -comfort:
+    a = max(a, TESLA_ACCEL_MIN)
+  return clip_accel(a, TESLA_ACCEL_MIN, 0.0)
+
+
+def decode_traffic_light(raw: Any) -> int:
+  try:
+    v = int(raw)
+  except (TypeError, ValueError):
+    return TL_NONE
+  if v in (TL_NONE, TL_RED, TL_GREEN, TL_YELLOW):
+    return v
+  return TL_NONE
+
+
+def decode_stop_line_m(raw: Any) -> float:
+  try:
+    d = float(raw)
+  except (TypeError, ValueError):
+    return float("inf")
+  if not math.isfinite(d) or d <= 0.0 or d >= STOP_LINE_INVALID_M:
+    return float("inf")
+  return d
+
+
+def profile_follow_s(profile: int, follow_override_s: float = 0.0) -> float:
+  if follow_override_s and math.isfinite(follow_override_s) and follow_override_s > 0.5:
+    return float(min(2.6, max(1.0, follow_override_s)))
+  if profile == SpeedProfile.CHILL:
+    return FOLLOW_CHILL_S
+  if profile == SpeedProfile.HURRY:
+    return FOLLOW_HURRY_S
+  return FOLLOW_STANDARD_S
+
+
+def profile_accel_max(profile: int) -> float:
+  if profile == SpeedProfile.CHILL:
+    return 1.2
+  if profile == SpeedProfile.HURRY:
+    return TESLA_ACCEL_MAX
+  return 1.6
+
+
+def weather_speed_cap_kph(
+  *,
+  wipers_active: bool,
+  fog: bool,
+  sand: bool,
+  night: bool,
+  posted_kph: float,
+) -> float:
+  cap = posted_kph if posted_kph > 0.0 else 140.0
+  if fog or sand:
+    cap = min(cap, WEATHER_FOG_CAP_KPH)
+  elif wipers_active:
+    cap = min(cap, WEATHER_RAIN_CAP_KPH)
+  if night:
+    cap = min(cap, cap * WEATHER_NIGHT_FACTOR if cap > 0 else cap)
+  return float(cap)
+
+
+def auto_max_speed_kph(posted_kph: float, profile: int, weather_cap_kph: float) -> float:
+  """Auto max speed: posted limit, weather cap, and profile offset (never above posted)."""
+  base = posted_kph if posted_kph > 0.0 else 0.0
+  if weather_cap_kph > 0.0:
+    base = min(base, weather_cap_kph) if base > 0.0 else weather_cap_kph
+  if base <= 0.0:
+    return 0.0
+  if profile == SpeedProfile.CHILL:
+    return max(20.0, base - 5.0) if base >= 40.0 else base
+  return base
+
+
+@dataclass
+class FSDInputs:
+  v_ego: float = 0.0
+  a_ego: float = 0.0
+  standstill: bool = False
+  long_active: bool = False
+  lat_active: bool = False
+  gas_pressed: bool = False
+  brake_pressed: bool = False
+  left_blinker: bool = False
+  right_blinker: bool = False
+  left_blindspot: bool = False
+  right_blindspot: bool = False
+  traffic_light: int = TL_NONE
+  stop_line_m: float = float("inf")
+  lead_present: bool = False
+  lead_d_rel: float = float("inf")
+  lead_v: float = 0.0
+  lead_stationary: bool = False
+  model_should_stop: bool = False
+  model_desired_accel: float = 0.0
+  v_cruise: float = 0.0
+  posted_limit_kph: float = 0.0
+  wipers_active: bool = False
+  fog: bool = False
+  sand: bool = False
+  night: bool = False
+  school_zone: bool = False
+  school_bus: bool = False
+  give_way: bool = False
+  stop_sign: bool = False
+  roundabout: bool = False
+  roundabout_left_occupied: bool = False
+  pedestrian_in_path: bool = False
+  cyclist_in_path: bool = False
+  animal_in_path: bool = False
+  cone_in_path: bool = False
+  debris_in_path: bool = False
+  pothole: bool = False
+  emergency_vehicle: bool = False
+  hazards_ahead: bool = False
+  das_fcw: bool = False
+  das_side_left: bool = False
+  das_side_right: bool = False
+  das_cross_left: bool = False
+  das_cross_right: bool = False
+  lead_two_present: bool = False
+  lead_two_d_rel: float = float("inf")
+  lead_two_v: float = 0.0
+  side_cam_left_threat: bool = False
+  side_cam_right_threat: bool = False
+  stalk_left: bool = False
+  stalk_right: bool = False
+  double_parked: bool = False
+  double_parked_side: str = ""  # "left" or "right"
+  oncoming_narrow: bool = False
+  left_road_edge_m: float = float("inf")
+  right_road_edge_m: float = float("inf")
+  merge: bool = False
+  merge_gap_s: float = float("inf")
+  toll_gantry: bool = False
+  no_lane_change_zone: bool = False
+  nav_desire: str = "none"  # none, turnLeft, turnRight, keepLeft, keepRight, laneChangeLeft, laneChangeRight
+  nav_maneuver_m: float = float("inf")
+  nav_maneuver_type: str = ""
+  map_v_cap_kph: float = 0.0
+  map_incident: str = ""
+  map_camera_ahead: bool = False
+  map_advisory: str = ""
+  map_lane_desire: str = "none"
+  unprotected_turn: bool = False
+  u_turn: bool = False
+  dm_no_response: bool = False
+  lane_to_left: bool = False
+  lane_to_right: bool = False
+  slower_lead: bool = False
+  gear_drive: bool = True
+  in_park: bool = False
+  personality_follow_s: float = FOLLOW_STANDARD_S
+
+
+@dataclass
+class FSDOutputs:
+  a_target: float = 0.0
+  should_stop: bool = False
+  v_cap_ms: float = float("inf")
+  desire: str = "none"
+  allow_lane_change_left: bool = True
+  allow_lane_change_right: bool = True
+  auto_lane_change: str = "none"  # executed LC only when indicator is on
+  proposed_lane_change: str = "none"  # announced, waiting for stalk
+  lane_change_chime: bool = False
+  lateral_offset_m: float = 0.0
+  green_chime: bool = False
+  creep: bool = False
+  mrm_active: bool = False
+  advisory: str = ""
+  follow_s: float = FOLLOW_STANDARD_S
+  accel_max: float = TESLA_ACCEL_MAX
+  reasons: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FSDPlanner:
+  """Stateful FSD overlay. Call update() at planner rate (~20 Hz)."""
+
+  profile: int = SpeedProfile.STANDARD
+  follow_override_s: float = 0.0
+  enable_traffic: bool = True
+  enable_yield: bool = True
+  enable_auto_lc: bool = True
+  enable_nav: bool = True
+  enable_vru: bool = True
+  enable_construction: bool = True
+  enable_weather: bool = True
+  enable_mrm: bool = True
+  enable_speed_profile: bool = True
+  enable_school: bool = True
+  enable_merge: bool = True
+  enable_narrow: bool = True
+  enable_pass_around: bool = True
+  enable_emergency: bool = True
+  enable_toll: bool = True
+  enable_hazards: bool = True
+  _prev_light: int = TL_NONE
+  _held_stop: bool = False
+  _green_chime_armed: bool = False
+  _mrm_latched: bool = False
+  _prev_proposal: str = "none"
+
+  def reset(self) -> None:
+    self._prev_light = TL_NONE
+    self._held_stop = False
+    self._green_chime_armed = False
+    self._mrm_latched = False
+    self._prev_proposal = "none"
+
+  def update(self, inp: FSDInputs) -> FSDOutputs:
+    out = FSDOutputs()
+    v = max(0.0, float(inp.v_ego) if math.isfinite(inp.v_ego) else 0.0)
+    a_candidates: list[tuple[float, str]] = []
+
+    follow_s = profile_follow_s(self.profile, self.follow_override_s) if self.enable_speed_profile else inp.personality_follow_s
+    out.follow_s = follow_s
+    out.accel_max = profile_accel_max(self.profile) if self.enable_speed_profile else TESLA_ACCEL_MAX
+
+    weather_cap = 0.0
+    if self.enable_weather:
+      weather_cap = weather_speed_cap_kph(
+        wipers_active=inp.wipers_active, fog=inp.fog, sand=inp.sand, night=inp.night,
+        posted_kph=inp.posted_limit_kph,
+      )
+    auto_max = auto_max_speed_kph(inp.posted_limit_kph, self.profile, weather_cap) if self.enable_speed_profile or self.enable_weather else 0.0
+    if auto_max > 0.0:
+      out.v_cap_ms = min(out.v_cap_ms, auto_max * KPH_TO_MS)
+      if v > auto_max * KPH_TO_MS + 0.4:
+        a_auto = clip_accel((auto_max * KPH_TO_MS - v) * 0.4, TESLA_ACCEL_MIN, 0.0)
+        if inp.map_v_cap_kph > 0.0 and not (inp.model_should_stop or inp.lead_present or inp.das_fcw):
+          a_auto = max(a_auto, -0.8)
+        a_candidates.append((a_auto, "auto_max_speed"))
+
+    # Map fusion may lower set speed. Comfort-only: never hard-brake from map data.
+    map_only = False
+    if inp.map_v_cap_kph > 0.0:
+      map_cap_ms = inp.map_v_cap_kph * KPH_TO_MS
+      out.v_cap_ms = min(out.v_cap_ms, map_cap_ms)
+      if v > map_cap_ms + 0.4:
+        a_candidates.append((clip_accel((map_cap_ms - v) * 0.35, -0.8, 0.0), "map_speed_cap"))
+        map_only = True
+      if inp.map_advisory:
+        out.advisory = out.advisory or inp.map_advisory
+    if inp.map_camera_ahead:
+      out.advisory = out.advisory or "Speed camera ahead"
+    if inp.map_incident:
+      out.advisory = out.advisory or f"{inp.map_incident} ahead"
+      if inp.map_incident in ("pothole", "roadworks", "hazard", "accident", "object", "closure"):
+        slow = 25.0 if inp.map_incident == "closure" else 40.0
+        out.v_cap_ms = min(out.v_cap_ms, slow * KPH_TO_MS)
+        map_only = True
+
+    # --- Traffic lights / stop lines (DAS_road) ---
+    light = decode_traffic_light(inp.traffic_light)
+    stop_m = decode_stop_line_m(inp.stop_line_m) if math.isfinite(inp.stop_line_m) else float("inf")
+
+    green_chime = False
+    if self.enable_traffic:
+      if light in (TL_RED, TL_YELLOW) and math.isfinite(stop_m) and stop_m < 90.0:
+        # Yellow: stop if we can comfortably; otherwise proceed.
+        yellow_go = False
+        if light == TL_YELLOW and v > 1.0:
+          ttc = stop_m / max(v, 0.1)
+          yellow_go = ttc < YELLOW_GO_TTC_S and stop_m < 12.0
+        if not yellow_go:
+          a_stop = stopping_accel(v, stop_m)
+          a_candidates.append((a_stop, "traffic_light_stop"))
+          self._held_stop = True
+          self._green_chime_armed = True
+          if stop_m > STOP_LINE_HOLD_M + 1.0 and v < CREEP_SPEED_MS + 0.4 and v > 0.15:
+            out.creep = True
+            a_candidates.append((clip_accel(0.4, 0.0, 0.6), "traffic_creep"))
+          if v < 0.35 and stop_m <= STOP_LINE_HOLD_M + 2.0:
+            out.should_stop = True
+      if light == TL_GREEN and self._green_chime_armed and (inp.standstill or v < 1.0):
+        green_chime = True
+        self._green_chime_armed = False
+        self._held_stop = False
+      if light == TL_NONE and self._prev_light == TL_GREEN:
+        self._held_stop = False
+      # Model e2e stop (intersections / implicit stop lines)
+      if inp.model_should_stop and v < 8.0:
+        a_candidates.append((min(inp.model_desired_accel, stopping_accel(v, max(stop_m if math.isfinite(stop_m) else 8.0, 4.0))), "model_should_stop"))
+        if v < 0.4:
+          out.should_stop = True
+    out.green_chime = green_chime
+    self._prev_light = light
+
+    # --- Stop / yield signs ---
+    if self.enable_yield:
+      if inp.stop_sign:
+        dist = stop_m if math.isfinite(stop_m) else 18.0
+        a_candidates.append((stopping_accel(v, dist), "stop_sign"))
+        if v < 0.4:
+          out.should_stop = True
+          self._held_stop = True
+      elif inp.give_way or (inp.roundabout and inp.roundabout_left_occupied):
+        dist = stop_m if math.isfinite(stop_m) else (12.0 if inp.roundabout else 16.0)
+        # Yield: slow, stop only if conflict remains close
+        a_yield = stopping_accel(v, dist, stop_gap_m=5.0, comfort=1.8)
+        if inp.roundabout_left_occupied or inp.give_way:
+          a_candidates.append((min(a_yield, -0.6 if v > 4.0 else a_yield), "yield"))
+          out.advisory = "Yield"
+        if inp.roundabout:
+          out.v_cap_ms = min(out.v_cap_ms, 25.0 * KPH_TO_MS)
+          out.advisory = "Roundabout: yield to traffic from the left"
+
+    # --- VRU / animals ---
+    if self.enable_vru and (inp.pedestrian_in_path or inp.cyclist_in_path or inp.animal_in_path):
+      dist = inp.lead_d_rel if inp.lead_present else 20.0
+      a_candidates.append((stopping_accel(v, dist, stop_gap_m=5.0, comfort=HARD_BRAKE), "vru_stop"))
+      out.should_stop = out.should_stop or v < 0.5
+      out.advisory = "Vulnerable road user"
+
+    # --- Lead follow with profile gap ---
+    if inp.lead_present and math.isfinite(inp.lead_d_rel):
+      desired_gap = LEAD_STOP_GAP_M + follow_s * v
+      if inp.lead_d_rel < desired_gap:
+        closing = v - max(0.0, inp.lead_v)
+        a_follow = clip_accel(-max(0.0, closing) * 0.6 - max(0.0, desired_gap - inp.lead_d_rel) * 0.15, TESLA_ACCEL_MIN, 0.0)
+        a_candidates.append((a_follow, "follow_gap"))
+      if inp.lead_stationary and inp.lead_d_rel < 40.0:
+        a_candidates.append((stopping_accel(v, inp.lead_d_rel, stop_gap_m=LEAD_STOP_GAP_M), "stationary_lead"))
+
+    # --- School zone / bus ---
+    if self.enable_school:
+      if inp.school_zone:
+        out.v_cap_ms = min(out.v_cap_ms, 30.0 * KPH_TO_MS)
+        out.advisory = out.advisory or "School zone"
+      if inp.school_bus:
+        out.v_cap_ms = min(out.v_cap_ms, SCHOOL_BUS_CAP_KPH * KPH_TO_MS)
+        a_candidates.append((stopping_accel(v, inp.lead_d_rel if inp.lead_present else 25.0, stop_gap_m=12.0), "school_bus"))
+        out.advisory = "School bus"
+
+    # --- Construction / cones / debris / potholes ---
+    if self.enable_construction:
+      if inp.cone_in_path or inp.debris_in_path:
+        out.v_cap_ms = min(out.v_cap_ms, CONE_SLOW_KPH * KPH_TO_MS)
+        if inp.debris_in_path:
+          a_candidates.append((stopping_accel(v, 22.0, stop_gap_m=8.0), "debris"))
+        out.advisory = "Construction" if inp.cone_in_path else "Debris"
+        # Prefer pass-around if a lane is free
+        if self.enable_auto_lc and inp.lane_to_left and not inp.left_blindspot and not inp.no_lane_change_zone:
+          out.proposed_lane_change = "left"
+        elif self.enable_auto_lc and inp.lane_to_right and not inp.right_blindspot and not inp.no_lane_change_zone:
+          out.proposed_lane_change = "right"
+      if inp.pothole:
+        out.v_cap_ms = min(out.v_cap_ms, POTHOLE_SLOW_KPH * KPH_TO_MS)
+        out.advisory = out.advisory or "Road defect"
+
+    # --- Emergency vehicles / hazards ahead ---
+    emergency = inp.emergency_vehicle
+    # DAS has no siren class. Treat a fast closer behind/alongside plus side warning as EV-like yield.
+    if inp.das_side_left and inp.left_blindspot and inp.lead_two_present and inp.lead_two_v > v + 4.0:
+      emergency = True
+    if inp.das_side_right and inp.right_blindspot and inp.lead_two_present and inp.lead_two_v > v + 4.0:
+      emergency = True
+    if inp.side_cam_left_threat and inp.left_blindspot and inp.das_fcw:
+      emergency = True
+    if self.enable_emergency and emergency:
+      out.v_cap_ms = min(out.v_cap_ms, EMERGENCY_SLOW_KPH * KPH_TO_MS)
+      out.advisory = "Emergency vehicle: yield and pull over when safe"
+      if inp.lane_to_right and not inp.right_blindspot and not inp.das_side_right and not inp.side_cam_right_threat:
+        out.proposed_lane_change = "right"
+        out.lateral_offset_m = 0.3
+      else:
+        a_candidates.append((clip_accel(-1.0, TESLA_ACCEL_MIN, 0.0), "emergency_yield"))
+    if self.enable_hazards and inp.hazards_ahead:
+      out.v_cap_ms = min(out.v_cap_ms, max(20.0, (v / KPH_TO_MS) - 15.0) * KPH_TO_MS)
+      a_candidates.append((clip_accel(-0.8, TESLA_ACCEL_MIN, 0.0), "hazards_ahead"))
+      out.advisory = out.advisory or "Hazard lights ahead"
+
+    # --- Double-parked pass-around ---
+    if self.enable_pass_around and inp.double_parked:
+      side = inp.double_parked_side or "right"
+      if side == "right" and inp.lane_to_left and not inp.left_blindspot:
+        out.proposed_lane_change = "left"
+      elif side == "left" and inp.lane_to_right and not inp.right_blindspot:
+        out.proposed_lane_change = "right"
+      else:
+        # Nudge away inside the lane, stay within road edges
+        out.lateral_offset_m = DOUBLE_PARK_OFFSET_M if side == "right" else -DOUBLE_PARK_OFFSET_M
+        out.v_cap_ms = min(out.v_cap_ms, 25.0 * KPH_TO_MS)
+      out.advisory = "Pass around stopped vehicle"
+
+    # --- Narrow road with oncoming traffic ---
+    if self.enable_narrow and inp.oncoming_narrow:
+      out.v_cap_ms = min(out.v_cap_ms, 30.0 * KPH_TO_MS)
+      # Keep right: positive offset is left in some conventions; here + = shift left, so keep right is negative
+      out.lateral_offset_m = -0.20
+      a_candidates.append((clip_accel(-0.5, TESLA_ACCEL_MIN, 0.0), "narrow_oncoming"))
+      out.advisory = "Narrow road: keep right"
+    if self.enable_narrow:
+      if math.isfinite(inp.left_road_edge_m) and inp.left_road_edge_m < NARROW_ROAD_EDGE_M:
+        out.lateral_offset_m = min(out.lateral_offset_m, -0.10)
+      if math.isfinite(inp.right_road_edge_m) and inp.right_road_edge_m < NARROW_ROAD_EDGE_M:
+        out.lateral_offset_m = max(out.lateral_offset_m, 0.10)
+
+    # --- Merge / zipper ---
+    if self.enable_merge and inp.merge:
+      out.v_cap_ms = min(out.v_cap_ms, max(30.0, (inp.posted_limit_kph or 80.0) - 20.0) * KPH_TO_MS)
+      if inp.merge_gap_s < MERGE_GAP_S:
+        a_candidates.append((clip_accel(-1.1, TESLA_ACCEL_MIN, 0.0), "zipper_wait"))
+        out.advisory = "Merge: wait for gap"
+      else:
+        out.advisory = out.advisory or "Merge"
+
+    # --- Toll (Salik/Darb gantry-free): hold lane, no stop ---
+    if self.enable_toll and inp.toll_gantry:
+      out.allow_lane_change_left = False
+      out.allow_lane_change_right = False
+      out.advisory = out.advisory or "Toll gantry: hold lane"
+
+    if inp.no_lane_change_zone:
+      out.allow_lane_change_left = False
+      out.allow_lane_change_right = False
+
+    # --- Navigation desires / lane selection / turns ---
+    nav_desire = inp.nav_desire
+    if (not nav_desire or nav_desire == "none") and inp.map_lane_desire and inp.map_lane_desire != "none":
+      nav_desire = inp.map_lane_desire
+    if self.enable_nav and nav_desire and nav_desire != "none":
+      out.desire = nav_desire
+      if nav_desire in ("turnLeft", "laneChangeLeft", "keepLeft") and inp.nav_maneuver_m < 180.0:
+        if inp.lane_to_left and not inp.left_blindspot and self.enable_auto_lc and not inp.no_lane_change_zone:
+          out.proposed_lane_change = "left"
+      if nav_desire in ("turnRight", "laneChangeRight", "keepRight") and inp.nav_maneuver_m < 180.0:
+        if inp.lane_to_right and not inp.right_blindspot and self.enable_auto_lc and not inp.no_lane_change_zone:
+          out.proposed_lane_change = "right"
+      if inp.nav_maneuver_type in ("turn", "roundabout", "fork", "off ramp", "exit roundabout") and inp.nav_maneuver_m < 80.0:
+        out.v_cap_ms = min(out.v_cap_ms, 30.0 * KPH_TO_MS)
+      if inp.unprotected_turn and inp.nav_maneuver_m < 40.0:
+        # Creep and yield to conflicting traffic from DAS cross-traffic, leads, side cams
+        conflict = False
+        conflict_d = 18.0
+        if inp.lead_present and inp.lead_d_rel < 18.0:
+          conflict = True
+          conflict_d = inp.lead_d_rel
+        if inp.lead_two_present and inp.lead_two_d_rel < 22.0:
+          conflict = True
+          conflict_d = min(conflict_d, inp.lead_two_d_rel)
+        if nav_desire == "turnLeft" and (inp.das_cross_left or inp.das_side_left or inp.side_cam_left_threat):
+          conflict = True
+        if nav_desire == "turnRight" and (inp.das_cross_right or inp.das_side_right or inp.side_cam_right_threat):
+          conflict = True
+        if inp.das_fcw:
+          conflict = True
+        if conflict:
+          a_candidates.append((stopping_accel(v, conflict_d, stop_gap_m=6.0), "unprotected_yield"))
+        else:
+          out.v_cap_ms = min(out.v_cap_ms, 15.0 * KPH_TO_MS)
+          out.creep = True
+        out.advisory = "Unprotected turn"
+      if inp.u_turn and inp.nav_maneuver_m < 50.0:
+        out.v_cap_ms = min(out.v_cap_ms, 12.0 * KPH_TO_MS)
+        out.desire = "turnLeft"
+        out.advisory = "U-turn"
+
+    # --- Auto lane change for speed (keep-right UAE: pass on the left) ---
+    if self.enable_auto_lc and out.proposed_lane_change == "none" and not inp.no_lane_change_zone:
+      if inp.slower_lead and inp.lane_to_left and not inp.left_blindspot and v > 12.0:
+        out.proposed_lane_change = "left"
+
+    # UAE law: never steer across a line unless the indicator is on.
+    # Heliora announces the proposal; execution waits for the driver stalk / Tesla blinker.
+    indicator_left = bool(inp.left_blinker or inp.stalk_left)
+    indicator_right = bool(inp.right_blinker or inp.stalk_right)
+    if out.proposed_lane_change == "left":
+      if inp.left_blindspot or not out.allow_lane_change_left:
+        out.proposed_lane_change = "none"
+      elif indicator_left and not indicator_right:
+        out.auto_lane_change = "left"
+        out.desire = "laneChangeLeft"
+      else:
+        out.auto_lane_change = "none"
+        out.advisory = "Lane change left: tap left indicator"
+        out.lane_change_chime = self._prev_proposal != "left"
+    elif out.proposed_lane_change == "right":
+      if inp.right_blindspot or not out.allow_lane_change_right:
+        out.proposed_lane_change = "none"
+      elif indicator_right and not indicator_left:
+        out.auto_lane_change = "right"
+        out.desire = "laneChangeRight"
+      else:
+        out.auto_lane_change = "none"
+        out.advisory = "Lane change right: tap right indicator"
+        out.lane_change_chime = self._prev_proposal != "right"
+    self._prev_proposal = out.proposed_lane_change
+
+    # Blinker-commanded LC still blocked by BSM
+    if inp.left_blinker and inp.left_blindspot:
+      out.allow_lane_change_left = False
+    if inp.right_blinker and inp.right_blindspot:
+      out.allow_lane_change_right = False
+
+    # --- MRM: driver unresponsive. Stock DM already sets forceDecel; reinforce slow-to-stop. ---
+    if self.enable_mrm and inp.dm_no_response:
+      self._mrm_latched = True
+    if self._mrm_latched:
+      if inp.brake_pressed or inp.gas_pressed:
+        self._mrm_latched = False
+      else:
+        out.mrm_active = True
+        if v > 1.0:
+          a_candidates.append((MRM_DECEL, "mrm_slow_to_stop"))
+        elif v > 0.25:
+          a_candidates.append((clip_accel(-1.8, TESLA_ACCEL_MIN, 0.0), "mrm_slow_to_stop"))
+        else:
+          a_candidates.append((0.0, "mrm_slow_to_stop"))
+        out.should_stop = out.should_stop or v < 0.35
+        out.advisory = "Driver unresponsive: slowing to stop"
+        # Pull toward the right road edge when lateral control is active
+        out.lateral_offset_m = -0.25
+
+    # Speed cap tracking. Map-only caps stay comfort-bounded; vision/DAS may still brake harder.
+    if math.isfinite(out.v_cap_ms) and v > out.v_cap_ms + 0.3:
+      a_cap = clip_accel((out.v_cap_ms - v) * 0.5, TESLA_ACCEL_MIN, 0.0)
+      vision_or_das = bool(
+        inp.model_should_stop or inp.lead_present or inp.das_fcw or inp.pedestrian_in_path
+        or inp.traffic_light in (TL_RED, TL_YELLOW) or inp.stop_sign or inp.give_way
+      )
+      if map_only and not vision_or_das:
+        a_cap = max(a_cap, -0.8)
+      a_candidates.append((a_cap, "speed_cap"))
+
+    # Park / gear: cannot start from park through comma
+    if inp.in_park or not inp.gear_drive:
+      out.should_stop = True
+      a_candidates.append((0.0, "not_in_drive"))
+
+    if a_candidates:
+      a_min, _reason = min(a_candidates, key=lambda c: c[0])
+      out.a_target = clip_accel(a_min)
+      out.reasons = [r for _, r in a_candidates]
+      # Creep can raise accel slightly while still holding a stop intent farther out
+      if out.creep and v < CREEP_SPEED_MS and not out.should_stop:
+        out.a_target = clip_accel(max(out.a_target, 0.35), TESLA_ACCEL_MIN, 0.6)
+    else:
+      out.a_target = 0.0
+
+    # Never command accel above profile max
+    if out.a_target > out.accel_max:
+      out.a_target = out.accel_max
+    out.a_target = clip_accel(out.a_target)
+    return out
+
+
+def desire_to_nav(maneuver_type: str, modifier: str) -> str:
+  t = (maneuver_type or "").lower()
+  m = (modifier or "").lower()
+  if "uturn" in m or t == "uturn":
+    return "turnLeft"
+  if t in ("turn", "end of road", "fork") or "ramp" in t:
+    if "left" in m:
+      return "turnLeft"
+    if "right" in m:
+      return "turnRight"
+  if "roundabout" in t or "rotary" in t:
+    if "left" in m:
+      return "turnLeft"
+    if "right" in m:
+      return "turnRight"
+    return "keepRight"
+  if "left" in m:
+    return "keepLeft"
+  if "right" in m:
+    return "keepRight"
+  return "none"
+
+
+IMPOSSIBLE_THROUGH_COMMA = {
+  "start_from_park": (
+    "Panda Tesla TX whitelist is DAS_steeringControl (0x488), DAS_control (0x2b9) and "
+    + "APS_eacMonitor (0x27D) only. Gear / DI_gear / park-brake messages are not TX-allowed. "
+    + "Closest: remain stopped until the driver selects Drive and engages openpilot."
+  ),
+  "autopark": (
+    "DI_autoparkState is readable, but Autopark actuation uses Tesla DAS/DI park control "
+    + "that panda blocks (tesla_autopark latch disables openpilot TX). Closest: detect "
+    + "autopark and stay silent; driver uses stock Autopark."
+  ),
+  "summon": (
+    "DAS_status.DAS_summonAvailable is readable. Summon requires gear, park, and body "
+    + "commands outside the panda TX list, plus Tesla phone-key authentication. Closest: "
+    + "display summon availability; do not actuate."
+  ),
+  "actually_smart_summon": (
+    "ASS is a Tesla FSD parking-lot stack with occupancy nets and gear control. comma four "
+    + "cannot TX gear/park and has no Tesla ASS computer path. Closest: low-speed stop-and-go "
+    + "once the driver has already placed the car in Drive on a mapped road."
+  ),
+  "command_hazards": (
+    "DAS_hazardLightRequest lives on the vehicle bus (tesla_model3_vehicle.dbc), not the "
+    + "comma party harness, and is not in the panda TX whitelist. Closest MRM: slow to a stop "
+    + "with existing DM forceDecel; driver or stock Tesla may still enable hazards manually."
+  ),
+  "command_blinkers": (
+    "UI_warning blinkers and SCCM_leftStalk are RX-only on the harness. Heliora can propose "
+    + "a lane change and chime, but UAE law and this overlay require the driver indicator "
+    + "before steering across a line. Closest: announce, then execute on one stalk tap."
+  ),
+  "drive_to_destination_unsupervised": (
+    "comma four + openpilot is L2. Full FSD drive-to-destination including park-in needs "
+    + "unsupervised actuation, gear, and Tesla vision computers. Closest: navigate-on-route "
+    + "desires, turns, and stop-and-go while the driver supervises; stop at destination curb "
+    + "when the route ends."
+  ),
+}

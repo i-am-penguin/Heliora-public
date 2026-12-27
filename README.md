@@ -11,7 +11,8 @@ Private fork of [commaai/openpilot](https://github.com/commaai/openpilot) `maste
 3. Adjacent-vehicle lateral buffer (`HelioraLateralBuffer`) — **integrated** (default OFF; toggleable in Driving settings or via `echo -n 1 > /data/params/d/HelioraLateralBuffer`). Uses Tesla blind-spot CAN signals (`DAS_status.DAS_blindSpotRearLeft` / `DAS_blindSpotRearRight`) and `modelV2` lane-line/road-edge geometry to shift up to `0.25` m away from an adjacent vehicle, rate-limited to `≤ 0.10 m/s`, disabled below `40 km/h`, during lane changes, when both sides are occupied, or when the opposite lane line (`< 1.35 m`) or road edge (`< 1.45 m`) is close. No panda safety or steering torque/angle limits are modified.
 4. Longitudinal safety overlay (`HelioraLongitudinalSafety`) — **integrated** (default OFF). Reacts earlier to cutting-in vehicles and crossing pedestrians, escalates braking to the Tesla allowed floor (`-3.48 m/s^2`) when stopping distance or TTC is insufficient, and raises FCW. Panda safety limits and driver override are unchanged.
 5. UAE localisation — **integrated** (not yet tested on the car). Details below.
-6. Simulator plus fine-tuning of the driving model on an RTX 3090.
+6. FSD-parity overlays — see `FSD_PARITY.md`. Master param `HelioraFSD` follows the feature docs. Tesla Fleet nav stays default OFF. Tesla panda TX is unchanged.
+7. Simulator plus fine-tuning of the driving model on an RTX 3090. The car keeps the genuine device driving model.
 
 
 ### UAE localisation (`feature/uae`)

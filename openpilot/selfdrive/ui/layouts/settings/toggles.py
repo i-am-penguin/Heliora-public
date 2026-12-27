@@ -37,6 +37,10 @@ DESCRIPTIONS = {
     "Run the Apache-2.0 YOLOX-Nano detector on the road and wide cameras for pedestrians, " +
     "cyclists, and vehicles. Falls back to stock lead vehicles if the detector is unavailable."
   ),
+  "HelioraFSD": tr_noop(
+    "Master switch for Heliora FSD-parity overlays (traffic lights, navigate-on-route, auto lane change). " +
+    "Each behaviour also has its own param. Tesla panda accel limits are unchanged. Driver supervision is required."
+  ),
   "AlwaysOnDM": tr_noop("Enable driver monitoring even when openpilot is not engaged."),
   'RecordFront': tr_noop("Upload data from the cabin camera and help improve the driver monitoring algorithm."),
   "IsMetric": tr_noop("Display speed in km/h instead of mph."),
@@ -84,6 +88,12 @@ class TogglesLayout(Widget):
       "HelioraObjectDetector": (
         lambda: tr("Road Object Detector"),
         DESCRIPTIONS["HelioraObjectDetector"],
+        "warning.png",
+        False,
+      ),
+      "HelioraFSD": (
+        lambda: tr("Heliora FSD Parity Overlays"),
+        DESCRIPTIONS["HelioraFSD"],
         "warning.png",
         False,
       ),

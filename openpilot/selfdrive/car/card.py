@@ -21,6 +21,7 @@ from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.selfdrive.heliora.uae import SpeedLimitTracker
+from openpilot.selfdrive.heliora.tesla_nav import TeslaNavState, update_from_can
 
 REPLAY = "REPLAY" in os.environ
 
@@ -160,6 +161,12 @@ class Car:
     self.speed_limit_tracker = SpeedLimitTracker()
     self.published_speed_limit = None
     self.heliora_uae = self.params.get_bool("HelioraUAE")
+    self.published_traffic_light = None
+    self.published_stop_line = None
+    self.published_wipers = None
+    self.published_das_flags = None
+    self.tesla_nav = TeslaNavState()
+    self.heliora_tesla_nav = self.params.get_bool("HelioraTeslaNav")
 
     # card is driven by can recv, expected at 100Hz
     self.rk = Ratekeeper(100, print_delay_threshold=None)
@@ -172,6 +179,8 @@ class Car:
 
     # Update carState from CAN
     CS = self.CI.update(can_list)
+    if self.heliora_tesla_nav:
+      self.tesla_nav = update_from_can(can_list, self.tesla_nav)
 
     # Update radar tracks from CAN
     RD: structs.RadarDataT | None = self.RI.update(can_list)
@@ -197,6 +206,8 @@ class Car:
     CS.vCruiseCluster = float(self.v_cruise_helper.v_cruise_cluster_kph)
 
     self.publish_speed_limit()
+    self.publish_fsd_can()
+    self.publish_tesla_nav()
 
     return CS, RD
 
@@ -210,6 +221,54 @@ class Car:
     if limit_int != self.published_speed_limit:
       self.params.put("HelioraUAESpeedLimitKph", limit_int)
       self.published_speed_limit = limit_int
+
+  def publish_fsd_can(self) -> None:
+    """Publish DAS_road / wiper RX for the FSD overlay. RX only; no extra CAN TX."""
+    cs = self.CI.CS
+    light = int(getattr(cs, "traffic_light", 0) or 0)
+    stop_m = float(getattr(cs, "stop_line_m", 0.0) or 0.0)
+    wipers = bool(getattr(cs, "wipers_active", False))
+    if light != self.published_traffic_light:
+      self.params.put("HelioraDASTrafficLight", light)
+      self.published_traffic_light = light
+    stop_pub = round(stop_m, 1)
+    if stop_pub != self.published_stop_line:
+      self.params.put("HelioraDASStopLineM", float(stop_pub))
+      self.published_stop_line = stop_pub
+    if wipers != self.published_wipers:
+      self.params.put_bool("HelioraWipersActive", wipers)
+      self.published_wipers = wipers
+    flags = (
+      bool(getattr(cs, "das_fcw", False)),
+      bool(getattr(cs, "das_side_left", False)),
+      bool(getattr(cs, "das_side_right", False)),
+      bool(getattr(cs, "das_cross_left", False)),
+      bool(getattr(cs, "das_cross_right", False)),
+      bool(getattr(cs, "stalk_left", False)),
+      bool(getattr(cs, "stalk_right", False)),
+    )
+    if flags != self.published_das_flags:
+      self.params.put_bool("HelioraDASFcw", flags[0])
+      self.params.put_bool("HelioraDASSideLeft", flags[1])
+      self.params.put_bool("HelioraDASSideRight", flags[2])
+      self.params.put_bool("HelioraDASCrossLeft", flags[3])
+      self.params.put_bool("HelioraDASCrossRight", flags[4])
+      self.params.put_bool("HelioraStalkLeft", flags[5])
+      self.params.put_bool("HelioraStalkRight", flags[6])
+      self.published_das_flags = flags
+
+  def publish_tesla_nav(self) -> None:
+    if not self.heliora_tesla_nav:
+      return
+    st = self.tesla_nav
+    self.params.put_bool("HelioraTeslaNavSeen", bool(st.seen_map))
+    self.params.put_bool("HelioraTeslaNavActive", bool(st.nav_route_active or st.das_active_nav))
+    dist = 0.0 if st.next_branch_m == float("inf") else float(st.next_branch_m)
+    self.params.put("HelioraTeslaNextBranchM", dist)
+    self.params.put_bool("HelioraTeslaNextLeft", bool(st.next_left_offramp))
+    self.params.put_bool("HelioraTeslaNextRight", bool(st.next_right_offramp))
+    self.params.put("HelioraTeslaRoadClass", int(st.road_class))
+    self.params.put("HelioraTeslaMapSpeedKph", int(round(st.map_speed_limit_kph)))
 
   def state_publish(self, CS: car.CarState, RD: structs.RadarDataT | None):
     """carState and carParams publish loop"""

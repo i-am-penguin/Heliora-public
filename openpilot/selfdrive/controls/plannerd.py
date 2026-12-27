@@ -19,11 +19,11 @@ def main():
   ldw = LaneDepartureWarning()
   longitudinal_planner = LongitudinalPlanner(CP)
   pm = messaging.PubMaster(['longitudinalPlan', 'driverAssistance'])
-  # Detector tracks and multicam state are optional. Replay logs and cars
-  # without those services must keep publishing valid plans.
+  # Detector tracks, multicam, nav, and GPS are optional on stock logs and replay.
   sm_socks = ['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState',
-              'vehicleParameters', 'helioraObjectTracks']
-  ignore_opt = ['helioraObjectTracks']
+              'vehicleParameters', 'helioraObjectTracks', 'navInstruction', 'gpsLocation',
+              'gpsLocationExternal', 'driverMonitoringState']
+  ignore_opt = ['helioraObjectTracks', 'navInstruction', 'gpsLocation', 'gpsLocationExternal', 'driverMonitoringState']
   try:
     from openpilot.cereal.services import SERVICE_LIST
     if 'helioraMultiCamState' in SERVICE_LIST:

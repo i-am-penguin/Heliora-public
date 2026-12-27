@@ -1,0 +1,411 @@
+"""Runtime glue: Params + SubMaster -> FSDPlanner. Safe to import from plannerd/modeld."""
+from __future__ import annotations
+
+import math
+import threading
+import time
+
+from openpilot.selfdrive.heliora.fsd_parity import (
+  FSDInputs,
+  FSDOutputs,
+  FSDPlanner,
+  KPH_TO_MS,
+  TL_NONE,
+  desire_to_nav,
+)
+from openpilot.selfdrive.heliora.mapfusion.fusion import MapFusionEngine
+from openpilot.selfdrive.heliora.mapfusion.providers import (
+  GoogleProvider,
+  HereProvider,
+  OsmProvider,
+  TeslaFleetNavProvider,
+  TeslaNavProvider,
+  TomTomProvider,
+  WazeProvider,
+  parse_waze_deeplink,
+)
+from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
+from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
+
+
+def _pbool(params, key: str, default: bool = False) -> bool:
+  try:
+    # get_bool ignores keys.h defaults; get(..., return_default=True) honours them.
+    v = params.get(key, return_default=True)
+    if v is None:
+      return default
+    return bool(v)
+  except Exception:
+    return default
+
+
+def _pint(params, key: str, default: int = 0) -> int:
+  try:
+    v = params.get(key, return_default=True)
+    return int(v) if v is not None else default
+  except Exception:
+    return default
+
+
+def _pfloat(params, key: str, default: float = 0.0) -> float:
+  try:
+    v = params.get(key, return_default=True)
+    return float(v) if v is not None else default
+  except Exception:
+    return default
+
+
+class FSDRuntime:
+  def __init__(self, params=None):
+    self.params = params
+    self.planner = FSDPlanner()
+    self.router = UAEOfflineRouter()
+    self.map_index = UAEMapIndex.load()
+    self._route = None
+    self._dest = None
+    self.last_outputs = FSDOutputs()
+    self.enabled = False
+    self.map_fusion_enabled = False
+    self._fusion = None
+    self._fleet = None
+    self._fused = None
+    self._fusion_t = 0.0
+    self._fusion_busy = False
+    self.refresh_params()
+
+  def refresh_params(self) -> None:
+    p = self.params
+    if p is None:
+      self.enabled = False
+      return
+    master = _pbool(p, "HelioraFSD", False)
+    self.enabled = master
+    self.planner.enable_traffic = master and _pbool(p, "HelioraFSDTrafficControl", False)
+    self.planner.enable_yield = master and _pbool(p, "HelioraFSDYield", False)
+    self.planner.enable_auto_lc = master and _pbool(p, "HelioraFSDAutoLaneChange", False)
+    self.planner.enable_nav = master and _pbool(p, "HelioraFSDNav", False)
+    self.planner.enable_vru = master and _pbool(p, "HelioraFSDVRU", False)
+    self.planner.enable_construction = master and _pbool(p, "HelioraFSDConstruction", False)
+    self.planner.enable_weather = master and _pbool(p, "HelioraFSDWeather", False)
+    self.planner.enable_mrm = master and _pbool(p, "HelioraFSDMRM", False)
+    self.planner.enable_speed_profile = master and _pbool(p, "HelioraFSDSpeedProfileEnable", False)
+    self.planner.enable_school = master and _pbool(p, "HelioraFSDSchool", False)
+    self.planner.enable_merge = master and _pbool(p, "HelioraFSDMerge", False)
+    self.planner.enable_narrow = master and _pbool(p, "HelioraFSDNarrow", False)
+    self.planner.enable_pass_around = master and _pbool(p, "HelioraFSDPassAround", False)
+    self.planner.enable_emergency = master and _pbool(p, "HelioraFSDEmergency", False)
+    self.planner.enable_toll = master and _pbool(p, "HelioraFSDToll", False)
+    self.planner.enable_hazards = master and _pbool(p, "HelioraFSDHazards", False)
+    self.planner.profile = _pint(p, "HelioraFSDSpeedProfile", 1)
+    self.planner.follow_override_s = _pfloat(p, "HelioraFSDFollowSeconds", 0.0)
+    self.map_fusion_enabled = master and _pbool(p, "HelioraMapFusion", False)
+    if self.map_fusion_enabled and self._fusion is None:
+      self._fleet = TeslaFleetNavProvider(p, router=self.router)
+      self._fusion = MapFusionEngine([
+        TeslaNavProvider(p),
+        self._fleet,
+        OsmProvider(router=self.router),
+        GoogleProvider(p),
+        WazeProvider(p),
+        HereProvider(p),
+        TomTomProvider(p),
+      ])
+
+  def _gps(self, sm) -> tuple[float, float] | None:
+    for key in ("gpsLocation", "gpsLocationExternal"):
+      try:
+        if sm.alive[key]:
+          g = sm[key]
+          if abs(g.latitude) > 0.1:
+            return float(g.latitude), float(g.longitude)
+      except Exception:
+        continue
+    return None
+
+  def _nav(self, sm, lat: float | None, lon: float | None) -> tuple[str, float, str]:
+    desire, dist, mtype = "none", float("inf"), ""
+    try:
+      if sm.alive.get("navInstruction", False) or (hasattr(sm, "alive") and sm.alive["navInstruction"]):
+        nav = sm["navInstruction"]
+        mtype = str(nav.maneuverType or "")
+        desire = desire_to_nav(mtype, str(nav.maneuverModifier or ""))
+        dist = float(nav.maneuverDistance)
+        if desire != "none":
+          return desire, dist, mtype
+    except Exception:
+      pass
+    if not self.planner.enable_nav or self.params is None or lat is None:
+      return desire, dist, mtype
+    try:
+      dest = self.params.get("NavDestination")
+    except Exception:
+      dest = None
+    if not dest:
+      self._route = None
+      return desire, dist, mtype
+    key = (round(float(dest["latitude"]), 5), round(float(dest["longitude"]), 5))
+    if self._route is None or self._dest != key:
+      self._route = self.router.route(lat, lon, float(dest["latitude"]), float(dest["longitude"]))
+      self._dest = key
+    inst = self.router.instruction_at(self._route, lat, lon)
+    if inst.get("valid"):
+      return str(inst.get("desire", "none")), float(inst.get("maneuverDistance", float("inf"))), str(inst.get("maneuverType", ""))
+    return desire, dist, mtype
+
+  def build_inputs(self, sm) -> FSDInputs:
+    cs = sm["carState"]
+    inp = FSDInputs()
+    inp.v_ego = float(cs.vEgo)
+    inp.a_ego = float(getattr(cs, "aEgo", 0.0))
+    inp.standstill = bool(cs.standstill)
+    inp.gas_pressed = bool(cs.gasPressed)
+    inp.brake_pressed = bool(cs.brakePressed)
+    inp.left_blinker = bool(cs.leftBlinker)
+    inp.right_blinker = bool(cs.rightBlinker)
+    inp.left_blindspot = bool(cs.leftBlindspot)
+    inp.right_blindspot = bool(cs.rightBlindspot)
+    try:
+      gear = str(cs.gearShifter)
+      inp.in_park = "park" in gear.lower()
+      inp.gear_drive = "drive" in gear.lower() or gear.lower() in ("drive", "d")
+    except Exception:
+      inp.gear_drive = True
+
+    p = self.params
+    if p is not None:
+      inp.traffic_light = _pint(p, "HelioraDASTrafficLight", TL_NONE)
+      sl = _pfloat(p, "HelioraDASStopLineM", 0.0)
+      inp.stop_line_m = sl if sl > 0.0 else float("inf")
+      inp.wipers_active = _pbool(p, "HelioraWipersActive", False)
+      inp.posted_limit_kph = float(_pint(p, "HelioraUAEFusedLimitKph", 0) or _pint(p, "HelioraUAESpeedLimitKph", 0))
+      inp.school_zone = _pbool(p, "HelioraUAESchoolZoneControl", False) and _pint(p, "HelioraUAEFusedLimitKph", 0) in (0, 30, 40)
+      sign = ""
+      try:
+        raw = p.get("HelioraUAEActiveAdvisory", return_default=True)
+        sign = (raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw or "")).lower()
+      except Exception:
+        sign = ""
+      inp.stop_sign = "stop" in sign
+      inp.give_way = "give way" in sign or "yield" in sign
+      inp.school_bus = "school bus" in sign
+      inp.fog = "fog" in sign
+      inp.emergency_vehicle = "emergency" in sign
+      inp.hazards_ahead = "hazard" in sign
+      inp.das_fcw = _pbool(p, "HelioraDASFcw", False)
+      inp.das_side_left = _pbool(p, "HelioraDASSideLeft", False)
+      inp.das_side_right = _pbool(p, "HelioraDASSideRight", False)
+      inp.das_cross_left = _pbool(p, "HelioraDASCrossLeft", False)
+      inp.das_cross_right = _pbool(p, "HelioraDASCrossRight", False)
+      inp.stalk_left = _pbool(p, "HelioraStalkLeft", False)
+      inp.stalk_right = _pbool(p, "HelioraStalkRight", False)
+
+    try:
+      radar = sm["radarState"]
+      lead = radar.leadOne
+      inp.lead_present = bool(lead.present)
+      if lead.present:
+        inp.lead_d_rel = float(lead.dRel)
+        inp.lead_v = float(lead.vLead)
+        inp.lead_stationary = abs(float(lead.vLead)) < 0.8
+        inp.slower_lead = float(lead.vLead) < inp.v_ego - 2.0
+      lead2 = radar.leadTwo
+      inp.lead_two_present = bool(lead2.present)
+      if lead2.present:
+        inp.lead_two_d_rel = float(lead2.dRel)
+        inp.lead_two_v = float(lead2.vLead)
+    except Exception:
+      pass
+
+    try:
+      mv = sm["modelV2"]
+      inp.model_should_stop = bool(mv.action.shouldStop)
+      inp.model_desired_accel = float(mv.action.desiredAcceleration)
+      if len(mv.roadEdges) >= 2 and len(mv.roadEdges[0].y) and len(mv.roadEdges[1].y):
+        inp.left_road_edge_m = abs(float(mv.roadEdges[0].y[0]))
+        inp.right_road_edge_m = abs(float(mv.roadEdges[1].y[0]))
+      if len(mv.laneLines) >= 4 and len(mv.laneLineProbs) >= 4:
+        inp.lane_to_left = float(mv.laneLineProbs[0]) > 0.5
+        inp.lane_to_right = float(mv.laneLineProbs[3]) > 0.5
+      # VRU proxy: e2e wants to stop with no vehicle lead
+      if inp.model_should_stop and not inp.lead_present and inp.v_ego < 15.0:
+        inp.pedestrian_in_path = True
+    except Exception:
+      pass
+
+    try:
+      inp.v_cruise = float(cs.vCruise) * KPH_TO_MS
+    except Exception:
+      pass
+
+    try:
+      dm = sm["driverMonitoringState"]
+      inp.dm_no_response = bool(dm.noResponseForceDecel)
+    except Exception:
+      pass
+
+    try:
+      if sm.alive.get("helioraMultiCamState", False) or (hasattr(sm, "alive") and sm.alive["helioraMultiCamState"]):
+        mc = sm["helioraMultiCamState"]
+        inp.side_cam_left_threat = bool(mc.leftLaneChangeBlocked) or float(mc.leftThreatScale) > 0.6
+        inp.side_cam_right_threat = bool(mc.rightLaneChangeBlocked) or float(mc.rightThreatScale) > 0.6
+        if mc.leftLaneChangeBlocked:
+          inp.left_blindspot = True
+        if mc.rightLaneChangeBlocked:
+          inp.right_blindspot = True
+    except Exception:
+      pass
+
+    if self._fleet is not None:
+      refresh = False
+      if self.params is not None:
+        try:
+          refresh = bool(self.params.get("HelioraTeslaFleetRefreshNow", return_default=True))
+          if refresh:
+            self.params.put_bool("HelioraTeslaFleetRefreshNow", False)
+        except Exception:
+          refresh = False
+      self._fleet.note_vehicle_state(in_park=bool(inp.in_park), refresh=refresh)
+
+    gps = self._gps(sm)
+    lat = lon = None
+    if gps is not None:
+      lat, lon = gps
+      ctx = self.map_index.query(lat, lon)
+      inp.roundabout = bool(ctx.near_roundabout)
+      inp.toll_gantry = bool(ctx.near_toll_gate)
+      inp.no_lane_change_zone = bool(ctx.in_no_lane_change_zone)
+      if ctx.in_school_zone:
+        inp.school_zone = True
+      if ctx.near_roundabout:
+        # left-priority occupancy proxy: left BSM or left road-edge vehicle not available;
+        # treat left blinker-side lead as circulating traffic when a lead is close
+        inp.roundabout_left_occupied = bool(inp.left_blindspot or (inp.lead_present and inp.lead_d_rel < 18.0))
+
+    desire, dist, mtype = self._nav(sm, lat, lon)
+    # Tesla screen nav wins when HelioraTeslaNav is on and a map frame was seen
+    if self.params is not None and _pbool(self.params, "HelioraTeslaNav", False) and _pbool(self.params, "HelioraTeslaNavSeen", False):
+      t_active = _pbool(self.params, "HelioraTeslaNavActive", False)
+      t_dist = _pfloat(self.params, "HelioraTeslaNextBranchM", 0.0)
+      t_left = _pbool(self.params, "HelioraTeslaNextLeft", False)
+      t_right = _pbool(self.params, "HelioraTeslaNextRight", False)
+      if t_active or t_dist > 0.0:
+        dist = t_dist if t_dist > 0.0 else dist
+        if t_right and not t_left:
+          desire, mtype = "turnRight", "off ramp"
+        elif t_left and not t_right:
+          desire, mtype = "turnLeft", "off ramp"
+        map_lim = float(_pint(self.params, "HelioraTeslaMapSpeedKph", 0))
+        if map_lim > 0.0 and (inp.posted_limit_kph <= 0.0 or map_lim < inp.posted_limit_kph):
+          inp.posted_limit_kph = map_lim
+    if self.map_fusion_enabled and self._fusion is not None and lat is not None:
+      dest_ll = None
+      try:
+        dest = self.params.get("NavDestination") if self.params is not None else None
+        if dest:
+          dest_ll = (float(dest["latitude"]), float(dest["longitude"]))
+      except Exception:
+        dest_ll = None
+      if dest_ll is None and self.params is not None:
+        try:
+          raw = self.params.get("HelioraWazeDeepLink", return_default=True)
+          link = raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+          dest_ll = parse_waze_deeplink(link)
+        except Exception:
+          dest_ll = None
+      if dest_ll is None and self.params is not None:
+        try:
+          flat = float(self.params.get("HelioraTeslaFleetDestLat", return_default=True) or 0.0)
+          flon = float(self.params.get("HelioraTeslaFleetDestLon", return_default=True) or 0.0)
+          if abs(flat) > 0.1 and abs(flon) > 0.1:
+            dest_ll = (flat, flon)
+        except Exception:
+          pass
+      now = time.monotonic()
+      if (self._fused is None or now - self._fusion_t > 5.0) and not self._fusion_busy:
+        self._fusion_busy = True
+        self._fusion_t = now
+        threading.Thread(target=self._refresh_fusion, args=(lat, lon, dest_ll), daemon=True).start()
+      fused = self._fused
+      if fused is not None:
+        if fused.v_cap_kph > 0.0:
+          inp.map_v_cap_kph = fused.v_cap_kph
+          if inp.posted_limit_kph <= 0.0 or fused.v_cap_kph < inp.posted_limit_kph:
+            inp.posted_limit_kph = fused.v_cap_kph if fused.speed_limit_kph <= 0.0 else min(
+              fused.speed_limit_kph, fused.v_cap_kph if fused.v_cap_kph > 0.0 else fused.speed_limit_kph
+            )
+        if fused.speed_limit_kph > 0.0 and (inp.posted_limit_kph <= 0.0 or fused.speed_limit_kph < inp.posted_limit_kph):
+          inp.posted_limit_kph = fused.speed_limit_kph
+        if fused.cameras and min(c.distance_m for c in fused.cameras) < 250.0:
+          inp.map_camera_ahead = True
+        if fused.incidents:
+          near = min(fused.incidents, key=lambda i: i.distance_m)
+          if near.distance_m < 300.0:
+            inp.map_incident = near.kind
+        inp.map_advisory = fused.advisory
+        if fused.lane_desire and fused.lane_desire != "none" and (desire == "none" or not desire):
+          inp.map_lane_desire = fused.lane_desire
+          if fused.next_maneuver is not None:
+            dist = fused.next_maneuver.distance_m
+            mtype = fused.next_maneuver.maneuver_type
+        if fused.next_maneuver is not None and (desire == "none" or desire == ""):
+          desire = desire_to_nav(fused.next_maneuver.maneuver_type, fused.next_maneuver.modifier)
+          dist = fused.next_maneuver.distance_m
+          mtype = fused.next_maneuver.maneuver_type
+        if self.params is not None:
+          try:
+            self.params.put("HelioraMapFusionAdvisory", fused.advisory or "")
+            self.params.put("HelioraMapFusionLimitKph", int(round(fused.speed_limit_kph or 0)))
+            self.params.put_bool("HelioraMapFusionOffline", bool(fused.offline))
+          except Exception:
+            pass
+    inp.nav_desire = desire
+    inp.nav_maneuver_m = dist
+    inp.nav_maneuver_type = mtype
+    inp.unprotected_turn = desire in ("turnLeft", "turnRight") and dist < 50.0
+    inp.u_turn = "uturn" in (mtype or "").lower()
+    inp.merge = mtype in ("merge", "fork", "on ramp") or "merge" in (mtype or "")
+    return inp
+
+  def _refresh_fusion(self, lat: float, lon: float, dest_ll: tuple[float, float] | None) -> None:
+    try:
+      if self._fusion is not None:
+        self._fused = self._fusion.update(lat, lon, dest_ll)
+    except Exception:
+      pass
+    finally:
+      self._fusion_busy = False
+
+  def update(self, sm) -> FSDOutputs:
+    self.refresh_params()
+    if not self.enabled:
+      self.last_outputs = FSDOutputs()
+      return self.last_outputs
+    self.last_outputs = self.planner.update(self.build_inputs(sm))
+    if self.params is not None:
+      try:
+        if self.last_outputs.advisory:
+          self.params.put("HelioraFSDAdvisory", self.last_outputs.advisory)
+        if self.last_outputs.green_chime:
+          self.params.put_bool("HelioraFSDGreenChimeNow", True)
+        if self.last_outputs.lane_change_chime:
+          self.params.put_bool("HelioraFSDLaneChangeChimeNow", True)
+        self.params.put("HelioraFSDDesire", self.last_outputs.desire)
+        # Proposal is announced; desire_helper still requires the indicator before steering.
+        self.params.put("HelioraFSDAutoLaneChangeDir", self.last_outputs.proposed_lane_change)
+        self.params.put("HelioraFSDLaneChangeProposal", self.last_outputs.proposed_lane_change)
+      except Exception:
+        pass
+    return self.last_outputs
+
+
+def apply_longitudinal(a_stock: float, should_stop_stock: bool, out: FSDOutputs) -> tuple[float, bool]:
+  """Take the more conservative of stock planner and FSD overlay."""
+  a = a_stock
+  stop = should_stop_stock
+  if out.a_target < a:
+    a = out.a_target
+  if out.should_stop:
+    stop = True
+  if math.isfinite(out.v_cap_ms) and out.a_target < 0.0:
+    a = min(a, out.a_target)
+  return float(a), bool(stop)

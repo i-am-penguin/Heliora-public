@@ -20,6 +20,21 @@ class CarState(CarStateBase):
 
     # Heliora UAE: Tesla speed limit decoded from DAS_status (km/h, 0 = unknown). Read by card.
     self.speed_limit_kph = 0.0
+    # Heliora FSD: DAS_road vision + UI_warning wipers (RX only; published by card).
+    self.traffic_light = 0
+    self.stop_line_m = 0.0
+    self.wipers_active = False
+    self.das_alc_state = 0
+    self.summon_available = False
+    self.autopark_ready = False
+    self.das_fcw = False
+    self.das_side_left = False
+    self.das_side_right = False
+    self.das_cross_left = False
+    self.das_cross_right = False
+    self.das_long_warning = 0
+    self.stalk_left = False
+    self.stalk_right = False
 
   def update_autopark_state(self, autopark_state: str, cruise_enabled: bool):
     autopark_now = autopark_state in ("ACTIVE", "COMPLETE", "SELFPARK_STARTED")
@@ -116,6 +131,47 @@ class CarState(CarStateBase):
     # Blindspot
     ret.leftBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearLeft"] != 0
     ret.rightBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearRight"] != 0
+
+    # Heliora FSD: extra DAS / UI RX (never used to TX gear, park, hazards, or blinkers)
+    try:
+      das_status = cp_ap_party.vl["DAS_status"]
+      self.das_alc_state = int(das_status.get("DAS_autoLaneChangeState", 0) or 0)
+      self.summon_available = int(das_status.get("DAS_summonAvailable", 0) or 0) != 0
+      self.autopark_ready = int(das_status.get("DAS_autoparkReady", 0) or 0) != 0
+      scw = int(das_status.get("DAS_sideCollisionWarning", 0) or 0)
+      self.das_side_left = scw in (1, 3)
+      self.das_side_right = scw in (2, 3)
+      self.das_fcw = int(das_status.get("DAS_forwardCollisionWarning", 0) or 0) == 1
+    except (KeyError, TypeError, ValueError):
+      pass
+    try:
+      long_w = int(cp_ap_party.vl["DAS_status2"].get("DAS_longCollisionWarning", 0) or 0)
+      self.das_long_warning = long_w
+      # MCVL / MCVL2 and MCVR / MCVR2: Tesla DAS moving-cross-vehicle warnings
+      self.das_cross_left = long_w in (8, 9)
+      self.das_cross_right = long_w in (10, 11)
+    except (KeyError, TypeError, ValueError):
+      self.das_cross_left = False
+      self.das_cross_right = False
+    try:
+      stalk = int(cp_party.vl["SCCM_leftStalk"]["SCCM_turnIndicatorStalkStatus"])
+      # 1 UP_1 / 2 UP_2 = right on LHD Tesla; 3 DOWN_1 / 4 DOWN_2 = left
+      self.stalk_right = stalk in (1, 2)
+      self.stalk_left = stalk in (3, 4)
+    except (KeyError, TypeError, ValueError):
+      pass
+    try:
+      das_road = cp_ap_party.vl["DAS_road"]
+      self.traffic_light = int(das_road.get("DAS_trafficLightColor", 0) or 0)
+      self.stop_line_m = float(das_road.get("DAS_stopLineDist", 0.0) or 0.0)
+    except (KeyError, TypeError, ValueError):
+      self.traffic_light = 0
+      self.stop_line_m = 0.0
+    try:
+      wiper = int(cp_party.vl["UI_warning"]["wiperSettings"])
+      self.wipers_active = wiper not in (0, 255)
+    except (KeyError, TypeError, ValueError):
+      self.wipers_active = False
 
     # AEB
     ret.stockAeb = cp_ap_party.vl["DAS_control"]["DAS_aebEvent"] == 1

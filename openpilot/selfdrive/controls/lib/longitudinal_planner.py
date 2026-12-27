@@ -18,6 +18,8 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.selfdrive.heliora.uae import apply_speed_limit_cap
+from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime, apply_longitudinal
+from openpilot.selfdrive.heliora.fsd_parity import clip_accel
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -54,6 +56,7 @@ class LongitudinalPlanner:
     self.uae_roundabout_yield = False
     self.uae_params_frame = 0
     self.update_uae_params()
+    self.fsd = FSDRuntime(self.params)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -116,6 +119,13 @@ class LongitudinalPlanner:
     if speed_limit_mps is not None and speed_limit_mps > 0.0:
       # Tesla/UAE limit may only lower cruise, never raise it
       v_cruise = min(v_cruise, float(speed_limit_mps))
+    try:
+      fsd_out = self.fsd.update(sm)
+    except Exception:
+      cloudlog.exception("Heliora FSD overlay failed")
+      fsd_out = None
+    if fsd_out is not None and self.fsd.enabled and fsd_out.v_cap_ms < v_cruise:
+      v_cruise = fsd_out.v_cap_ms
     a_cruise_min = A_CRUISE_MIN
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0
@@ -207,6 +217,12 @@ class LongitudinalPlanner:
         self.fcw = True
       if safety.emergency:
         self.output_should_stop = self.output_should_stop or should_stop(v_ego, self.output_a_target)
+
+    # Heliora FSD overlay: more conservative of stock plan and FSD, Tesla-clipped
+    if fsd_out is not None and self.fsd.enabled:
+      a_fsd, stop_fsd = apply_longitudinal(float(self.output_a_target), bool(self.output_should_stop), fsd_out)
+      self.output_a_target = float(np.clip(clip_accel(a_fsd), ACCEL_MIN, ACCEL_MAX))
+      self.output_should_stop = stop_fsd
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
 

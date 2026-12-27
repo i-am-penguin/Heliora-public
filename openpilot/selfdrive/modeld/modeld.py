@@ -605,8 +605,22 @@ def main(demo=False):
       vision_active = last_fused_mc is not None and (last_fused_mc.multicam_active or last_fused_mc.can_vision_active)
       left_mc_blocked = bool(last_fused_mc.left_lane_change_blocked) if vision_active else False
       right_mc_blocked = bool(last_fused_mc.right_lane_change_blocked) if vision_active else False
+      auto_dir = "none"
+      nav_desire = "none"
+      try:
+        raw_dir = params.get("HelioraFSDAutoLaneChangeDir", return_default=True)
+        auto_dir = raw_dir.decode() if isinstance(raw_dir, (bytes, bytearray)) else str(raw_dir or "none")
+        raw_nav = params.get("HelioraFSDDesire", return_default=True)
+        nav_desire = raw_nav.decode() if isinstance(raw_nav, (bytes, bytearray)) else str(raw_nav or "none")
+        if not params.get_bool("HelioraFSD") or not params.get_bool("HelioraFSDNav"):
+          nav_desire = "none"
+        if not params.get_bool("HelioraFSD") or not params.get_bool("HelioraFSDAutoLaneChange"):
+          auto_dir = "none"
+      except Exception:
+        auto_dir, nav_desire = "none", "none"
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob,
-                left_multicam_blocked=left_mc_blocked, right_multicam_blocked=right_mc_blocked)
+                left_multicam_blocked=left_mc_blocked, right_multicam_blocked=right_mc_blocked,
+                auto_lane_change_dir=auto_dir, nav_desire=nav_desire)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 

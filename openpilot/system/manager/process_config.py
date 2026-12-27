@@ -56,7 +56,7 @@ def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
 
 def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
-  return started and params.get_bool("NavigationEnabled")
+  return started and (params.get_bool("NavigationEnabled") or params.get_bool("HelioraFSDNav"))
 
 def heliora_multicam(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HelioraMultiCam")
