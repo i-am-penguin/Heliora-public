@@ -16,8 +16,8 @@ from dataclasses import dataclass
 import numpy as np
 
 # Camera lateral offset (mount off-centre compensation)
-CAMERA_OFFSET_MIN = -0.3  # metres
-CAMERA_OFFSET_MAX = 0.3   # metres
+CAMERA_OFFSET_MIN = -0.5  # metres
+CAMERA_OFFSET_MAX = 0.5   # metres
 DEFAULT_CAMERA_HEIGHT = 1.22  # metres
 MIN_CAMERA_HEIGHT = 0.5   # metres (guard against corrupt calibration height)
 CAMERA_OFFSET_SMOOTH_ALPHA = 0.1  # matches sunnypilot's 0.9/0.1 filter
@@ -34,7 +34,7 @@ LANE_CHANGE_PROB_THRESHOLD = 0.1         # disable when model predicts lane chan
 
 
 def clamp_camera_offset(offset: float | None) -> float:
-  """Clamp CameraOffset param to [-0.3, +0.3] m, treating invalid values as 0.0."""
+  """Clamp CameraOffset param to [CAMERA_OFFSET_MIN, CAMERA_OFFSET_MAX] (-0.5..+0.5 m), treating invalid values as 0.0."""
   if offset is None:
     return 0.0
   try:
