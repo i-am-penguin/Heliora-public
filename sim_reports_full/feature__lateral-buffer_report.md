@@ -1,12 +1,12 @@
 # Heliora Full Simulation Report — `feature/lateral-buffer`
 
-- **Timestamp**: 2026-12-27T13:05:56.966386+00:00
-- **Commit**: `a04d145` — Add CameraOffset and adjacent-vehicle HelioraLateralBuffer behind Params
+- **Timestamp**: 2026-12-27T13:24:44.431376+00:00
+- **Commit**: `a04d1455e` — Add CameraOffset and adjacent-vehicle HelioraLateralBuffer behind Params
 - **Backend**: `controls` (fidelity: controls-level closed-loop (100 Hz Tesla Model Y plant, real openpilot/opendbc controls, UAE perception noise model))
 - **2026 Model Y Juniper AWD EPS FW Recognized**: `True`
 - **Detected Branch Features**: openpilot.selfdrive.modeld.lateral_offset.LateralBufferController, openpilot.selfdrive.modeld.lateral_offset.CameraOffsetHelper
 - **CameraOffset**: `True` | **Lateral Buffer**: `True`
-- **Summary**: **894 PASS (87.6%)**, **57 WARN**, **69 FAIL** / 1020 scenarios (runtime: 45.69 s)
+- **Summary**: **894 PASS (87.6%)**, **57 WARN**, **69 FAIL** / 1020 scenarios (runtime: 101.31 s)
 
 ## Category Breakdown
 
@@ -20,7 +20,7 @@
 | `curved_roads_and_ramps` | 84 | 84 | 0 | 0 | 100.0% | 0.108 | 0.311 | 0 | 0 |
 | `lane_marking_wear` | 83 | 83 | 0 | 0 | 100.0% | 0.067 | 0.357 | 0 | 0 |
 | `mount_tilt_offset_sweep` | 83 | 63 | 2 | 18 | 75.9% | 0.378 | 2.260 | 18 | 0 |
-| `openscenario` | 3 | 1 | 0 | 2 | 33.3% | 0.003 | 0.010 | 0 | 2 |
+| `openscenario` | 3 | 1 | 0 | 2 | 33.3% | 0.004 | 0.010 | 0 | 2 |
 | `pedestrians_and_urban` | 83 | 39 | 10 | 34 | 47.0% | 0.003 | 0.088 | 0 | 34 |
 | `roundabouts` | 84 | 84 | 0 | 0 | 100.0% | 0.077 | 0.193 | 0 | 0 |
 | `sand_haze_night_glare` | 83 | 83 | 0 | 0 | 100.0% | 0.060 | 0.308 | 0 | 0 |

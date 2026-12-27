@@ -1,13 +1,13 @@
 {
   "meta": {
     "branch": "feature/lateral-buffer",
-    "timestamp": "2026-12-27T13:05:56.966386+00:00",
+    "timestamp": "2026-12-27T13:24:44.431376+00:00",
     "git": {
-      "commit": "a04d145",
+      "commit": "a04d1455e",
       "commit_full": "a04d1455e628332afaf740255fce36e502e345ca",
       "subject": "Add CameraOffset and adjacent-vehicle HelioraLateralBuffer behind Params"
     },
-    "host": "Linux-6.12.115+-x86_64-with-glibc2.41",
+    "host": "Linux-6.12.120+-x86_64-with-glibc2.39",
     "backend": "controls",
     "multicam": false,
     "gpu_capabilities": {
@@ -26,7 +26,7 @@
     "camera_offset_supported": true,
     "lateral_buffer_active": true,
     "seed": 42,
-    "runtime_s": 45.689
+    "runtime_s": 101.31
   },
   "summary": {
     "total": 1020,
@@ -122,7 +122,7 @@
       "failed": 2,
       "collisions": 2,
       "lane_departures": 0,
-      "mean_lat_rms_m": 0.0033,
+      "mean_lat_rms_m": 0.004,
       "worst_lat_max_m": 0.0101
     },
     "pedestrians_and_urban": {
@@ -24578,19 +24578,19 @@
       "v_cruise_kph": 45.0,
       "speed_min_kph": 35.08,
       "speed_max_kph": 45.0,
-      "lat_dev_rms_m": 0.0051,
+      "lat_dev_rms_m": 0.0048,
       "lat_dev_max_m": 0.0101,
       "lane_departures": 0,
-      "lat_jerk_rms_mps3": 0.15,
-      "lat_jerk_max_mps3": 0.6709,
+      "lat_jerk_rms_mps3": 0.1333,
+      "lat_jerk_max_mps3": 0.5788,
       "long_jerk_rms_mps3": 2.8698,
       "disengagements": 1,
-      "min_gap_m": -1.27,
-      "steady_gap_m": -1.27,
+      "min_gap_m": -1.26,
+      "steady_gap_m": -1.26,
       "max_lateral_buffer_m": 0.02,
       "can_frames_sent": 1530,
       "status": "FAIL",
-      "notes": "collision (min_gap=-1.27 m); disengagements=1; min_gap -1.27 m < 3.00 m; lat_buf=0.02 m; wx=night"
+      "notes": "collision (min_gap=-1.26 m); disengagements=1; min_gap -1.26 m < 3.00 m; lat_buf=0.02 m; wx=night"
     },
     {
       "scenario": "xosc_uae_highway_cut_in",
@@ -24602,11 +24602,11 @@
       "v_cruise_kph": 110.0,
       "speed_min_kph": 50.65,
       "speed_max_kph": 110.02,
-      "lat_dev_rms_m": 0.0024,
-      "lat_dev_max_m": 0.005,
+      "lat_dev_rms_m": 0.0039,
+      "lat_dev_max_m": 0.0085,
       "lane_departures": 0,
-      "lat_jerk_rms_mps3": 0.0744,
-      "lat_jerk_max_mps3": 0.427,
+      "lat_jerk_rms_mps3": 0.0755,
+      "lat_jerk_max_mps3": 0.4381,
       "long_jerk_rms_mps3": 2.2628,
       "disengagements": 1,
       "min_gap_m": -0.803,
@@ -24626,11 +24626,11 @@
       "v_cruise_kph": 79.9,
       "speed_min_kph": 0.0,
       "speed_max_kph": 63.11,
-      "lat_dev_rms_m": 0.0025,
-      "lat_dev_max_m": 0.0094,
+      "lat_dev_rms_m": 0.0034,
+      "lat_dev_max_m": 0.0061,
       "lane_departures": 0,
-      "lat_jerk_rms_mps3": 0.0763,
-      "lat_jerk_max_mps3": 0.5138,
+      "lat_jerk_rms_mps3": 0.0621,
+      "lat_jerk_max_mps3": 0.4859,
       "long_jerk_rms_mps3": 0.3791,
       "disengagements": 0,
       "min_gap_m": 4.263,
