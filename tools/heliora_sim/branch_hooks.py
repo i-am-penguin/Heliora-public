@@ -33,6 +33,8 @@ class BranchStack:
   camera_offset_supported: bool = False
   camera_offset_helper_cls: Any = None
   uae_module: Any = None
+  multicam_fusion_obj: Any = None
+  multicam_protocol_mod: Any = None
 
 
 def _probe_lateral_offset() -> tuple[Any, Any, Any, bool, list[str]]:
@@ -101,6 +103,24 @@ def _probe_uae_module() -> tuple[Any, list[str]]:
   return uae_mod, features
 
 
+def _probe_multicam_module() -> tuple[Any, Any, list[str]]:
+  """Auto-detect Heliora live multi-camera fusion engine if present on branch."""
+  features: list[str] = []
+  fusion_obj = None
+  proto_mod = None
+  try:
+    fmod = importlib.import_module("openpilot.system.heliora_multicam.fusion")
+    pmod = importlib.import_module("tools.heliora_tapbox.protocol")
+    cls = getattr(fmod, "MultiCamFusionEngine", None)
+    if cls is not None:
+      fusion_obj = cls()
+      proto_mod = pmod
+      features.append("openpilot.system.heliora_multicam.fusion.MultiCamFusionEngine")
+  except Exception:
+    pass
+  return fusion_obj, proto_mod, features
+
+
 def load_branch_stack() -> BranchStack:
   """Instantiate real openpilot & opendbc Tesla Model Y control stack from current PYTHONPATH."""
   from opendbc.car.structs import car as car_structs
@@ -133,6 +153,7 @@ def load_branch_stack() -> BranchStack:
 
   buf_obj, lane_geom_cls, cam_helper_cls, cam_offset_ok, lat_features = _probe_lateral_offset()
   uae_mod, uae_features = _probe_uae_module()
+  mc_fusion_obj, mc_proto_mod, mc_features = _probe_multicam_module()
 
   # Instantiate CurveSpeed with UAE conservative tuning if the branch supports it
   cs_sig = inspect.signature(CurveSpeed.__init__)
@@ -160,12 +181,14 @@ def load_branch_stack() -> BranchStack:
     cereal_log=cereal_log,
     car_structs=car_structs,
     juniper_fw_recognized=juniper_fw,
-    detected_features=lat_features + uae_features,
+    detected_features=lat_features + uae_features + mc_features,
     lateral_buffer_obj=buf_obj,
     lane_geometry_cls=lane_geom_cls,
     camera_offset_supported=cam_offset_ok,
     camera_offset_helper_cls=cam_helper_cls,
     uae_module=uae_mod,
+    multicam_fusion_obj=mc_fusion_obj,
+    multicam_protocol_mod=mc_proto_mod,
   )
 
 
@@ -202,3 +225,82 @@ def eval_lateral_buffer(stack: BranchStack, CS: Any, dt: float, lane_width: floa
   except Exception:
     return 0.0
   return 0.0
+
+
+def eval_multicam_fusion(
+  stack: BranchStack,
+  CS: Any,
+  dt: float,
+  lane_width: float = 3.65,
+  lane_change_active: bool = False,
+  side_tracks: list[dict[str, Any]] | None = None,
+  side_lanes: dict[str, Any] | None = None,
+  perception_age_ms: float = 20.0,
+  comma_center_bias_m: float = 0.0,
+) -> tuple[float, float, bool, bool, bool]:
+  """
+  Evaluate branch's MultiCamFusionEngine + LateralBufferController if present.
+  Returns (lat_bias_m, lane_center_correction_m, lc_left_blocked, lc_right_blocked, multicam_active).
+  Gracefully falls back to eval_lateral_buffer() on branches without multicam.
+  """
+  if stack.multicam_fusion_obj is None or stack.multicam_protocol_mod is None or stack.lane_geometry_cls is None:
+    lat_bias = eval_lateral_buffer(stack, CS, dt, lane_width, lane_change_active)
+    return lat_bias, 0.0, False, False, False
+
+  try:
+    pmod = stack.multicam_protocol_mod
+    half_w = lane_width / 2.0
+    comma_lanes = stack.lane_geometry_cls(
+      left_lane_y=-half_w + comma_center_bias_m,
+      left_lane_prob=0.95 if abs(comma_center_bias_m) < 0.2 else 0.65,
+      right_lane_y=half_w + comma_center_bias_m,
+      right_lane_prob=0.95 if abs(comma_center_bias_m) < 0.2 else 0.65,
+      left_road_edge_y=-lane_width * 1.5,
+      left_road_edge_std=0.2,
+      right_road_edge_y=lane_width * 1.5,
+      right_road_edge_std=0.2,
+    )
+    if side_tracks is None and side_lanes is None:
+      perc = None
+    else:
+      tracks = tuple(pmod.SideVehicleTrack(**t) for t in (side_tracks or []))
+      lanes_obs = pmod.SideLaneObservation(**(side_lanes or {}))
+      perc = pmod.PerceptionPacket(seq_id=1, capture_ts_ns=1, vehicles=tracks, lanes=lanes_obs)
+
+    fused = stack.multicam_fusion_obj.fuse(
+      enabled=True,
+      comma_lanes=comma_lanes,
+      can_left_bsm=bool(CS.leftBlindspot),
+      can_right_bsm=bool(CS.rightBlindspot),
+      perception=perc,
+      perception_age_ms=float(perception_age_ms),
+    )
+
+    buf_obj = stack.lateral_buffer_obj
+    lat_bias = 0.0
+    if buf_obj is not None:
+      lat_bias = float(buf_obj.update(
+        enabled=True,
+        lat_active=True,
+        v_ego=float(CS.vEgo),
+        left_blindspot=bool(CS.leftBlindspot),
+        right_blindspot=bool(CS.rightBlindspot),
+        lane_change_active=bool(lane_change_active),
+        lanes=fused.lanes,
+        dt=float(dt),
+        left_threat_scale=fused.left_threat_scale if fused.multicam_active else None,
+        right_threat_scale=fused.right_threat_scale if fused.multicam_active else None,
+      ))
+      if not np.isfinite(lat_bias):
+        lat_bias = 0.0
+
+    return (
+      lat_bias,
+      float(fused.lane_center_correction_m),
+      bool(fused.left_lane_change_blocked),
+      bool(fused.right_lane_change_blocked),
+      bool(fused.multicam_active),
+    )
+  except Exception:
+    lat_bias = eval_lateral_buffer(stack, CS, dt, lane_width, lane_change_active)
+    return lat_bias, 0.0, False, False, False

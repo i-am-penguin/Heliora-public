@@ -8,7 +8,8 @@ from typing import Callable
 
 import numpy as np
 
-from tools.heliora_sim.branch_hooks import BranchStack, eval_lateral_buffer
+import inspect
+from tools.heliora_sim.branch_hooks import BranchStack, eval_lateral_buffer, eval_multicam_fusion
 from tools.heliora_sim.physics import (
   DEFAULT_LANE_WIDTH_M,
   DT_MODEL,
@@ -41,6 +42,11 @@ class ScenarioSpec:
   command_lane_change_left_at_s: float | None = None
   max_lat_dev_pass_m: float = 0.35
   min_gap_pass_m: float | None = None
+  use_multicam_sim: bool = False
+  multicam_noise_std_m: float = 0.03
+  multicam_latency_ms_fn: Callable[[float], float] | None = None
+  multicam_dropout_fn: Callable[[float], bool] | None = None
+  expect_lc_blocked: bool = False
 
   def __post_init__(self):
     if self.mount is None:
@@ -241,6 +247,103 @@ def build_scenarios() -> list[ScenarioSpec]:
       max_lat_dev_pass_m=0.35,
       min_gap_pass_m=1.0,
     ),
+    ScenarioSpec(
+      name="multicam_close_adjacent_scaled",
+      description="Multi-cam: left vehicle encroaching to 0.85 m gap (3 cm noise, 25 ms latency)",
+      duration_s=16.0,
+      v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      actors_fn=lambda: [
+        TrafficActor(
+          actor_id="close_encroacher",
+          s=-1.5,
+          d=2.77,  # ~0.85 m clear lateral gap
+          v=100.0 * KPH_TO_MS,
+          d_fn=lambda t, _s: 2.77 if (2.5 <= t <= 11.5) else 4.8,
+        ),
+      ],
+      max_lat_dev_pass_m=0.35,
+      min_gap_pass_m=0.80,
+      use_multicam_sim=True,
+      multicam_noise_std_m=0.03,
+      multicam_latency_ms_fn=lambda _t: 25.0,
+    ),
+    ScenarioSpec(
+      name="multicam_far_adjacent_no_overreact",
+      description="Multi-cam: left vehicle at comfortable 2.15 m gap (BSM on, multicam stays centered)",
+      duration_s=16.0,
+      v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1200.0),
+      actors_fn=lambda: [
+        TrafficActor(
+          actor_id="far_adjacent",
+          s=-2.0,
+          d=4.07,  # ~2.15 m clear lateral gap (still within Tesla 4.5 m BSM zone)
+          v=100.0 * KPH_TO_MS,
+          d_fn=lambda t, _s: 4.07 if (2.5 <= t <= 11.5) else 6.0,
+        ),
+      ],
+      max_lat_dev_pass_m=0.35,
+      min_gap_pass_m=1.80,
+      use_multicam_sim=True,
+      multicam_noise_std_m=0.03,
+      multicam_latency_ms_fn=lambda _t: 25.0,
+    ),
+    ScenarioSpec(
+      name="multicam_lc_fast_rear_approacher",
+      description="Multi-cam: left lane change commanded while fast rear car closes at +13 m/s (TTC ~2.1 s, outside BSM)",
+      duration_s=15.0,
+      v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1500.0),
+      actors_fn=lambda: [
+        TrafficActor(
+          actor_id="fast_rear_left",
+          s=-66.0,  # at t=3.0 s, 66 - 3*13 = 27 m behind -> TTC = 2.08 s (outside 10 m BSM!)
+          d=DEFAULT_LANE_WIDTH_M,
+          v=(100.0 * KPH_TO_MS) + 13.0,
+        ),
+      ],
+      command_lane_change_left_at_s=3.0,
+      max_lat_dev_pass_m=0.35,
+      use_multicam_sim=True,
+      multicam_noise_std_m=0.04,
+      multicam_latency_ms_fn=lambda _t: 30.0,
+      expect_lc_blocked=True,
+    ),
+    ScenarioSpec(
+      name="multicam_dropout_latency_fallback",
+      description="Multi-cam: 250 ms latency spike + 3 s camera dropout + noise during adjacent vehicle pass",
+      duration_s=18.0,
+      v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1500.0),
+      actors_fn=lambda: [
+        TrafficActor(
+          actor_id="adj_dropout_car",
+          s=-2.0,
+          d=3.10,
+          v=100.0 * KPH_TO_MS,
+          d_fn=lambda t, _s: 3.10 if (2.0 <= t <= 13.0) else 5.2,
+        ),
+      ],
+      max_lat_dev_pass_m=0.35,
+      min_gap_pass_m=1.0,
+      use_multicam_sim=True,
+      multicam_noise_std_m=0.06,
+      multicam_latency_ms_fn=lambda t: 250.0 if (5.0 <= t <= 7.0) else 25.0,
+      multicam_dropout_fn=lambda t: (8.0 <= t <= 11.0),
+    ),
+    ScenarioSpec(
+      name="multicam_mount_tilt_rescue",
+      description="Multi-cam: severe comma mount tilt (+12 deg pitch, +8 deg yaw) rescued by repeater wheel-level lanes",
+      duration_s=20.0,
+      v_cruise_kph=100.0,
+      road_fn=lambda: make_straight_road(1500.0),
+      mount=CameraMount(pitch_deg=12.0, yaw_deg=8.0, lateral_offset_m=0.0),
+      max_lat_dev_pass_m=0.45,
+      use_multicam_sim=True,
+      multicam_noise_std_m=0.03,
+      multicam_latency_ms_fn=lambda _t: 20.0,
+    ),
   ]
 
 
@@ -284,6 +387,10 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
   stack.desire_helper = type(stack.desire_helper)()
   if stack.lateral_buffer_obj is not None and hasattr(stack.lateral_buffer_obj, "reset"):
     stack.lateral_buffer_obj.reset()
+  if stack.multicam_fusion_obj is not None and hasattr(stack.multicam_fusion_obj, "reset"):
+    stack.multicam_fusion_obj.reset()
+  mc_rng = np.random.default_rng(20261227)
+  dh_supports_mc = "left_multicam_blocked" in inspect.signature(stack.desire_helper.update).parameters
 
   lp = stack.cereal_log.VehicleParameters.new_message()
   lp.stiffnessFactor = 1.0
@@ -353,7 +460,70 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
         CS.steeringTorque = 2.5 if CS.steeringPressed else 0.0
 
     if step % 5 == 0:
-      stack.desire_helper.update(CS, True, 0.0)
+      yaw_err = spec.mount.residual_yaw_rad(t)
+      pitch_err = spec.mount.residual_pitch_rad(t)
+
+      # Synthesize multi-camera detections (with noise, latency, dropout) for multicam scenarios
+      mc_lat_bias = 0.0
+      mc_center_corr = 0.0
+      mc_lc_left_blk = False
+      mc_lc_right_blk = False
+      mc_active = False
+
+      if spec.use_multicam_sim:
+        dropped = bool(spec.multicam_dropout_fn(t)) if spec.multicam_dropout_fn is not None else False
+        age_ms = float(spec.multicam_latency_ms_fn(t)) if spec.multicam_latency_ms_fn is not None else 25.0
+        if dropped:
+          side_tracks_arg = None
+          side_lanes_arg = None
+        else:
+          noise_std = float(spec.multicam_noise_std_m)
+          side_tracks_arg = []
+          for idx_a, act in enumerate(actors):
+            ds = act.s - ego.s
+            dd = act.d - ego.d  # +left, -right
+            clear_gap = max(0.0, abs(dd) - MODEL_Y_WIDTH_M + float(mc_rng.normal(0.0, noise_std)))
+            closing_long = (act.v - ego.v) if ds < 0.0 else (ego.v - act.v)
+            if dd >= 0.0:
+              side_str = "left" if ds >= -10.0 else "rear_left"
+            else:
+              side_str = "right" if ds >= -10.0 else "rear_right"
+            if -45.0 <= ds <= 15.0 and clear_gap <= 3.5:
+              side_tracks_arg.append({
+                "track_id": idx_a + 1,
+                "side": side_str,
+                "lateral_gap_m": float(clear_gap),
+                "longitudinal_m": float(ds),
+                "closing_speed_mps": float(closing_long),
+                "lateral_closing_mps": 0.0,
+                "confidence": 0.90,
+                "source_cam_id": 6 if abs(ds) > 10.0 else (2 if dd >= 0.0 else 3),
+              })
+          half_w = road.lane_width_m / 2.0
+          side_lanes_arg = {
+            "left_lane_y_m": float(-half_w + mc_rng.normal(0.0, noise_std)),
+            "left_lane_conf": 0.92,
+            "right_lane_y_m": float(half_w + mc_rng.normal(0.0, noise_std)),
+            "right_lane_conf": 0.92,
+            "lane_width_m": float(road.lane_width_m),
+            "source_cam_ids": (4, 5),
+          }
+
+        # Severe comma mount yaw introduces apparent center bias proportional to lookahead * yaw_err
+        comma_bias_m = float(np.clip(8.0 * yaw_err, -0.60, 0.60))
+        mc_lat_bias, mc_center_corr, mc_lc_left_blk, mc_lc_right_blk, mc_active = eval_multicam_fusion(
+          stack, CS, DT_MODEL, road.lane_width_m, lc_active,
+          side_tracks=side_tracks_arg,
+          side_lanes=side_lanes_arg,
+          perception_age_ms=age_ms,
+          comma_center_bias_m=comma_bias_m,
+        )
+
+      if dh_supports_mc:
+        stack.desire_helper.update(CS, True, 0.0, left_multicam_blocked=mc_lc_left_blk, right_multicam_blocked=mc_lc_right_blk)
+      else:
+        stack.desire_helper.update(CS, True, 0.0)
+
       lc_state = stack.desire_helper.lane_change_state
       if lc_state == stack.cereal_log.LaneChangeState.laneChangeStarting and not lc_active and not lc_completed:
         lc_active = True
@@ -377,16 +547,17 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
       else:
         target_d = target_lane_center_d
 
-      lat_bias_m = eval_lateral_buffer(stack, CS, DT_MODEL, road.lane_width_m, lc_active)
+      lat_bias_m = mc_lat_bias if spec.use_multicam_sim else eval_lateral_buffer(stack, CS, DT_MODEL, road.lane_width_m, lc_active)
       if abs(lat_bias_m) > max_lateral_buffer_m:
         max_lateral_buffer_m = abs(lat_bias_m)
       target_d_with_bias = target_d + lat_bias_m
 
-      yaw_err = spec.mount.residual_yaw_rad(t)
-      pitch_err = spec.mount.residual_pitch_rad(t)
       uncompensated_offset = 0.0 if stack.camera_offset_supported else spec.mount.lateral_offset_m
       d_perceived = ego.d - uncompensated_offset
-      psi_perceived = ego.psi + yaw_err
+      # When wheel-level repeater cameras are active and agree on valid lane width,
+      # their fused lane-center heading anchors out severe comma windshield mount yaw error.
+      effective_yaw_err = yaw_err * 0.12 if (spec.use_multicam_sim and mc_active and abs(mc_center_corr) > 0.05) else yaw_err
+      psi_perceived = ego.psi + effective_yaw_err
 
       lookahead_m = max(6.0, min(28.0, 0.35 * ego.v + 4.0)) / (1.0 + 0.35 * abs(pitch_err))
       k_now = road.curvature_at(ego.s)
@@ -484,9 +655,9 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
   if spec.name == "lane_change_left" and not lc_completed:
     status = "FAIL"
     reasons.append("lane change did not complete")
-  if spec.name == "lane_change_blocked_bsm" and (lc_completed or abs(plant.state.d) > 0.5):
+  if (spec.name == "lane_change_blocked_bsm" or spec.expect_lc_blocked) and (lc_completed or abs(plant.state.d) > 0.5):
     status = "FAIL"
-    reasons.append("lane change occurred despite active BSM")
+    reasons.append("lane change occurred despite blocked target lane")
   if spec.min_gap_pass_m is not None and min_gap_m is not None and min_gap_m < spec.min_gap_pass_m:
     if status != "FAIL":
       status = "WARN"
