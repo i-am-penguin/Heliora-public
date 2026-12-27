@@ -11,8 +11,8 @@ model:
 
 data:
   # Directory containing comma2k19 segments (each segment has video.hevc + global_pose/)
-  comma2k19_dir: "/workspace/heliora-data/comma2k19_sample"
-  feature_cache_dir: "/workspace/heliora-data/feature_cache"
+  comma2k19_dir: "/home/ubuntu/heliora-data/comma2k19"
+  feature_cache_dir: "/home/ubuntu/heliora-data/feature_cache"
   max_frames_per_segment: 600
   frame_stride: 2
   val_fraction: 0.2
@@ -23,7 +23,8 @@ training:
   seed: 42
   epochs: 20
   batch_size: 64
-  lr: 3.0e-4
+  # Low LR fine-tune of stock Scarab policy heads (never random init).
+  lr: 1.0e-4
   min_lr: 1.0e-5
   weight_decay: 1.0e-4
   grad_clip_norm: 1.0
@@ -33,7 +34,7 @@ training:
   # Trainable heads: "all_policy" (plan + base_action + residual_action, ~3.92M params)
   #                  or "residual_only" (on_policy residual_action only, ~1.31M params)
   trainable_scope: "all_policy"
-  output_dir: "/workspace/heliora-data/runs/default"
+  output_dir: "/home/ubuntu/heliora-data/runs/default"
 
 loss:
   # Safety-first loss weights

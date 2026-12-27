@@ -1,0 +1,310 @@
+# Unified Heliora driving-data manifest.
+# deploy_ok=true  -> allowed in weights that ship on the comma four
+# deploy_ok=false -> research / NC / ToS-restricted; loaders exist, default train filter drops them
+# access: public | registration | gated_hf | youtube_tos | simulator
+
+defaults:
+  data_root: /home/ubuntu/heliora-data
+  hf_token_env: HF_TOKEN
+  hf_token_optional: true
+  prefer_middle_east: true
+  prefer_right_hand_traffic: true
+  prefer_highway: true
+  safety_sample: true
+  deployed_weights_only: true
+  max_disk_gb_3090: 400
+  stream_shard_gb: 8
+
+sources:
+  comma2k19:
+    adapter: training.data.adapters.comma:Comma2k19Adapter
+    size: "33 h / ~100 GB / 2019 segments"
+    license: MIT
+    access: public
+    login_required: false
+    deploy_ok: true
+    region: US California I-280
+    right_hand_traffic: true
+    highway: true
+    notes: "Full 10 chunks already downloaded for this cloud run. No UAE footage."
+
+  comma_car_segments:
+    adapter: training.data.adapters.comma:CommaCarSegmentsAdapter
+    size: "3148 h / 188883 CAN segments / 200+ GB"
+    license: MIT
+    access: public
+    login_required: false
+    deploy_ok: true
+    region: global fleet, includes some Middle-East routes when GPS/country is present
+    right_hand_traffic: mixed
+    highway: mixed
+    notes: "Public rlogs only (no camera). Used for trajectory / safety-event mining."
+
+  commavq:
+    adapter: training.data.adapters.comma:CommaVQAdapter
+    size: "100000 min / ~20.6 GB tokens"
+    license: MIT
+    access: public
+    login_required: false
+    deploy_ok: true
+    region: comma fleet
+    right_hand_traffic: mixed
+    highway: mixed
+    notes: "VQ tokens + optional pose. Camera decode needs comma VQ-VAE; smoke uses tokens + GitHub sample video."
+
+  drivingdojo:
+    adapter: training.data.adapters.suites:DrivingDojoAdapter
+    size: "~150 h / ~283 GB"
+    license: Apache-2.0
+    access: gated_hf
+    login_required: true
+    deploy_ok: true
+    hf_repo: Yuqi1997/DrivingDojo
+    local_path_env: DRIVINGDOJO_ROOT
+    region: China
+    right_hand_traffic: true
+    highway: mixed
+    notes: "Gated Hugging Face dataset. This VM has no HF_TOKEN, so files returned 401."
+
+  roaddata_events:
+    adapter: training.data.adapters.suites:RoadDataAdapter
+    size: "sample events and scenarios, NY/NJ metro"
+    license: RoadData.AI Sample Data Evaluation Licence
+    access: gated_hf
+    login_required: true
+    deploy_ok: false
+    hf_repo: roaddata-ai/real-driving-events-and-scenarios
+    local_path_env: ROADDATA_ROOT
+    region: US New York / New Jersey
+    right_hand_traffic: true
+    highway: mixed
+    notes: "Evaluation licence: not for deployed weights. Gated; this VM has no HF_TOKEN."
+
+  nvidia_physicalai_av:
+    adapter: training.data.adapters.suites:PhysicalAIAdapter
+    size: "large multi-sensor corpus, geographically diverse"
+    license: NVIDIA Autonomous Vehicle Dataset License (AV use; no redistribution)
+    access: gated_hf
+    login_required: true
+    deploy_ok: false
+    hf_repo: nvidia/PhysicalAI-Autonomous-Vehicles
+    local_path_env: PHYSICALAI_ROOT
+    region: multi-country
+    right_hand_traffic: mixed
+    highway: mixed
+    notes: "HF blocks automated signup. If the owner already has an account, accept the NVIDIA AV license and set HF_TOKEN. Without a token the loader uses a local copy or skips to ungated sources."
+
+  waymo_perception:
+    adapter: training.data.adapters.suites:WaymoAdapter
+    size: "~1950 segments perception"
+    license: Waymo Open Dataset Non-Commercial License
+    access: registration
+    login_required: true
+    deploy_ok: false
+    region: US
+    right_hand_traffic: true
+    highway: mixed
+    notes: "Register at waymo.com/open with a Google account. Not allowed in deployed weights."
+
+  waymo_motion:
+    adapter: training.data.adapters.suites:WaymoAdapter
+    size: "Motion dataset, 100k+ scenes"
+    license: Waymo Open Dataset Non-Commercial License
+    access: registration
+    login_required: true
+    deploy_ok: false
+    region: US
+    right_hand_traffic: true
+    highway: mixed
+    notes: "Same Waymo registration as Perception."
+
+  nuscenes:
+    adapter: training.data.adapters.suites:NuScenesAdapter
+    size: "1000 scenes / ~1.4 TB full"
+    license: CC BY-NC-SA 4.0
+    access: local_or_registration
+    login_required: true
+    deploy_ok: false
+    local_path_env: NUSCENES_ROOT
+    region: Boston, Singapore
+    right_hand_traffic: mixed
+    highway: false
+    notes: "Owner already has a Motional account. Downloads run on his PC. Point NUSCENES_ROOT at the extracted v1.0-mini or v1.0-trainval folder. Non-commercial; excluded from deployed weights."
+
+  nuplan:
+    adapter: training.data.adapters.suites:NuPlanAdapter
+    size: "1500 h planning logs"
+    license: CC BY-NC-SA 4.0
+    access: registration
+    login_required: true
+    deploy_ok: false
+    region: Boston, Pittsburgh, Las Vegas, Singapore
+    right_hand_traffic: mixed
+    highway: mixed
+    notes: "Same Motional account as nuScenes."
+
+  argoverse2:
+    adapter: training.data.adapters.suites:Argoverse2Adapter
+    size: "Sensor ~1 TB; Motion 250k scenarios"
+    license: CC BY-NC-SA 4.0
+    access: public
+    login_required: false
+    deploy_ok: false
+    region: US cities
+    right_hand_traffic: true
+    highway: mixed
+    notes: "AWS S3 no-sign-request. Non-commercial; excluded from deployed weights."
+
+  lyft_level5:
+    adapter: training.data.adapters.suites:LyftAdapter
+    size: "1000+ h Palo Alto"
+    license: CC BY-NC-SA 4.0
+    access: registration
+    login_required: true
+    deploy_ok: false
+    region: US Palo Alto
+    right_hand_traffic: true
+    highway: false
+    local_path_env: LYFT_ROOT
+    kaggle_datasets:
+      - philculliton/lyft-full-training-set
+    notes: "Register at woven.toyota/en/prediction-dataset, or download Kaggle philculliton/lyft-full-training-set with KAGGLE_USERNAME/KAGGLE_KEY or ~/.kaggle/kaggle.json."
+
+  once:
+    adapter: training.data.adapters.suites:OnceAdapter
+    size: "144 h / 1M scenes"
+    license: CC BY-NC-SA 4.0
+    access: public
+    login_required: false
+    deploy_ok: false
+    region: China
+    right_hand_traffic: true
+    highway: mixed
+    notes: "Google Drive / Baidu links on once-for-auto-driving.github.io. Non-commercial."
+
+  bdd100k:
+    adapter: training.data.adapters.images:BDD100KAdapter
+    size: "100k clips / 1.8 TB video; 100k images 5.3 GB"
+    license: BDD/BAIR research license (non-commercial without Berkeley OTL agreement)
+    access: public
+    login_required: false
+    deploy_ok: false
+    region: US
+    right_hand_traffic: true
+    highway: mixed
+    local_path_env: BDD100K_ROOT
+    kaggle_datasets:
+      - solesensei/solesensei_bdd100k
+      - marquis03/bdd100k
+      - a7madmostafa/bdd100k-yolo
+    notes: "Official bdd-data.berkeley.edu portal is dead. Use ETH https://dl.cv.ethz.ch/bdd100k/data/, Hugging Face copies, or Kaggle solesensei/solesensei_bdd100k, marquis03/bdd100k, a7madmostafa/bdd100k-yolo. Kaggle creds: KAGGLE_USERNAME/KAGGLE_KEY or ~/.kaggle/kaggle.json. Or set BDD100K_ROOT. Images have no 10 s ego pose."
+
+  kitti:
+    adapter: training.data.adapters.images:KittiAdapter
+    size: "raw ~175 GB; smoke drive ~437 MB"
+    license: CC BY-NC-SA 3.0
+    access: public
+    login_required: false
+    deploy_ok: false
+    region: Karlsruhe, Germany
+    right_hand_traffic: true
+    highway: mixed
+    notes: "AWS Open Data avg-kitti, no account. Non-commercial."
+
+  kitti360:
+    adapter: training.data.adapters.images:Kitti360Adapter
+    size: "73.7 km / 320k images"
+    license: CC BY-NC-SA 3.0
+    access: registration
+    login_required: true
+    deploy_ok: false
+    region: Karlsruhe suburbs
+    right_hand_traffic: true
+    highway: false
+    notes: "Free cvlibs account, institutional email preferred."
+
+  cityscapes:
+    adapter: training.data.adapters.images:CityscapesAdapter
+    size: "5000 fine + 20000 coarse images"
+    license: Cityscapes non-commercial scientific license
+    access: registration
+    login_required: true
+    deploy_ok: false
+    region: Germany/France/Switzerland
+    right_hand_traffic: true
+    highway: false
+    notes: "Free registration at cityscapes-dataset.com; manual approval can take days."
+
+  mapillary_mtsd:
+    adapter: training.data.adapters.images:MapillaryAdapter
+    size: "100000 images / ~42 GB"
+    license: CC BY-NC-SA + Mapillary Research Use License
+    access: registration
+    login_required: true
+    deploy_ok: false
+    local_path_env: MAPILLARY_MTSD_ROOT
+    region: worldwide
+    right_hand_traffic: mixed
+    highway: mixed
+    notes: "Mapillary Traffic Sign Dataset. Download requires accepting the licence on mapillary.com. Not on this VM."
+
+  mapillary_vistas:
+    adapter: training.data.adapters.images:MapillaryAdapter
+    size: "25000 street images"
+    license: CC BY-NC-SA + Mapillary Research Use License
+    access: registration
+    login_required: true
+    deploy_ok: false
+    region: worldwide, includes Middle East cities
+    right_hand_traffic: mixed
+    highway: false
+    notes: "Mapillary login required. Research only; no product use."
+
+  opendv_youtube:
+    adapter: training.data.adapters.opendv:OpenDVAdapter
+    size: "1700+ h full / 28 h mini / ~3 TB video"
+    license: toolkit Apache-2.0; videos remain under YouTube ToS
+    access: youtube_tos
+    login_required: false
+    deploy_ok: false
+    region: 40 countries; metadata lists 7 UAE and 4 Egypt videos
+    right_hand_traffic: mixed
+    highway: mixed
+    notes: "Public CSV metadata. Videos must be fetched by the owner with yt-dlp; not redistributed. Pseudo-labels come from the frozen stock Scarab teacher after download. Excluded from deployed weights."
+
+  carla:
+    adapter: training.data.adapters.synthetic:CarlaAdapter
+    size: "generated on demand"
+    license: MIT (CARLA simulator)
+    access: simulator
+    login_required: false
+    deploy_ok: true
+    region: synthetic, configurable RHT highway
+    right_hand_traffic: true
+    highway: true
+    notes: "If CARLA is not installed, the adapter emits the built-in kinematic RHT highway generator."
+
+  teslacam:
+    adapter: training.data.adapters.teslacam:TeslaCamAdapter
+    size: "owner USB clips, ~1 min each, HW4 six-camera"
+    license: owner footage
+    access: local
+    login_required: false
+    deploy_ok: true
+    local_path_env: TESLACAM_DIR
+    region: UAE
+    right_hand_traffic: true
+    highway: mixed
+    notes: "training/teslacam prepare_teslacam writes comma2k19-style segments (video.hevc + global_pose). Set TESLACAM_DIR to the TeslaCam USB folder."
+
+  metadrive:
+    adapter: training.data.adapters.synthetic:MetaDriveAdapter
+    size: "generated on demand"
+    license: Apache-2.0 (MetaDrive)
+    access: simulator
+    login_required: false
+    deploy_ok: true
+    region: synthetic
+    right_hand_traffic: true
+    highway: true
+    notes: "Falls back to the same kinematic generator when MetaDrive/Panda3D is absent."

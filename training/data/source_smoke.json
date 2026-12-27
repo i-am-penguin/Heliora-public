@@ -1,0 +1,246 @@
+{
+  "data_root": "/home/ubuntu/heliora-data",
+  "sources": [
+    {
+      "name": "comma2k19",
+      "size": "33 h / ~100 GB / 2019 segments",
+      "license": "MIT",
+      "access": "public",
+      "login_required": false,
+      "deploy_ok": true,
+      "status": "loaded",
+      "sample_id": "Chunk_1/b0c9d2329ad1606b|2018-07-27--06-03-57/10",
+      "region": "US California I-280",
+      "safety_weight": 1.56
+    },
+    {
+      "name": "comma_car_segments",
+      "size": "3148 h / 188883 CAN segments / 200+ GB",
+      "license": "MIT",
+      "access": "public",
+      "login_required": false,
+      "deploy_ok": true,
+      "status": "loaded",
+      "sample_id": "rlog.zst",
+      "region": "comma fleet",
+      "safety_weight": 1.0
+    },
+    {
+      "name": "commavq",
+      "size": "100000 min / ~20.6 GB tokens",
+      "license": "MIT",
+      "access": "public",
+      "login_required": false,
+      "deploy_ok": true,
+      "status": "loaded",
+      "sample_id": "commavq_sample",
+      "region": "comma fleet",
+      "safety_weight": 1.0
+    },
+    {
+      "name": "nvidia_physicalai_av",
+      "size": "large multi-sensor corpus, geographically diverse",
+      "license": "NVIDIA Autonomous Vehicle Dataset License (AV use; no redistribution)",
+      "access": "gated_hf",
+      "login_required": true,
+      "deploy_ok": false,
+      "status": "needs_owner_signup_or_local_path",
+      "detail": "nvidia_physicalai_av: Hugging Face blocks automated signup. Use an existing account, accept the NVIDIA AV license, set HF_TOKEN, or point PHYSICALAI_ROOT at a local copy. Ungated sources still load without a token."
+    },
+    {
+      "name": "waymo_perception",
+      "size": "~1950 segments perception",
+      "license": "Waymo Open Dataset Non-Commercial License",
+      "access": "registration",
+      "login_required": true,
+      "deploy_ok": false,
+      "status": "needs_owner_signup_or_local_path",
+      "detail": "waymo_perception needs free registration/login: Register at waymo.com/open with a Google account. Not allowed in deployed weights."
+    },
+    {
+      "name": "waymo_motion",
+      "size": "Motion dataset, 100k+ scenes",
+      "license": "Waymo Open Dataset Non-Commercial License",
+      "access": "registration",
+      "login_required": true,
+      "deploy_ok": false,
+      "status": "needs_owner_signup_or_local_path",
+      "detail": "waymo_motion needs free registration/login: Same Waymo registration as Perception."
+    },
+    {
+      "name": "nuscenes",
+      "size": "1000 scenes / ~1.4 TB full",
+      "license": "CC BY-NC-SA 4.0",
+      "access": "local_or_registration",
+      "login_required": true,
+      "deploy_ok": false,
+      "status": "needs_owner_signup_or_local_path",
+      "detail": "nuscenes needs free registration/login: Owner already has a Motional account. Downloads run on his PC. Point NUSCENES_ROOT at the extracted v1.0-mini or v1.0-trainval folder. Non-commercial; excluded from deployed weights."
+    },
+    {
+      "name": "nuplan",
+      "size": "1500 h planning logs",
+      "license": "CC BY-NC-SA 4.0",
+      "access": "registration",
+      "login_required": true,
+      "deploy_ok": false,
+      "status": "needs_owner_signup_or_local_path",
+      "detail": "nuplan needs free registration/login: Same Motional account as nuScenes."
+    },
+    {
+      "name": "argoverse2",
+      "size": "Sensor ~1 TB; Motion 250k scenarios",
+      "license": "CC BY-NC-SA 4.0",
+      "access": "public",
+      "login_required": false,
+      "deploy_ok": false,
+      "status": "loaded",
+      "sample_id": "scenario",
+      "region": "US cities",
+      "safety_weight": 1.2
+    },
+    {
+      "name": "lyft_level5",
+      "size": "1000+ h Palo Alto",
+      "license": "CC BY-NC-SA 4.0",
+      "access": "registration",
+      "login_required": true,
+      "deploy_ok": false,
+      "status": "needs_owner_signup_or_local_path",
+      "detail": "lyft_level5: register at woven.toyota, or download Kaggle philculliton/lyft-full-training-set with KAGGLE_USERNAME/KAGGLE_KEY or ~/.kaggle/kaggle.json, or set a local path."
+    },
+    {
+      "name": "once",
+      "size": "144 h / 1M scenes",
+      "license": "CC BY-NC-SA 4.0",
+      "access": "public",
+      "login_required": false,
+      "deploy_ok": false,
+      "status": "public_but_sample_missing",
+      "detail": "once sample not found under [PosixPath('/home/ubuntu/heliora-data/sources/once'), PosixPath('/home/ubuntu/heliora-data/once')]"
+    },
+    {
+      "name": "bdd100k",
+      "size": "100k clips / 1.8 TB video; 100k images 5.3 GB",
+      "license": "BDD/BAIR research license (non-commercial without Berkeley OTL agreement)",
+      "access": "public",
+      "login_required": false,
+      "deploy_ok": false,
+      "status": "loaded",
+      "sample_id": "b1c66a42-6f7d68ca",
+      "region": "US",
+      "safety_weight": 1.0
+    },
+    {
+      "name": "kitti",
+      "size": "raw ~175 GB; smoke drive ~437 MB",
+      "license": "CC BY-NC-SA 3.0",
+      "access": "public",
+      "login_required": false,
+      "deploy_ok": false,
+      "status": "loaded",
+      "sample_id": "0000000000",
+      "region": "Karlsruhe Germany",
+      "safety_weight": 1.0
+    },
+    {
+      "name": "kitti360",
+      "size": "73.7 km / 320k images",
+      "license": "CC BY-NC-SA 3.0",
+      "access": "registration",
+      "login_required": true,
+      "deploy_ok": false,
+      "status": "needs_owner_signup_or_local_path",
+      "detail": "kitti360 needs free registration/login: Free cvlibs account, institutional email preferred."
+    },
+    {
+      "name": "cityscapes",
+      "size": "5000 fine + 20000 coarse images",
+      "license": "Cityscapes non-commercial scientific license",
+      "access": "registration",
+      "login_required": true,
+      "deploy_ok": false,
+      "status": "needs_owner_signup_or_local_path",
+      "detail": "cityscapes needs free registration/login: Free registration at cityscapes-dataset.com; manual approval can take days."
+    },
+    {
+      "name": "mapillary_vistas",
+      "size": "25000 street images",
+      "license": "CC BY-NC-SA + Mapillary Research Use License",
+      "access": "registration",
+      "login_required": true,
+      "deploy_ok": false,
+      "status": "needs_owner_signup_or_local_path",
+      "detail": "mapillary_vistas needs free registration/login: Mapillary login required. Research only; no product use."
+    },
+    {
+      "name": "opendv_youtube",
+      "size": "1700+ h full / 28 h mini / ~3 TB video",
+      "license": "toolkit Apache-2.0; videos remain under YouTube ToS",
+      "access": "youtube_tos",
+      "login_required": false,
+      "deploy_ok": false,
+      "status": "loaded",
+      "sample_id": "--I-TdCe2_g",
+      "region": "Arab Republic of Egypt",
+      "safety_weight": 2.16
+    },
+    {
+      "name": "carla",
+      "size": "generated on demand",
+      "license": "MIT (CARLA simulator)",
+      "access": "simulator",
+      "login_required": false,
+      "deploy_ok": true,
+      "status": "loaded",
+      "sample_id": "synthetic_0",
+      "region": "synthetic RHT highway",
+      "safety_weight": 1.2
+    },
+    {
+      "name": "teslacam",
+      "size": "owner USB clips, ~1 min each, HW4 six-camera",
+      "license": "owner footage",
+      "access": "local",
+      "login_required": false,
+      "deploy_ok": true,
+      "status": "public_but_sample_missing",
+      "detail": "teslacam: set TESLACAM_DIR to the Tesla USB folder, or point --local-path teslacam=/path. prepare_teslacam writes comma2k19-style segments under teslacam_segments/."
+    },
+    {
+      "name": "metadrive",
+      "size": "generated on demand",
+      "license": "Apache-2.0 (MetaDrive)",
+      "access": "simulator",
+      "login_required": false,
+      "deploy_ok": true,
+      "status": "loaded",
+      "sample_id": "synthetic_0",
+      "region": "synthetic RHT highway",
+      "safety_weight": 1.2
+    }
+  ],
+  "loaded": [
+    "comma2k19",
+    "comma_car_segments",
+    "commavq",
+    "argoverse2",
+    "bdd100k",
+    "kitti",
+    "opendv_youtube",
+    "carla",
+    "metadrive"
+  ],
+  "needs_owner_signup": [
+    "nvidia_physicalai_av",
+    "waymo_perception",
+    "waymo_motion",
+    "nuscenes",
+    "nuplan",
+    "lyft_level5",
+    "kitti360",
+    "cityscapes",
+    "mapillary_vistas"
+  ],
+  "failures": []
+}

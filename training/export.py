@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -13,10 +14,70 @@ import torch
 
 from training.models.scarab_policy import (
   FeatureExtractorONNX,
+  PARAM_MAP,
   ScarabPolicyHeads,
   export_weights_to_onnx,
   get_output_slices,
 )
+from training.safety_gate import EXPECTED_INPUTS, EXPECTED_OUTPUTS
+
+
+def verify_graph_matches_stock(stock_onnx: Path, candidate_onnx: Path) -> dict:
+  """Confirm candidate keeps stock Scarab I/O, opset, node types, and output_slices."""
+  import onnx
+
+  stock = onnx.load(str(stock_onnx), load_external_data=False)
+  cand = onnx.load(str(candidate_onnx), load_external_data=False)
+  errors: list[str] = []
+
+  def _io(model, kind: str):
+    items = model.graph.input if kind == "in" else model.graph.output
+    out = {}
+    for t in items:
+      shape = [d.dim_value for d in t.type.tensor_type.shape.dim]
+      dtype = onnx.TensorProto.DataType.Name(t.type.tensor_type.elem_type)
+      out[t.name] = (shape, dtype)
+    return out
+
+  stock_in, cand_in = _io(stock, "in"), _io(cand, "in")
+  stock_out, cand_out = _io(stock, "out"), _io(cand, "out")
+  if cand_in != EXPECTED_INPUTS:
+    errors.append(f"candidate inputs {cand_in} != expected {EXPECTED_INPUTS}")
+  if {k: v[0] for k, v in cand_out.items()} != EXPECTED_OUTPUTS:
+    errors.append(f"candidate outputs {cand_out} != expected {EXPECTED_OUTPUTS}")
+  if stock_in != cand_in:
+    errors.append("input spec differs from stock")
+  if stock_out != cand_out:
+    errors.append("output spec differs from stock")
+  if stock.opset_import[0].version != cand.opset_import[0].version:
+    errors.append(f"opset {cand.opset_import[0].version} != stock {stock.opset_import[0].version}")
+  stock_ops = [n.op_type for n in stock.graph.node]
+  cand_ops = [n.op_type for n in cand.graph.node]
+  if stock_ops != cand_ops:
+    errors.append(f"node op sequence mismatch: stock {len(stock_ops)} vs cand {len(cand_ops)}")
+  stock_slices = get_output_slices(stock_onnx)
+  cand_slices = get_output_slices(candidate_onnx)
+  if {k: (v.start, v.stop) for k, v in stock_slices.items()} != {k: (v.start, v.stop) for k, v in cand_slices.items()}:
+    errors.append("output_slices metadata differs from stock")
+
+  stock_inits = {i.name for i in stock.graph.initializer}
+  cand_inits = {i.name for i in cand.graph.initializer}
+  if stock_inits != cand_inits:
+    errors.append("initializer name set differs from stock")
+
+  report = {
+    "match": len(errors) == 0,
+    "errors": errors,
+    "opset": int(cand.opset_import[0].version),
+    "nodes": len(cand.graph.node),
+    "inputs": {k: {"shape": v[0], "dtype": v[1]} for k, v in cand_in.items()},
+    "outputs": {k: {"shape": v[0], "dtype": v[1]} for k, v in cand_out.items()},
+    "updated_policy_initializers": sorted(PARAM_MAP),
+  }
+  if errors:
+    raise RuntimeError("ONNX graph mismatch vs stock: " + "; ".join(errors))
+  print(f"[export] Graph matches stock Scarab: opset={report['opset']} nodes={report['nodes']} I/O unchanged")
+  return report
 
 
 def verify_onnx_parity(candidate_onnx: Path, policy: ScarabPolicyHeads, atol: float = 2e-2) -> float:
@@ -92,11 +153,15 @@ def main() -> None:
   args = ap.parse_args()
 
   ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-  policy = ScarabPolicyHeads()
+  # Architecture tensors come from stock Scarab; fine-tuned values then overwrite them.
+  policy = ScarabPolicyHeads.from_onnx(args.base_onnx)
   policy.load_state_dict(ckpt["state_dict"])
   export_weights_to_onnx(args.base_onnx, policy, args.output_onnx, checkpoint_tag=args.tag)
   slices = get_output_slices(args.output_onnx)
   print(f"[export] Exported valid ONNX -> {args.output_onnx} ({len(slices)} output_slices preserved)")
+  graph_report = verify_graph_matches_stock(args.base_onnx, args.output_onnx)
+  graph_path = args.output_onnx.with_suffix(".graph_match.json")
+  graph_path.write_text(json.dumps(graph_report, indent=2))
   verify_onnx_parity(args.output_onnx, policy)
 
   if args.compile_target != "none":

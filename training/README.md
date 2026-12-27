@@ -56,7 +56,7 @@ DEV=QCOM:IR3 IMAGE=1 FLOAT16=1 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 \
   openpilot/selfdrive/modeld/models/driving_supercombo.onnx \
   openpilot/selfdrive/modeld/models/driving_tinygrad.safetensors --benchmark-runs 1
 ```
-Our pipeline updates **only** the `FLOAT16` initializers of the Scarab policy heads (`plan`, `action`, and `on_policy.residual_action`, **3,923,428 trainable parameters**) directly inside `driving_supercombo.onnx`. Because all 440 ONNX nodes, I/O shapes, Opset 20, and `output_slices` metadata remain 100% unchanged, tinygrad compilation for comma four is preserved without graph-surgery failures.
+Our pipeline updates **only** the `FLOAT16` initializers of the Scarab policy heads (`plan`, `action`, and `on_policy.residual_action`, **3,923,428 trainable parameters**) directly inside `driving_supercombo.onnx`. Those heads are initialized from the same shipped ONNX, never from random weights. Because all 440 ONNX nodes, I/O shapes, Opset 20, and `output_slices` metadata remain 100% unchanged, tinygrad compilation for comma four is preserved without graph-surgery failures.
 
 ### Community Open-Source Training References
 - [commaai/commavq](https://github.com/commaai/commavq) — Official MIT VQ-VAE driving token dataset & simulator baseline.
@@ -72,7 +72,7 @@ Our pipeline updates **only** the `FLOAT16` initializers of the Scarab policy he
 
 Instead of training from scratch, Heliora uses **Teacher → Student Distillation**:
 1. **Offline Teachers (RTX 3090 or rented A100/H100):** Large open-weight driving/VLA models run offline over public driving clips to produce trajectory, lane, and lead pseudo-labels (`training/distill/teachers.py`), resampled to openpilot's 33-point `T_IDXS` horizon.
-2. **On-Device Student (comma four):** Starts from comma's shipped Scarab weights (`driving_supercombo.onnx`) and distills teacher trajectories + ground-truth poses using `SafetyFirstLoss` (3× lateral safety weight, 2× under-braking penalty, plus an anti-forgetting anchor to stock Scarab).
+2. **On-Device Student (comma four):** Fine-tunes comma's shipped Scarab weights (`driving_supercombo.onnx`, MIT). Policy heads are loaded with `ScarabPolicyHeads.from_onnx`; the FastViT backbone stays frozen inside the stock ONNX feature extractor. Random / scratch initialization is rejected. Distillation uses open pretrained teachers (Alpamayo-R1-10B when a GPU fits, otherwise the Scarab+ground-truth consensus teacher) plus `SafetyFirstLoss` (3× lateral safety weight, 2× under-braking penalty, anti-forgetting anchor to stock Scarab). Default fine-tune LR is `1e-4`.
 
 | Model | Source / URL | Size / Arch | License | Fits RTX 3090 (24 GB)? | Recommended Role in Heliora |
 | --- | --- | --- | --- | --- | --- |
@@ -104,6 +104,10 @@ Instead of training from scratch, Heliora uses **Teacher → Student Distillatio
 | **OpenDV-YouTube** | [GitHub](https://github.com/OpenDriveLab/DriveAGI/tree/main/opendv) | URL list + language captions (25h OpenDV-mini) | Code Apache-2.0; **YouTube ToS** (raw video not redistributed) | **SKIP for deployed weights** (research-only via user-downloaded URLs under YouTube ToS) |
 
 ---
+
+## 3b. Multi-source public data
+
+`training/data/sources.yaml` plus `training/data/adapters/` load comma, NVIDIA, Waymo, nuScenes/nuPlan, Argoverse 2, Lyft, ONCE, BDD100K, KITTI/KITTI-360, Cityscapes, Mapillary, OpenDV-YouTube, and CARLA/MetaDrive into one frame/trajectory format. Default sampling keeps only `deploy_ok` sources for shipped weights, up-weights safety-critical and Middle-East/RHT highway clips, and streams/subsamples to fit a 3090. Smoke test: `python -m training.data.smoke_sources`. See `training/data/SOURCES.md`.
 
 ## 4. Pipeline Layout
 

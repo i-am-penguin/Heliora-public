@@ -17,6 +17,7 @@ with zero structural changes, guaranteeing 100% tinygrad / comma four QCOM:IR3 c
 from __future__ import annotations
 
 import base64
+import os
 from pathlib import Path
 import pickle
 import tempfile
@@ -31,6 +32,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from training.data.comma2k19 import IDX_N, PLAN_WIDTH, T_IDXS
+
+
+def os_cpu_count() -> int:
+  return int(os.cpu_count() or 4)
 
 
 PARAM_MAP: dict[str, str] = {
@@ -74,10 +79,16 @@ def get_output_slices(onnx_path: Path) -> dict[str, slice]:
 
 
 class ScarabPolicyHeads(nn.Module):
-  """Exact PyTorch replica of openpilot 1.0 Scarab plan + action + residual_action heads."""
+  """Exact PyTorch replica of openpilot 1.0 Scarab plan + action + residual_action heads.
 
-  def __init__(self) -> None:
+  Construction always starts from comma's shipped driving_supercombo.onnx weights.
+  Random / scratch initialization is rejected so fine-tunes stay on the public
+  pretrained policy.
+  """
+
+  def __init__(self, onnx_path: Path | str | None = None) -> None:
     super().__init__()
+    self.init_source: str | None = None
     self.plan_norm = nn.LayerNorm(512, eps=1e-5)
     self.plan_fc1 = nn.Linear(512, 1024, bias=False)
     self.plan_fc2 = nn.Linear(1024, 512, bias=False)
@@ -96,6 +107,12 @@ class ScarabPolicyHeads(nn.Module):
     self.res_fc1 = nn.Linear(512, 1024, bias=False)
     self.res_fc2 = nn.Linear(1024, 512, bias=False)
     self.res_out = nn.Linear(512, 2, bias=True)
+    if onnx_path is None:
+      raise RuntimeError(
+        "ScarabPolicyHeads cannot start from random weights. "
+        "Load comma stock weights with ScarabPolicyHeads.from_onnx(driving_supercombo.onnx)."
+      )
+    self.load_stock_onnx(Path(onnx_path))
 
   def forward(self, select_4: torch.Tensor, select_7: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     hp = self.plan_norm(select_4)
@@ -130,12 +147,16 @@ class ScarabPolicyHeads(nn.Module):
         n_train += p.numel()
     return n_train
 
-  @classmethod
-  def from_onnx(cls, onnx_path: Path) -> "ScarabPolicyHeads":
-    model = cls()
+  def load_stock_onnx(self, onnx_path: Path) -> None:
+    onnx_path = Path(onnx_path)
+    if not onnx_path.exists() or onnx_path.stat().st_size < 1_000_000:
+      raise FileNotFoundError(
+        f"Stock pretrained ONNX missing or still an LFS pointer: {onnx_path}. "
+        "Run: python3 lfs.py --exclude '*big_driving*,*dmonitoring*' pull"
+      )
     onnx_model = onnx.load(str(onnx_path))
     inits = {i.name: numpy_helper.to_array(i).astype(np.float32) for i in onnx_model.graph.initializer}
-    state = model.state_dict()
+    state = self.state_dict()
     for onnx_name, pt_name in PARAM_MAP.items():
       if onnx_name not in inits:
         raise KeyError(f"Expected initializer {onnx_name} missing from {onnx_path}")
@@ -143,8 +164,12 @@ class ScarabPolicyHeads(nn.Module):
       if tuple(state[pt_name].shape) != tuple(arr.shape):
         raise ValueError(f"Shape mismatch for {pt_name}: expected {tuple(state[pt_name].shape)}, got {arr.shape}")
       state[pt_name] = torch.from_numpy(arr.copy())
-    model.load_state_dict(state)
-    return model
+    self.load_state_dict(state)
+    self.init_source = str(onnx_path)
+
+  @classmethod
+  def from_onnx(cls, onnx_path: Path) -> "ScarabPolicyHeads":
+    return cls(onnx_path)
 
 
 def export_weights_to_onnx(
@@ -211,8 +236,11 @@ class FeatureExtractorONNX:
     providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if (use_cuda and "CUDAExecutionProvider" in avail) else ["CPUExecutionProvider"]
     opts = ort.SessionOptions()
     opts.log_severity_level = 3
+    opts.intra_op_num_threads = max(1, (os_cpu_count()))
+    opts.inter_op_num_threads = 1
     self.sess = ort.InferenceSession(self._tmp.name, sess_options=opts, providers=providers)
     self.provider = self.sess.get_providers()[0]
+    self.output_names = [o.name for o in self.sess.get_outputs()]
     self.reset_state()
 
   def close(self) -> None:
@@ -239,10 +267,13 @@ class FeatureExtractorONNX:
       "state_desire_q": self.state_desire_q,
       "state_feat_q": self.state_feat_q,
     }
-    outputs, next_img_q, next_des_q, next_feat_q, select_4, select_7 = self.sess.run(None, feed)
-    self.state_img_q = next_img_q
-    self.state_desire_q = next_des_q
-    self.state_feat_q = next_feat_q
+    named = dict(zip(self.output_names, self.sess.run(self.output_names, feed)))
+    outputs = named["outputs"]
+    self.state_img_q = named["next_state_img_q"]
+    self.state_desire_q = named["next_state_desire_q"]
+    self.state_feat_q = named["next_state_feat_q"]
+    select_4 = named["select_4"]
+    select_7 = named["select_7"]
     return {
       "outputs": outputs[0].astype(np.float32),
       "plan_raw": outputs[0, self.output_slices["plan"]].astype(np.float32),
@@ -335,8 +366,14 @@ class SafetyFirstLoss(nn.Module):
     parts = {
       "total": float(total.item()),
       "pos": float(loss_pos.item()),
+      "vel": float(loss_vel.item()),
+      "acc": float(loss_acc.item()),
+      "euler": float(loss_euler.item()),
+      "nll": float(loss_nll.item()),
       "act_lat": float(loss_act_lat.item()),
       "act_lon": float(loss_act_lon.item()),
+      "anchor_plan": float(loss_anchor_plan.item()),
+      "anchor_act": float(loss_anchor_act.item()),
       "anchor": float((loss_anchor_plan + loss_anchor_act).item()),
       "distill": loss_distill_val,
     }

@@ -80,7 +80,11 @@ if [ "$SMOKE" = "1" ]; then
   "$PY" -m training.data.download_sample --dest "$WORK/comma2k19_sample" || fail "sample download failed"
   DATA="$WORK/comma2k19_sample"
 else
-  if [ "$CHUNKS" = "all" ]; then LIST=$(seq 1 10); else LIST=$(seq 1 "$CHUNKS"); fi
+  if [ "$CHUNKS" = "all" ]; then
+    LIST=$(seq 1 10)
+  else
+    LIST=$(seq 1 "$CHUNKS")
+  fi
   for i in $LIST; do
     if done_stage "03_chunk_$i"; then echo "chunk $i already extracted"; continue; fi
     echo "--- chunk $i ---"
@@ -171,9 +175,12 @@ fi
 stage "[8/10] Export candidate ONNX and evaluate vs stock on held-out data"
 CAND="$RUN/candidate_supercombo.onnx"
 "$PY" -m training.export --checkpoint "$RUN/best_policy.pt" --output-onnx "$CAND" --tag "heliora-3090" || fail "export failed"
-CUDA_FLAG=""; "$PY" -c "import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)" && CUDA_FLAG="--cuda"
+CUDA_ARGS=()
+if "$PY" -c "import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)"; then
+  CUDA_ARGS=(--cuda)
+fi
 "$PY" -m training.evaluate --candidate-onnx "$CAND" --comma2k19-dir "$DATA" --max-frames "$MAX_FRAMES" \
-  --frame-stride "$STRIDE" --output-json "$RUN/eval_report.json" $CUDA_FLAG "${EXTRA_ARGS[@]}" || fail "evaluation failed"
+  --frame-stride "$STRIDE" --output-json "$RUN/eval_report.json" "${CUDA_ARGS[@]}" "${EXTRA_ARGS[@]}" || fail "evaluation failed"
 
 # ---------------------------------------------------------------- 9. safety gate
 stage "[9/10] Safety gate (held-out eval + sim suite no-regression vs master)"
