@@ -208,6 +208,9 @@ class LongitudinalPlanner:
         object_tracks = sm['helioraObjectTracks']
     except Exception:
       object_tracks = None
+    cs = sm['carState']
+    self.heliora_long_safety.das_aeb = bool(getattr(cs, "stockAeb", False))
+    self.heliora_long_safety.das_fcw = bool(getattr(cs, "stockFcw", False))
     safety = self.heliora_long_safety.apply_radar(
       v_ego, self.output_a_target, sm['radarState'], object_tracks=object_tracks,
     )
