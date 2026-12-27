@@ -1,5 +1,5 @@
 import numpy as np
-import pytest
+from openpilot.common.test import approx
 
 from openpilot.selfdrive.modeld.lateral_offset import (
   CAMERA_OFFSET_MAX,
@@ -39,10 +39,10 @@ DT = 0.05  # 20 Hz modeld
 class TestCameraOffset:
   def test_clamp_camera_offset(self):
     assert clamp_camera_offset(0.0) == 0.0
-    assert clamp_camera_offset(0.05) == pytest.approx(0.05)
-    assert clamp_camera_offset(-0.15) == pytest.approx(-0.15)
-    assert clamp_camera_offset(0.8) == pytest.approx(CAMERA_OFFSET_MAX)
-    assert clamp_camera_offset(-0.8) == pytest.approx(CAMERA_OFFSET_MIN)
+    assert clamp_camera_offset(0.05) == approx(0.05)
+    assert clamp_camera_offset(-0.15) == approx(-0.15)
+    assert clamp_camera_offset(0.8) == approx(CAMERA_OFFSET_MAX)
+    assert clamp_camera_offset(-0.8) == approx(CAMERA_OFFSET_MIN)
     assert clamp_camera_offset(None) == 0.0
     assert clamp_camera_offset(float("nan")) == 0.0
     assert clamp_camera_offset(float("inf")) == 0.0
@@ -57,9 +57,9 @@ class TestCameraOffset:
     # shear[0,1] = 0.04 / 1.22 = 0.032787, shear[0,2] = -0.04 / 1.22 * 604 = -19.8033
     eye = np.eye(3, dtype=np.float32)
     out = apply_camera_offset(eye, TEST_INTRINSICS, 1.22, 0.04)
-    assert out[0, 0] == pytest.approx(1.0)
-    assert out[0, 1] == pytest.approx(0.04 / 1.22, rel=1e-5)
-    assert out[0, 2] == pytest.approx(-(0.04 / 1.22) * 604.0, rel=1e-5)
+    assert out[0, 0] == approx(1.0)
+    assert out[0, 1] == approx(0.04 / 1.22, rel=1e-5)
+    assert out[0, 2] == approx(-(0.04 / 1.22) * 604.0, rel=1e-5)
     np.testing.assert_array_equal(out[1], [0.0, 1.0, 0.0])
     np.testing.assert_array_equal(out[2], [0.0, 0.0, 1.0])
 
@@ -67,14 +67,14 @@ class TestCameraOffset:
     eye = np.eye(3, dtype=np.float32)
     out = apply_camera_offset(eye, TEST_INTRINSICS, 0.0, 0.1)
     assert np.all(np.isfinite(out))
-    assert out[0, 1] == pytest.approx(0.1 / 0.5, rel=1e-5)
+    assert out[0, 1] == approx(0.1 / 0.5, rel=1e-5)
 
   def test_helper_smoothing_and_apply(self):
     helper = CameraOffsetHelper()
     helper.set_offset(0.10)
     for _ in range(150):
       helper.step()
-    assert helper.actual_offset == pytest.approx(0.10, abs=1e-4)
+    assert helper.actual_offset == approx(0.10, abs_tol=1e-4)
 
     base = np.eye(3, dtype=np.float32)
     m_main, m_extra = helper.apply(base, base, TEST_INTRINSICS, TEST_INTRINSICS, 1.22, extra_offset=-0.04)
@@ -106,7 +106,7 @@ class TestLateralBufferController:
       assert abs(off - prev) <= MAX_OFFSET_RATE * DT + 1e-9
       prev = off
     # Negative offset = shift car RIGHT away from left vehicle
-    assert ctrl.current_offset == pytest.approx(-MAX_BUFFER_OFFSET, abs=1e-6)
+    assert ctrl.current_offset == approx(-MAX_BUFFER_OFFSET, abs_tol=1e-6)
 
     # Smoothly return to center when clear
     for _ in range(80):
@@ -128,7 +128,7 @@ class TestLateralBufferController:
         lane_change_active=False, lanes=STANDARD_LANES, dt=DT,
       )
     # Positive offset = shift car LEFT away from right vehicle
-    assert ctrl.current_offset == pytest.approx(MAX_BUFFER_OFFSET, abs=1e-6)
+    assert ctrl.current_offset == approx(MAX_BUFFER_OFFSET, abs_tol=1e-6)
 
   def test_disabled_below_40_kph(self):
     ctrl = LateralBufferController()
@@ -156,7 +156,7 @@ class TestLateralBufferController:
         left_blindspot=True, right_blindspot=False,
         lane_change_active=False, lanes=STANDARD_LANES, dt=DT,
       )
-    assert ctrl.current_offset == pytest.approx(-MAX_BUFFER_OFFSET)
+    assert ctrl.current_offset == approx(-MAX_BUFFER_OFFSET)
 
     # Trigger lane change -> smoothly returns to 0
     prev = ctrl.current_offset
@@ -178,7 +178,7 @@ class TestLateralBufferController:
         left_blindspot=True, right_blindspot=False,
         lane_change_active=False, lanes=STANDARD_LANES, dt=DT,
       )
-    assert ctrl.current_offset == pytest.approx(-MAX_BUFFER_OFFSET)
+    assert ctrl.current_offset == approx(-MAX_BUFFER_OFFSET)
 
     # Second vehicle arrives on right -> ramps back to center
     for _ in range(80):
@@ -200,7 +200,7 @@ class TestLateralBufferController:
         lane_change_active=False, lanes=narrow, dt=DT,
       )
     expected = -(1.50 - MIN_OPPOSITE_LANE_CLEARANCE)
-    assert ctrl.current_offset == pytest.approx(expected, abs=1e-6)
+    assert ctrl.current_offset == approx(expected, abs_tol=1e-6)
 
     # Opposite lane line too close (1.30 m < 1.35 m) -> ramps to 0
     too_close = LaneGeometry(left_lane_y=-1.80, left_lane_prob=0.9, right_lane_y=1.30, right_lane_prob=0.9)
@@ -238,7 +238,7 @@ class TestLateralBufferController:
         left_blindspot=True, right_blindspot=False,
         lane_change_active=False, lanes=tight_edge, dt=DT,
       )
-    assert ctrl.current_offset == pytest.approx(-0.10, abs=1e-6)
+    assert ctrl.current_offset == approx(-0.10, abs_tol=1e-6)
 
   def test_resets_immediately_when_lat_inactive(self):
     ctrl = LateralBufferController()

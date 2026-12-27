@@ -70,7 +70,7 @@ Detected sim features on the merged tree: lateral buffer, CameraOffset, UAE, UAE
 | Suite | Result |
 |---|---|
 | `scons -j$(nproc)` | PASS |
-| Official unit tests (`tools/test_runner.py`, `openpilot/`) | **1153 passed, 50 skipped, 0 failed** |
+| Official unit tests (`tools/op.sh test`) | **1161 passed, 50 skipped, 0 failed** |
 | pytest `openpilot/selfdrive` | **733 passed, 33 skipped**, 1 collection error |
 | pytest params + cereal + UI + Heliora + multicam + sim_full | **456 passed** |
 | pytest Heliora / multicam / `test_sim_full.py` (after VIL fixes) | **65 passed** |
@@ -81,7 +81,9 @@ Detected sim features on the merged tree: lateral buffer, CameraOffset, UAE, UAE
 | cereal messaging tests | PASS (included in 376 passed cereal+params+UI run) |
 | UI build / import / `test_raylib_ui` | PASS (`RAYLIB_BACKEND=headless`) |
 
-The pytest selfdrive collection error is `openpilot/selfdrive/test/process_replay/test_processes.py::test_process` (`fixture 'cfg' not found`). That file is a standalone process-replay script; the official runner ignores it. Process replay itself was not run (needs comma CI routes / ref logs).
+The pytest selfdrive collection error is `openpilot/selfdrive/test/process_replay/test_processes.py::test_process` (`fixture 'cfg' not found`). That file is a standalone process-replay script; the official runner ignores it.
+
+Local process replay against comma refs (`8acf040`) succeeded after two replay-only fixes: `plannerd` ignores absent Heliora sockets when computing `valid`, and `calibrationd` keeps stock calibration output while `REPLAY=1` and does not require `deviceMotion` for message validity. On the car, `HelioraMountRobust` stays default on.
 
 First official unit-test run had 3 failures, all fixed:
 

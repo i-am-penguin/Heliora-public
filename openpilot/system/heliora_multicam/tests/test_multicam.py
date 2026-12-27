@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import numpy as np
-import pytest
+from openpilot.common.test import approx, raises
 
 from openpilot.selfdrive.modeld.lateral_offset import LaneGeometry, LateralBufferController
 from openpilot.system.heliora_multicam.calibration import MultiCamCalibrationBank
@@ -57,17 +57,17 @@ def test_frame_packet_roundtrip_and_crc_validation():
   # Corrupt payload byte -> CRC mismatch
   bad_payload = bytearray(raw)
   bad_payload[-1] ^= 0xFF
-  with pytest.raises(ProtocolError, match="payload CRC"):
+  with raises(ProtocolError, match="payload CRC"):
     decode_frame_packet(bytes(bad_payload))
 
   # Corrupt header byte -> header CRC mismatch
   bad_hdr = bytearray(raw)
   bad_hdr[8] ^= 0x01
-  with pytest.raises(ProtocolError, match="header CRC"):
+  with raises(ProtocolError, match="header CRC"):
     decode_frame_packet(bytes(bad_hdr))
 
   # Truncated packet
-  with pytest.raises(ProtocolError, match="Truncated"):
+  with raises(ProtocolError, match="Truncated"):
     decode_frame_packet(raw[:10])
 
 
@@ -107,7 +107,7 @@ def test_perception_packet_roundtrip_and_corruption():
 
   bad = bytearray(raw)
   bad[-2] ^= 0x55
-  with pytest.raises(ProtocolError, match="CRC"):
+  with raises(ProtocolError, match="CRC"):
     decode_perception_packet(bytes(bad))
 
 
@@ -152,7 +152,7 @@ def test_daemon_health_degraded_and_stale_timeout():
   )
   rx.feed_bytes(encode_frame_packet(pkt1))
   assert rx.stats[int(TeslaCameraId.REPEATER_LEFT)].status == CameraHealthStatus.DEGRADED
-  assert rx.stats[int(TeslaCameraId.REPEATER_LEFT)].p95_latency_ms == pytest.approx(120.0, abs=1.0)
+  assert rx.stats[int(TeslaCameraId.REPEATER_LEFT)].p95_latency_ms == approx(120.0, abs_tol=1.0)
 
   # Skip frame_id 2 -> dropped_frames == 1
   pkt3 = FramePacket(
@@ -191,8 +191,8 @@ def test_calibration_ground_pixel_roundtrip_and_online_refinement():
     assert uv is not None, f"Point should be in front of {cid.name}"
     xy_back = cal.pixel_to_ground(uv[0], uv[1])
     assert xy_back is not None
-    assert xy_back[0] == pytest.approx(target_xy[0], abs=1e-3)
-    assert xy_back[1] == pytest.approx(target_xy[1], abs=1e-3)
+    assert xy_back[0] == approx(target_xy[0], abs_tol=1e-3)
+    assert xy_back[1] == approx(target_xy[1], abs_tol=1e-3)
 
   # Online refinement stays bounded and rejects huge outliers
   rep_l = bank.get(TeslaCameraId.REPEATER_LEFT)
@@ -285,7 +285,7 @@ def test_fusion_distance_scaled_lateral_buffer_and_controller_integration():
   )
   out_far = eng.fuse(enabled=True, comma_lanes=lanes, can_left_bsm=True, can_right_bsm=False, perception=far_pkt, perception_age_ms=20.0)
   assert out_far.multicam_active
-  assert out_far.left_threat_scale == pytest.approx(0.0)
+  assert out_far.left_threat_scale == approx(0.0)
 
   # 2) Medium gap (1.5 m) -> ~0.5 threat -> ~0.125 m steady buffer shift
   med_pkt = PerceptionPacket(
@@ -294,7 +294,7 @@ def test_fusion_distance_scaled_lateral_buffer_and_controller_integration():
     vehicles=(SideVehicleTrack(1, "left", 1.5, 0.0, 0.0, 0.0, 0.9, int(TeslaCameraId.PILLAR_LEFT)),),
   )
   out_med = eng.fuse(enabled=True, comma_lanes=lanes, can_left_bsm=True, can_right_bsm=False, perception=med_pkt, perception_age_ms=20.0)
-  assert out_med.left_threat_scale == pytest.approx(0.5, abs=0.05)
+  assert out_med.left_threat_scale == approx(0.5, abs_tol=0.05)
 
   buf = LateralBufferController()
   for _ in range(80):
@@ -304,7 +304,7 @@ def test_fusion_distance_scaled_lateral_buffer_and_controller_integration():
       lanes=out_med.lanes, dt=0.05,
       left_threat_scale=out_med.left_threat_scale, right_threat_scale=out_med.right_threat_scale,
     )
-  assert val == pytest.approx(-0.125, abs=0.015)
+  assert val == approx(-0.125, abs_tol=0.015)
 
   # 3) Close encroaching car (0.8 m gap) -> full 1.0 threat -> -0.25 m shift
   close_pkt = PerceptionPacket(
@@ -313,7 +313,7 @@ def test_fusion_distance_scaled_lateral_buffer_and_controller_integration():
     vehicles=(SideVehicleTrack(1, "left", 0.8, 0.0, 0.0, 0.3, 0.95, int(TeslaCameraId.PILLAR_LEFT)),),
   )
   out_close = eng.fuse(enabled=True, comma_lanes=lanes, can_left_bsm=True, can_right_bsm=False, perception=close_pkt, perception_age_ms=20.0)
-  assert out_close.left_threat_scale == pytest.approx(1.0)
+  assert out_close.left_threat_scale == approx(1.0)
 
 
 def test_fusion_lane_center_rescue_and_disagreement_rejection():
@@ -333,7 +333,7 @@ def test_fusion_lane_center_rescue_and_disagreement_rejection():
   )
   out = eng.fuse(enabled=True, comma_lanes=tilted_comma, can_left_bsm=False, can_right_bsm=False, perception=pkt, perception_age_ms=15.0)
   # comma_center_y = +0.50, side_center_y = 0.0 -> correction_m = +0.50 (shifts car LEFT back to center)
-  assert out.lane_center_correction_m == pytest.approx(0.50, abs=0.02)
+  assert out.lane_center_correction_m == approx(0.50, abs_tol=0.02)
 
   # Single-side corrupted outlier (> 0.45 m disagreement without other repeater) is rejected
   eng2 = MultiCamFusionEngine(correction_smooth_alpha=1.0)
@@ -343,8 +343,8 @@ def test_fusion_lane_center_rescue_and_disagreement_rejection():
     lanes=SideLaneObservation(left_lane_y_m=-0.2, left_lane_conf=0.9, right_lane_y_m=None, right_lane_conf=0.0),
   )
   out_bad = eng2.fuse(enabled=True, comma_lanes=_nominal_lanes(), can_left_bsm=False, can_right_bsm=False, perception=bad_pkt, perception_age_ms=15.0)
-  assert out_bad.lanes.left_lane_y == pytest.approx(-1.825)
-  assert out_bad.lane_center_correction_m == pytest.approx(0.0)
+  assert out_bad.lanes.left_lane_y == approx(-1.825)
+  assert out_bad.lane_center_correction_m == approx(0.0)
 
 
 def test_fusion_lane_change_rear_ttc_gating():
@@ -369,3 +369,4 @@ def test_fusion_lane_change_rear_ttc_gating():
   )
   out_slow = eng.fuse(enabled=True, comma_lanes=lanes, can_left_bsm=False, can_right_bsm=False, perception=slow_rear, perception_age_ms=20.0)
   assert out_slow.left_lane_change_blocked is False
+

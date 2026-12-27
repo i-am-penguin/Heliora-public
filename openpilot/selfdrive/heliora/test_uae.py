@@ -1,7 +1,7 @@
 """Unit tests for Heliora UAE localization pure logic."""
-import pytest
 
 from opendbc.car import Bus
+from openpilot.common.test import approx
 
 from openpilot.selfdrive.heliora.uae import (
   AdvisoryDebounce,
@@ -23,16 +23,16 @@ from openpilot.selfdrive.heliora.uae import (
 
 
 class TestDecode:
-  @pytest.mark.parametrize("raw,expected", [(0, 0.0), (155, 0.0), (5, 5.0), (30, 30.0), (60, 60.0),
-                                            (100, 100.0), (120, 120.0), (140, 140.0), (150, 150.0)])
-  def test_kph(self, raw, expected):
-    assert decode_tesla_speed_limit(raw, True) == expected
+  def test_kph(self):
+    for raw, expected in [(0, 0.0), (155, 0.0), (5, 5.0), (30, 30.0), (60, 60.0),
+                          (100, 100.0), (120, 120.0), (140, 140.0), (150, 150.0)]:
+      assert decode_tesla_speed_limit(raw, True) == expected
 
   def test_unknown_units_assume_kph(self):
     assert decode_tesla_speed_limit(120, None) == 120.0
 
   def test_mph_units_convert(self):
-    assert decode_tesla_speed_limit(60, False) == pytest.approx(96.56064)
+    assert decode_tesla_speed_limit(60, False) == approx(96.56064)
 
   def test_invalid(self):
     assert decode_tesla_speed_limit(None, True) == 0.0
@@ -179,15 +179,14 @@ class TestTeslaCarStateCan:
     cs.update(parsers)
     return cs.speed_limit_kph
 
-  @pytest.mark.parametrize("fused,vision,units_kph,expected", [
-    (120, 0, True, 120.0),
-    (0, 80, True, 80.0),
-    (100, 110, True, 100.0),
-    (0, 0, True, 0.0),
-    (155, 155, True, 0.0),
-    (155, 40, True, 40.0),
-    (60, 60, False, 60 * 1.609344),
-  ])
-  def test_decode(self, fused, vision, units_kph, expected):
-    pytest.importorskip("opendbc.car.tesla.carstate")
-    assert self._run(fused, vision, units_kph) == pytest.approx(expected)
+  def test_decode(self):
+    for fused, vision, units_kph, expected in [
+      (120, 0, True, 120.0),
+      (0, 80, True, 80.0),
+      (100, 110, True, 100.0),
+      (0, 0, True, 0.0),
+      (155, 155, True, 0.0),
+      (155, 40, True, 40.0),
+      (60, 60, False, 60 * 1.609344),
+    ]:
+      assert self._run(fused, vision, units_kph) == approx(expected)

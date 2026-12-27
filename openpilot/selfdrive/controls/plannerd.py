@@ -27,7 +27,12 @@ def main():
       sm_socks.append('helioraMultiCamState')
   except Exception:
     SERVICE_LIST = {}
-  sm = messaging.SubMaster(sm_socks, poll='modelV2')
+  # Optional Heliora inputs are absent from stock process-replay logs.
+  optional_socks = [s for s in sm_socks if s.startswith('heliora')]
+  sm = messaging.SubMaster(sm_socks, poll='modelV2',
+                           ignore_alive=optional_socks,
+                           ignore_valid=optional_socks,
+                           ignore_avg_freq=optional_socks)
 
   while True:
     sm.update()

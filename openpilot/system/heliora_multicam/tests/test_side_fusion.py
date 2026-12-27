@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import numpy as np
-import pytest
+from openpilot.common.test import approx
 
 from openpilot.selfdrive.modeld.lateral_offset import LaneGeometry
 from openpilot.system.heliora_multicam.detector import decode_yolox, nms, postprocess, preprocess_bgr
@@ -114,7 +114,7 @@ def test_cutin_lead_never_relaxes_closer_stock_lead():
   stock = type("L", (), {"present": True, "dRel": 8.0})()
   assert merge_cutin_lead(stock, None, cut) is None
   injected = merge_cutin_lead(type("L", (), {"present": True, "dRel": 40.0})(), None, cut)
-  assert injected is not None and injected.dRel == pytest.approx(cut.d_rel_m)
+  assert injected is not None and injected.dRel == approx(cut.d_rel_m)
 
 
 def test_fusion_cutin_and_stock_fallback():
@@ -161,3 +161,4 @@ def test_runtime_uses_injected_detections_without_model():
   pkt = rt.process_images({}, now_s=2.0, detections=[det])
   assert len(pkt.vehicles) == 1
   assert pkt.vehicles[0].longitudinal_m < -5.0
+

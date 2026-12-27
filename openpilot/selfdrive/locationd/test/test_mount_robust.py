@@ -4,7 +4,7 @@ import sys
 import types
 
 import numpy as np
-import pytest
+from openpilot.common.test import approx
 
 
 def _install_host_stubs():
@@ -147,12 +147,12 @@ def test_envelope_shear_matches_lateral_offset():
 
 
 def test_camera_offset_extended_range():
-  assert CAMERA_OFFSET_MIN == pytest.approx(-0.5)
-  assert CAMERA_OFFSET_MAX == pytest.approx(0.5)
-  assert clamp_camera_offset(0.32) == pytest.approx(0.32)
-  assert clamp_camera_offset(-0.45) == pytest.approx(-0.45)
-  assert clamp_camera_offset(0.75) == pytest.approx(0.5)
-  assert clamp_camera_offset(-0.75) == pytest.approx(-0.5)
+  assert CAMERA_OFFSET_MIN == approx(-0.5)
+  assert CAMERA_OFFSET_MAX == approx(0.5)
+  assert clamp_camera_offset(0.32) == approx(0.32)
+  assert clamp_camera_offset(-0.45) == approx(-0.45)
+  assert clamp_camera_offset(0.75) == approx(0.5)
+  assert clamp_camera_offset(-0.75) == approx(-0.5)
 
 
 def test_extreme_tilt_is_calibrated_and_not_clipped():
@@ -232,3 +232,4 @@ def test_steering_safety_limits_untouched():
   # sanity: ISO lateral limits in drive_helpers unchanged by this branch
   from openpilot.selfdrive.controls.lib import drive_helpers as dh
   assert hasattr(dh, "clip_curvature")
+

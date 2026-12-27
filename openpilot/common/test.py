@@ -1,7 +1,9 @@
 import contextlib
 import gc
 import inspect
+import math
 import os
+import re
 import subprocess
 import unittest
 from collections.abc import Callable
@@ -158,6 +160,32 @@ class MonkeyPatch:
     patcher = mock.patch.object(target, name, value)
     patcher.start()
     self._add_cleanup(patcher.stop)
+
+
+class approx:
+  """Minimal stand-in for pytest.approx so tests run without pytest installed."""
+
+  def __init__(self, expected, rel=None, abs_tol=None):
+    self.expected = expected
+    self.rel = 1e-6 if rel is None else rel
+    self.abs_tol = 1e-12 if abs_tol is None else abs_tol
+
+  def __eq__(self, other):
+    try:
+      return math.isclose(float(other), float(self.expected), rel_tol=self.rel, abs_tol=self.abs_tol)
+    except (TypeError, ValueError):
+      return NotImplemented
+
+
+@contextlib.contextmanager
+def raises(exc_type, match=None):
+  try:
+    yield
+  except exc_type as err:
+    if match is not None and re.search(match, str(err)) is None:
+      raise AssertionError(f"{err!r} does not match {match!r}") from err
+  else:
+    raise AssertionError(f"{exc_type.__name__} was not raised")
 
 
 class SubTests:
