@@ -1,0 +1,130 @@
+name: Build Heliora aarch64 libparams_c
+
+on:
+  push:
+    branches: [integration]
+  workflow_dispatch:
+
+jobs:
+  build-aarch64-params:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout integration
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU (aarch64)
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Write verification script
+        run: |
+          cat > /tmp/verify_params.py << 'PYEOF'
+          import ctypes
+          import tempfile
+
+          lib = ctypes.CDLL("/src/openpilot/common/libparams_c.so")
+          lib.params_create.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+          lib.params_create.restype = ctypes.c_void_p
+          lib.params_destroy.argtypes = [ctypes.c_void_p]
+          lib.params_check_key.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+          lib.params_check_key.restype = ctypes.c_bool
+          lib.params_get_key_type.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+          lib.params_get_key_type.restype = ctypes.c_int
+
+          class ParamsBuffer(ctypes.Structure):
+            _fields_ = [("data", ctypes.c_void_p), ("size", ctypes.c_size_t)]
+
+          lib.params_get_default.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+          lib.params_get_default.restype = ParamsBuffer
+          lib.params_put.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_bool]
+          lib.params_put.restype = ctypes.c_int
+          lib.params_get.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_bool]
+          lib.params_get.restype = ParamsBuffer
+
+          with tempfile.TemporaryDirectory() as td:
+            path_b = td.encode()
+            h = lib.params_create(path_b, len(path_b))
+            assert h, "params_create failed"
+
+            expected = {
+              b"CameraOffset": (3, b"0.0"),
+              b"HelioraLateralBuffer": (1, b"0"),
+              b"HelioraUAE": (1, b"1"),
+              b"HelioraUAESpeedLimitKph": (2, b"0"),
+              b"HelioraUAESpeedLimitControl": (1, b"0"),
+              b"HelioraUAESpeedLimitOffsetKph": (2, b"0"),
+              b"HelioraUAECurveSlowdown": (1, b"0"),
+              b"IsMetric": (1, b"1"),
+            }
+            for key, (exp_type, exp_def) in expected.items():
+              assert lib.params_check_key(h, key), f"Missing key: {key}"
+              kt = lib.params_get_key_type(h, key)
+              assert kt == exp_type, f"{key}: type {kt} != {exp_type}"
+              buf = lib.params_get_default(h, key)
+              val = ctypes.string_at(buf.data, buf.size) if buf.data else None
+              assert val == exp_def, f"{key}: default {val!r} != {exp_def!r}"
+              print(f"OK {key.decode()}: type={kt} default={val.decode()!r}")
+
+            rc = lib.params_put(h, b"CameraOffset", b"0.05", 4, True)
+            assert rc == 0, f"put failed: {rc}"
+            buf = lib.params_get(h, b"CameraOffset", True)
+            assert ctypes.string_at(buf.data, buf.size) == b"0.05"
+            print("OK put/get round-trip for CameraOffset")
+            lib.params_destroy(h)
+          PYEOF
+          sed -i 's/^          //' /tmp/verify_params.py
+
+      - name: Build and verify aarch64 libparams_c.so in Ubuntu 24.04 arm64
+        run: |
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD:/src" -v "/tmp/verify_params.py:/tmp/verify_params.py:ro" -w /src \
+            ubuntu:24.04 bash -euxo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                clang g++ ca-certificates file binutils python3 python3-pip python3-venv
+
+              python3 -m venv /opt/venv
+              /opt/venv/bin/pip install --no-cache-dir comma-deps-json11 comma-deps-capnproto
+
+              JSON11_INC=$(/opt/venv/bin/python -c "import json11; print(json11.INCLUDE_DIR)")
+              JSON11_LIB=$(/opt/venv/bin/python -c "import json11; print(json11.LIB_DIR)")
+              CAPNP_INC=$(/opt/venv/bin/python -c "import capnproto; print(capnproto.INCLUDE_DIR)")
+              CAPNP_BIN="$(dirname "$CAPNP_INC")/bin"
+              export PATH="$CAPNP_BIN:$PATH"
+
+              mkdir -p openpilot/cereal/gen/cpp
+              capnpc --src-prefix=openpilot/cereal --src-prefix=opendbc_repo/opendbc/car --import-path=opendbc_repo/opendbc/car \
+                openpilot/cereal/log.capnp openpilot/cereal/deprecated.capnp openpilot/cereal/custom.capnp opendbc_repo/opendbc/car/car.capnp \
+                -o c++:openpilot/cereal/gen/cpp/
+
+              CXXFLAGS="-D__COMMA_HARDWARE__ -mcpu=cortex-a57 -g -fPIC -pipe -O2 -std=c++1z -Wunused -Werror -Wno-unknown-warning-option -Wno-inconsistent-missing-override -Wno-c99-designator -Wno-reorder-init-list -Wno-vla-cxx-extension -Iopenpilot -I. -Iopenpilot/cereal/gen/cpp -I$JSON11_INC -I$CAPNP_INC"
+
+              mkdir -p /tmp/build
+              for src in params.cc params_c.cc swaglog.cc util.cc ratekeeper.cc yuv.cc; do
+                clang++ $CXXFLAGS -c "openpilot/common/$src" -o "/tmp/build/${src%.cc}.o" &
+              done
+              wait
+
+              clang++ -shared -Wl,--as-needed -Wl,--no-undefined \
+                /tmp/build/params_c.o /tmp/build/params.o /tmp/build/swaglog.o \
+                /tmp/build/util.o /tmp/build/ratekeeper.o /tmp/build/yuv.o \
+                "$JSON11_LIB/libjson11.a" \
+                -o openpilot/common/libparams_c.so
+
+              echo "=== Architecture & ELF checks ==="
+              file openpilot/common/libparams_c.so
+              readelf -d openpilot/common/libparams_c.so | grep -E "NEEDED|SONAME|RPATH|RUNPATH" || true
+              readelf -V openpilot/common/libparams_c.so | grep -E "Name: GLIBC|Name: GLIBCXX|Name: CXXABI" | sort -u
+
+              echo "=== Native aarch64 runtime verification of Params & Heliora keys ==="
+              /opt/venv/bin/python /tmp/verify_params.py
+            '
+
+      - name: Upload aarch64 libparams_c.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: libparams_c-aarch64
+          path: openpilot/common/libparams_c.so
+          if-no-files-found: error

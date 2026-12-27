@@ -14,6 +14,7 @@ Private fork of [commaai/openpilot](https://github.com/commaai/openpilot) `maste
 5. Longitudinal safety overlay (`HelioraLongitudinalSafety`) — **integrated** (default OFF; toggleable in Driving settings or via `echo -n 1 > /data/params/d/HelioraLongitudinalSafety`). Reacts earlier to cutting-in vehicles and crossing pedestrians, escalates braking to the Tesla allowed floor (`-3.48 m/s^2`) when stopping distance or TTC is insufficient, and raises FCW. Panda safety limits and driver override are unchanged.
 6. UAE localisation — **integrated** (not yet tested on the car). Details below.
 7. Simulator plus fine-tuning of the driving model on an RTX 3090.
+8. Comma four installer and rollback: see `INSTALL.md`.
 
 
 ### UAE localisation (`feature/uae`)
