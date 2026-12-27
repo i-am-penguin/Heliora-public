@@ -143,4 +143,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ChestnutLoading", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION | CLEAR_ON_IGNITION_ON, BOOL}},
     {"ChestnutRetry", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},
     {"Version", {PERSISTENT, STRING}},
+
+    // Heliora lateral offset & buffer params (both default OFF / 0.0)
+    // CameraOffset ported from sunnypilot (PR #1614, MIT License)
+    {"CameraOffset", {PERSISTENT, FLOAT, "0.0"}},
+    {"HelioraLateralBuffer", {PERSISTENT, BOOL, "0"}},
 };

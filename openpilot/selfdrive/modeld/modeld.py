@@ -43,6 +43,13 @@ from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import chestnut_present, chestnut_compiled, load_model, wait_for_chestnut
+from openpilot.selfdrive.modeld.lateral_offset import (
+  CameraOffsetHelper,
+  DEFAULT_CAMERA_HEIGHT,
+  LANE_CHANGE_PROB_THRESHOLD,
+  LaneGeometry,
+  LateralBufferController,
+)
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
@@ -333,9 +340,19 @@ def main(demo=False):
   last_vipc_frame_id = 0
   run_count = 0
 
+  base_transform_main = np.zeros((3, 3), dtype=np.float32)
+  base_transform_extra = np.zeros((3, 3), dtype=np.float32)
   model_transform_main = np.zeros((3, 3), dtype=np.float32)
   model_transform_extra = np.zeros((3, 3), dtype=np.float32)
+  main_intrinsics: np.ndarray | None = None
+  extra_intrinsics: np.ndarray | None = None
+  camera_height = DEFAULT_CAMERA_HEIGHT
   extrinsics_calibration_seen = False
+  camera_offset_helper = CameraOffsetHelper()
+  lateral_buffer = LateralBufferController()
+  lateral_buffer_enabled = False
+  last_lanes = LaneGeometry()
+  last_lane_change_prob = 0.0
   buf_main, buf_extra = None, None
   meta_main = FrameMeta()
   meta_extra = FrameMeta()
@@ -390,17 +407,46 @@ def main(demo=False):
     desire = DH.desire
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
-    v_ego = max(sm["carState"].vEgo, 0.)
+    cs = sm["carState"]
+    v_ego = max(cs.vEgo, 0.)
     lat_delay = sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
+    if run_count % 60 == 0:
+      camera_offset_helper.set_offset(params.get("CameraOffset", return_default=True))
+      lateral_buffer_enabled = params.get_bool("HelioraLateralBuffer")
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
       main_intrinsics = dc.wide_road.intrinsics if main_wide_camera else dc.narrow_road.intrinsics
-      model_transform_main = get_warp_matrix(device_from_calib_euler, main_intrinsics, False).astype(np.float32)
+      base_transform_main = get_warp_matrix(device_from_calib_euler, main_intrinsics, False).astype(np.float32)
       has_wide_camera = use_extra_client or main_wide_camera
       extra_intrinsics = dc.wide_road.intrinsics if has_wide_camera else dc.narrow_road.intrinsics
-      model_transform_extra = get_warp_matrix(device_from_calib_euler, extra_intrinsics, True).astype(np.float32)
+      base_transform_extra = get_warp_matrix(device_from_calib_euler, extra_intrinsics, True).astype(np.float32)
+      calib_height = sm["extrinsicsCalibration"].height
+      camera_height = float(calib_height[0]) if len(calib_height) else DEFAULT_CAMERA_HEIGHT
       extrinsics_calibration_seen = True
+
+    if extrinsics_calibration_seen and main_intrinsics is not None and extra_intrinsics is not None:
+      camera_offset_helper.step()
+      lane_change_active = bool(
+        cs.leftBlinker or cs.rightBlinker or
+        DH.lane_change_state != log.LaneChangeState.off or
+        last_lane_change_prob > LANE_CHANGE_PROB_THRESHOLD
+      )
+      buf_offset = lateral_buffer.update(
+        enabled=lateral_buffer_enabled,
+        lat_active=sm['carControl'].latActive,
+        v_ego=v_ego,
+        left_blindspot=cs.leftBlindspot,
+        right_blindspot=cs.rightBlindspot,
+        lane_change_active=lane_change_active,
+        lanes=last_lanes,
+        dt=DT_MDL,
+      )
+      model_transform_main, model_transform_extra = camera_offset_helper.apply(
+        base_transform_main, base_transform_extra,
+        main_intrinsics, extra_intrinsics,
+        camera_height, extra_offset=buf_offset,
+      )
 
     traffic_convention = np.zeros(2)
     traffic_convention[int(is_rhd)] = 1
@@ -472,6 +518,19 @@ def main(demo=False):
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
+
+      last_lane_change_prob = float(lane_change_prob)
+      mv2 = modelv2_send.modelV2
+      last_lanes = LaneGeometry(
+        left_lane_y=float(mv2.laneLines[1].y[0]) if len(mv2.laneLines) > 2 and len(mv2.laneLines[1].y) else None,
+        left_lane_prob=float(mv2.laneLineProbs[1]) if len(mv2.laneLineProbs) > 2 else 0.0,
+        right_lane_y=float(mv2.laneLines[2].y[0]) if len(mv2.laneLines) > 2 and len(mv2.laneLines[2].y) else None,
+        right_lane_prob=float(mv2.laneLineProbs[2]) if len(mv2.laneLineProbs) > 2 else 0.0,
+        left_road_edge_y=float(mv2.roadEdges[0].y[0]) if len(mv2.roadEdges) > 1 and len(mv2.roadEdges[0].y) else None,
+        left_road_edge_std=float(mv2.roadEdgeStds[0]) if len(mv2.roadEdgeStds) > 1 else 1e6,
+        right_road_edge_y=float(mv2.roadEdges[1].y[0]) if len(mv2.roadEdges) > 1 and len(mv2.roadEdges[1].y) else None,
+        right_road_edge_std=float(mv2.roadEdgeStds[1]) if len(mv2.roadEdgeStds) > 1 else 1e6,
+      )
 
       fill_driving_model_data(drivingdata_send, modelv2_send)
       fill_pose_msg(posenet_send, model_output, meta_main.frame_id, vipc_dropped_frames, meta_main.timestamp_eof, extrinsics_calibration_seen)

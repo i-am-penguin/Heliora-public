@@ -24,6 +24,9 @@ class DrivingLayoutMici(NavScroller):
     ldw_toggle = BigParamControl("lane departure warnings", "IsLdwEnabled",
                                  description="Warn when you drift across a detected lane line.\n" +
                                              "Only above 31 mph (50 km/h), with no turn signal.")
+    lateral_buffer_toggle = BigParamControl("adjacent-vehicle buffer", "HelioraLateralBuffer",
+                                            description="Gently shift away (up to 0.25 m) from a vehicle in your blind spot.\n" +
+                                                        "Active above 40 km/h when the opposite lane line has safe clearance.")
     always_on_dm_toggle = BigParamControl("always-on driver monitor", "AlwaysOnDM", description="Monitor the driver even when openpilot is not engaged.")
     enable_openpilot = BigParamControl("enable openpilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description="Enable to use openpilot driver assistance.\n" +
@@ -34,12 +37,14 @@ class DrivingLayoutMici(NavScroller):
       self._initial_cruise_speed,
       always_on_dm_toggle,
       ldw_toggle,
+      lateral_buffer_toggle,
       enable_openpilot,
     ])
 
     # Toggle lists
     self._refresh_toggles = (
       ("IsLdwEnabled", ldw_toggle),
+      ("HelioraLateralBuffer", lateral_buffer_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )

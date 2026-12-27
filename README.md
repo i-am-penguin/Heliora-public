@@ -4,9 +4,11 @@ Private fork of [commaai/openpilot](https://github.com/commaai/openpilot) `maste
 
 **Roadmap**
 
-1. Car recognition fix — **done**. Adds the steering (EPS) firmware `TeMYG4_Main_0.0.0 (92),Y4OC003.11.2` of the 2026 Model Y to the Model Y fingerprint list, so the car is no longer detected as MOCK ([commaai/opendbc#4219](https://github.com/commaai/opendbc/pull/4219)).
-2. Lateral offset setting to compensate for a mount that is off-centre or rotated sideways.
-3. Adjacent-vehicle lateral buffer: gently move away from a vehicle that is too close in the next lane, using Tesla blind-spot signals, then return to lane centre.
+1. Car recognition fix — **done** (`master`). Adds the steering (EPS) firmware `TeMYG4_Main_0.0.0 (92),Y4OC003.11.2` of the 2026 Model Y to the Model Y fingerprint list, so the car is no longer detected as MOCK ([commaai/opendbc#4219](https://github.com/commaai/opendbc/pull/4219)).
+2. Camera lateral offset (`CameraOffset`) — **implemented on `feature/lateral-buffer`** (default `0.0` / OFF). Compensates for an off-centre mount via ground-plane image-transform shear in `modeld` (range `-0.3` to `+0.3` m), ported from [sunnypilot PR #1614](https://github.com/sunnypilot/sunnypilot/pull/1614) (MIT License).
+   - Positive value shifts the car left (toward the left lane line); negative value shifts right.
+   - Set over SSH: `echo -n 0.05 > /data/params/d/CameraOffset` (reset to `0.0` to disable).
+3. Adjacent-vehicle lateral buffer (`HelioraLateralBuffer`) — **implemented on `feature/lateral-buffer`** (default OFF; toggleable in Driving settings or via `echo -n 1 > /data/params/d/HelioraLateralBuffer`). Uses Tesla blind-spot CAN signals (`DAS_status.DAS_blindSpotRearLeft` / `DAS_blindSpotRearRight`) and `modelV2` lane-line/road-edge geometry to shift up to `0.25` m away from an adjacent vehicle, rate-limited to `≤ 0.10 m/s`, disabled below `40 km/h`, during lane changes, when both sides are occupied, or when the opposite lane line (`< 1.35 m`) or road edge (`< 1.45 m`) is close. No panda safety or steering torque/angle limits are modified.
 4. UAE localisation: speed limits from the car's CAN messages, UAE signs and road conventions.
 5. Simulator plus fine-tuning of the driving model on an RTX 3090.
 
