@@ -7,6 +7,7 @@ from openpilot.selfdrive.locationd.calibrationd import HEIGHT_INIT
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.mici.onroad import blend_colors
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
+from openpilot.selfdrive.modeld.lateral_offset import clamp_camera_offset
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer as BaseModelRenderer, CLIP_MARGIN, MAX_DRAW_DISTANCE, STOCK_PATH_GRADIENT
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.polygon import Gradient, draw_polygon
@@ -118,6 +119,11 @@ class ModelRenderer(BaseModelRenderer):
     self._clip_region = rl.Rectangle(
       rect.x - CLIP_MARGIN, rect.y - CLIP_MARGIN, rect.width + 2 * CLIP_MARGIN, rect.height + 2 * CLIP_MARGIN
     )
+
+    # Refresh CameraOffset every ~3s (60 fps)
+    if self._camera_offset_counter % 180 == 0:
+      self._camera_offset = clamp_camera_offset(ui_state.params.get("CameraOffset", return_default=True))
+    self._camera_offset_counter += 1
 
     # Update state
     extrinsics_calibration = sm['extrinsicsCalibration']

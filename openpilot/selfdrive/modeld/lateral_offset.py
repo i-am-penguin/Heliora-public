@@ -1,0 +1,235 @@
+"""
+Camera lateral offset and adjacent-vehicle lateral buffer helpers for modeld.
+
+CameraOffsetHelper is ported from sunnypilot (PR #1614, MIT License):
+  Copyright (c) 2021-, Haibin Wen, sunnypilot, and contributors.
+  Licensed under the MIT License (https://github.com/sunnypilot/sunnypilot).
+
+LateralBufferController biases the lateral target away from an adjacent vehicle
+detected by Tesla's blind-spot sensors (CarState.leftBlindspot / rightBlindspot)
+while staying strictly inside lane boundaries and rate-limiting all transitions.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+import numpy as np
+
+# Camera lateral offset (mount off-centre compensation)
+CAMERA_OFFSET_MIN = -0.3  # metres
+CAMERA_OFFSET_MAX = 0.3   # metres
+DEFAULT_CAMERA_HEIGHT = 1.22  # metres
+MIN_CAMERA_HEIGHT = 0.5   # metres (guard against corrupt calibration height)
+CAMERA_OFFSET_SMOOTH_ALPHA = 0.1  # matches sunnypilot's 0.9/0.1 filter
+
+# Adjacent-vehicle lateral buffer limits
+MAX_BUFFER_OFFSET = 0.25  # metres max shift away from adjacent vehicle
+MAX_OFFSET_RATE = 0.10    # metres/second max ramp-in and ramp-out rate
+MIN_SPEED_MS = 40.0 / 3.6  # ~11.111 m/s (40 km/h)
+MIN_LANE_PROB = 0.5        # minimum opposite lane-line confidence
+MAX_ROAD_EDGE_STD = 1.0    # road-edge std threshold to treat as confident
+MIN_OPPOSITE_LANE_CLEARANCE = 1.35       # m from car centre to opposite lane line
+MIN_OPPOSITE_ROAD_EDGE_CLEARANCE = 1.45  # m from car centre to opposite road edge
+LANE_CHANGE_PROB_THRESHOLD = 0.1         # disable when model predicts lane change
+
+
+def clamp_camera_offset(offset: float | None) -> float:
+  """Clamp CameraOffset param to [-0.3, +0.3] m, treating invalid values as 0.0."""
+  if offset is None:
+    return 0.0
+  try:
+    val = float(offset)
+  except (TypeError, ValueError):
+    return 0.0
+  if not math.isfinite(val):
+    return 0.0
+  return float(np.clip(val, CAMERA_OFFSET_MIN, CAMERA_OFFSET_MAX))
+
+
+def apply_camera_offset(model_transform: np.ndarray, intrinsics: np.ndarray,
+                        height: float, offset_m: float) -> np.ndarray:
+  """
+  Apply a horizontal ground-plane shear to a model warp matrix.
+
+  Sign convention (matching sunnypilot PR #1614):
+    - offset_m > 0: shears image right -> model shifts vehicle LEFT (toward left lane line)
+    - offset_m < 0: shears image left  -> model shifts vehicle RIGHT (toward right lane line)
+    - offset_m == 0: exact identity (returns transform unchanged)
+  """
+  if not math.isfinite(offset_m) or offset_m == 0.0:
+    return model_transform.astype(np.float32, copy=False)
+
+  h = float(height) if (height is not None and math.isfinite(height)) else DEFAULT_CAMERA_HEIGHT
+  h = max(h, MIN_CAMERA_HEIGHT)
+  cy = float(intrinsics[1, 2])
+
+  shear = np.eye(3, dtype=np.float32)
+  shear[0, 1] = np.float32(offset_m / h)
+  shear[0, 2] = np.float32(-(offset_m / h) * cy)
+  return (shear @ model_transform).astype(np.float32)
+
+
+class CameraOffsetHelper:
+  """
+  Smoothly applies the CameraOffset parameter (and optional dynamic lateral offset)
+  to modeld's main and extra camera warp matrices.
+
+  Ported from sunnypilot's CameraOffsetHelper (MIT License).
+  """
+
+  def __init__(self) -> None:
+    self.target_offset: float = 0.0
+    self.actual_offset: float = 0.0
+
+  def set_offset(self, offset: float | None) -> None:
+    self.target_offset = clamp_camera_offset(offset)
+
+  def step(self) -> float:
+    self.actual_offset = (1.0 - CAMERA_OFFSET_SMOOTH_ALPHA) * self.actual_offset + CAMERA_OFFSET_SMOOTH_ALPHA * self.target_offset
+    if abs(self.actual_offset - self.target_offset) < 1e-5:
+      self.actual_offset = self.target_offset
+    return self.actual_offset
+
+  def apply(self, base_transform_main: np.ndarray, base_transform_extra: np.ndarray,
+            intrinsics_main: np.ndarray, intrinsics_extra: np.ndarray,
+            height: float, extra_offset: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    total_offset = self.actual_offset + (extra_offset if math.isfinite(extra_offset) else 0.0)
+    if total_offset == 0.0:
+      return base_transform_main, base_transform_extra
+    tfm_main = apply_camera_offset(base_transform_main, intrinsics_main, height, total_offset)
+    tfm_extra = apply_camera_offset(base_transform_extra, intrinsics_extra, height, total_offset)
+    return tfm_main, tfm_extra
+
+
+@dataclass(frozen=True)
+class LaneGeometry:
+  """
+  Near-field (x=0) lane-line and road-edge measurements from modelV2.
+  Openpilot coordinate convention: y < 0 is LEFT, y > 0 is RIGHT.
+  """
+  left_lane_y: float | None = None
+  left_lane_prob: float = 0.0
+  right_lane_y: float | None = None
+  right_lane_prob: float = 0.0
+  left_road_edge_y: float | None = None
+  left_road_edge_std: float = 1e6
+  right_road_edge_y: float | None = None
+  right_road_edge_std: float = 1e6
+
+
+class LateralBufferController:
+  """
+  Computes a smooth, rate-limited lateral offset (in metres, same sign convention as
+  CameraOffset) to gently shift away from an adjacent vehicle in the blind spot.
+
+  Sign convention:
+    - Left blindspot occupied  -> negative offset (shifts car RIGHT, away from left vehicle)
+    - Right blindspot occupied -> positive offset (shifts car LEFT, away from right vehicle)
+  """
+
+  def __init__(self,
+               max_offset: float = MAX_BUFFER_OFFSET,
+               max_rate: float = MAX_OFFSET_RATE,
+               min_speed_ms: float = MIN_SPEED_MS,
+               min_lane_clearance: float = MIN_OPPOSITE_LANE_CLEARANCE,
+               min_road_edge_clearance: float = MIN_OPPOSITE_ROAD_EDGE_CLEARANCE,
+               min_lane_prob: float = MIN_LANE_PROB,
+               max_road_edge_std: float = MAX_ROAD_EDGE_STD) -> None:
+    self.max_offset = float(max_offset)
+    self.max_rate = float(max_rate)
+    self.min_speed_ms = float(min_speed_ms)
+    self.min_lane_clearance = float(min_lane_clearance)
+    self.min_road_edge_clearance = float(min_road_edge_clearance)
+    self.min_lane_prob = float(min_lane_prob)
+    self.max_road_edge_std = float(max_road_edge_std)
+    self.current_offset: float = 0.0
+    self.target_offset: float = 0.0
+
+  def reset(self) -> None:
+    self.current_offset = 0.0
+    self.target_offset = 0.0
+
+  def _compute_target(self,
+                      enabled: bool,
+                      v_ego: float,
+                      left_blindspot: bool,
+                      right_blindspot: bool,
+                      lane_change_active: bool,
+                      lanes: LaneGeometry) -> float:
+    if not enabled:
+      return 0.0
+    if not math.isfinite(v_ego) or v_ego < self.min_speed_ms:
+      return 0.0
+    if lane_change_active:
+      return 0.0
+    # Disabled when neither side or BOTH sides are occupied
+    if left_blindspot == right_blindspot:
+      return 0.0
+
+    if left_blindspot:
+      # Shift RIGHT -> negative offset; check RIGHT (opposite) lane line & road edge (y > 0)
+      desired_sign = -1.0
+      opp_lane_y = lanes.right_lane_y
+      opp_lane_prob = lanes.right_lane_prob
+      opp_edge_y = lanes.right_road_edge_y
+      opp_edge_std = lanes.right_road_edge_std
+      opp_lane_dist = opp_lane_y if opp_lane_y is not None else -1.0
+      opp_edge_dist = opp_edge_y if opp_edge_y is not None else -1.0
+    else:
+      # Shift LEFT -> positive offset; check LEFT (opposite) lane line & road edge (y < 0)
+      desired_sign = 1.0
+      opp_lane_y = lanes.left_lane_y
+      opp_lane_prob = lanes.left_lane_prob
+      opp_edge_y = lanes.left_road_edge_y
+      opp_edge_std = lanes.left_road_edge_std
+      opp_lane_dist = -opp_lane_y if opp_lane_y is not None else -1.0
+      opp_edge_dist = -opp_edge_y if opp_edge_y is not None else -1.0
+
+    # Require confident opposite lane line so we never shift across an unseen lane line
+    if opp_lane_y is None or not math.isfinite(opp_lane_dist) or opp_lane_prob < self.min_lane_prob:
+      return 0.0
+
+    # Note: because modeld's laneLines are in the currently-sheared frame,
+    # opp_lane_dist equals the distance from the un-buffered lane centre (minus any
+    # tracking error) to the opposite lane line, so subtracting min_lane_clearance
+    # gives the exact maximum safe offset magnitude without feedback oscillation.
+    max_mag = max(0.0, opp_lane_dist - self.min_lane_clearance)
+
+    # Also guard against a confident opposite road edge / barrier
+    if opp_edge_y is not None and math.isfinite(opp_edge_dist) and opp_edge_std < self.max_road_edge_std:
+      edge_mag = max(0.0, opp_edge_dist - self.min_road_edge_clearance)
+      max_mag = min(max_mag, edge_mag)
+
+    mag = min(self.max_offset, max_mag)
+    return desired_sign * mag
+
+  def update(self,
+             *,
+             enabled: bool,
+             lat_active: bool,
+             v_ego: float,
+             left_blindspot: bool,
+             right_blindspot: bool,
+             lane_change_active: bool,
+             lanes: LaneGeometry,
+             dt: float) -> float:
+    if not lat_active:
+      self.reset()
+      return 0.0
+
+    self.target_offset = self._compute_target(
+      enabled=enabled,
+      v_ego=v_ego,
+      left_blindspot=left_blindspot,
+      right_blindspot=right_blindspot,
+      lane_change_active=lane_change_active,
+      lanes=lanes,
+    )
+
+    dt_safe = max(0.0, float(dt)) if math.isfinite(dt) else 0.0
+    max_delta = self.max_rate * dt_safe
+    delta = float(np.clip(self.target_offset - self.current_offset, -max_delta, max_delta))
+    self.current_offset = float(np.clip(self.current_offset + delta, -self.max_offset, self.max_offset))
+    if self.target_offset == 0.0 and abs(self.current_offset) < 1e-6:
+      self.current_offset = 0.0
+    return self.current_offset
