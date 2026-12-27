@@ -25,6 +25,10 @@ DESCRIPTIONS = {
     "Receive alerts to steer back into the lane when your vehicle drifts over a detected lane line " +
     "without a turn signal activated while driving over 31 mph (50 km/h)."
   ),
+  "HelioraLateralBuffer": tr_noop(
+    "Gently shift laterally (up to 0.25 m) away from a vehicle detected in the adjacent blind spot " +
+    "above 40 km/h, staying inside lane lines and smoothly returning to centre when clear."
+  ),
   "AlwaysOnDM": tr_noop("Enable driver monitoring even when openpilot is not engaged."),
   'RecordFront': tr_noop("Upload data from the cabin camera and help improve the driver monitoring algorithm."),
   "IsMetric": tr_noop("Display speed in km/h instead of mph."),
@@ -54,6 +58,12 @@ class TogglesLayout(Widget):
       "IsLdwEnabled": (
         lambda: tr("Enable Lane Departure Warnings"),
         DESCRIPTIONS["IsLdwEnabled"],
+        "warning.png",
+        False,
+      ),
+      "HelioraLateralBuffer": (
+        lambda: tr("Adjacent-Vehicle Lateral Buffer"),
+        DESCRIPTIONS["HelioraLateralBuffer"],
         "warning.png",
         False,
       ),
