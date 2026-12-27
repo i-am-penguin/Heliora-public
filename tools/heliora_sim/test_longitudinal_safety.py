@@ -37,7 +37,7 @@ def test_pedestrian_and_cut_in_and_xosc_failures_are_resolved():
     "xosc_uae_highway_cut_in",
   ]
   for sid in ids:
-    result = run_controls_full_scenario(specs[sid], stack)
+    result = run_controls_full_scenario(specs[sid], stack, perception="perfect")
     assert result["status"] != "FAIL", f"{sid} still FAIL: {result['notes']}"
     assert result["min_gap_m"] is None or result["min_gap_m"] >= 0.0
 

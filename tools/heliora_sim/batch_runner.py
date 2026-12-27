@@ -19,8 +19,18 @@ import numpy as np
 
 SUITE_DIR = Path(__file__).resolve().parent
 REPO_ROOT_SUITE = SUITE_DIR.parent.parent
-if str(REPO_ROOT_SUITE) not in sys.path:
-  sys.path.append(str(REPO_ROOT_SUITE))
+_target = os.environ.get("HELIORA_TARGET_REPO")
+if _target:
+  for _p in (os.path.join(_target, "opendbc_repo"), _target):
+    if _p in sys.path:
+      sys.path.remove(_p)
+    sys.path.insert(0, _p)
+  import openpilot  # noqa: F401  # bind target-branch controls before simulator path
+  import opendbc  # noqa: F401
+_sim_root = os.environ.get("HELIORA_SIM_ROOT", str(REPO_ROOT_SUITE))
+if _sim_root in sys.path:
+  sys.path.remove(_sim_root)
+sys.path.insert(0, _sim_root)
 
 from tools.heliora_sim.branch_hooks import load_branch_stack
 from tools.heliora_sim.generator import FullScenarioSpec, generate_scenarios

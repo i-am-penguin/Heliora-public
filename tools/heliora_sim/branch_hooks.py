@@ -110,6 +110,8 @@ def load_branch_stack() -> BranchStack:
   import sys
   target = os.environ.get("HELIORA_TARGET_REPO")
   if target:
+    # Keep already-imported target-branch openpilot/opendbc. Only ensure the
+    # target roots stay ahead of the simulator checkout for any late imports.
     for p in (os.path.join(target, "opendbc_repo"), target):
       if p in sys.path:
         sys.path.remove(p)

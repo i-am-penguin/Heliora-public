@@ -347,7 +347,10 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
       perceived_v = seen.v_lead
       perceived_kind = seen.kind
       perceived_y = seen.y_rel
-      from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import is_physically_unstoppable
+      try:
+        from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import is_physically_unstoppable
+      except Exception:
+        is_physically_unstoppable = lambda *_a, **_k: False
       if (perceived_kind in ("pedestrian", "cyclist") and perceived_dist is not None
           and abs(perceived_y) >= 1.6
           and is_physically_unstoppable(ego.v, perceived_dist, perceived_v or 0.0)):

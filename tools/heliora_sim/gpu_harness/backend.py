@@ -27,8 +27,13 @@ from tools.heliora_sim.physics import (
   TeslaModelYPlant,
   compute_traffic_signals,
 )
-from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import is_physically_unstoppable
 from tools.heliora_sim.scenarios import _compute_idm_accel, _make_model_v2_msg
+
+try:
+  from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import is_physically_unstoppable
+except Exception:
+  def is_physically_unstoppable(*_args, **_kwargs) -> bool:
+    return False
 
 KPH_TO_MS = 1.0 / 3.6
 

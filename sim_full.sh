@@ -39,10 +39,11 @@ trap cleanup EXIT
 
 git -C "$REPO_ROOT" worktree add --detach --quiet "$WT_DIR" "$REF"
 
-# Simulator harness comes from this checkout so every branch is scored with the
-# same perception model. openpilot/opendbc controls still load from the target worktree.
+# openpilot/opendbc controls load from the target worktree. The batch runner
+# then prepends this checkout so every branch is scored with the same simulator.
 export HELIORA_TARGET_REPO="$WT_DIR"
-export PYTHONPATH="$REPO_ROOT:$WT_DIR:$WT_DIR/opendbc_repo"
+export HELIORA_SIM_ROOT="$REPO_ROOT"
+export PYTHONPATH="$WT_DIR:$WT_DIR/opendbc_repo:$REPO_ROOT"
 
 "$VENV_PY" "$REPO_ROOT/tools/heliora_sim/batch_runner.py" \
   --branch "$BRANCH" \

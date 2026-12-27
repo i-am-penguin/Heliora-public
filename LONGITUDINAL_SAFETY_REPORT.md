@@ -8,12 +8,16 @@ Date: 2026-12-27
 
 ## Summary
 
+Perfect-perception controls sim (original scoring):
+
 | Metric | `feature/lateral-buffer` | `feature/longitudinal-safety` | Delta |
 |---|---:|---:|---:|
 | PASS | 894 (87.6%) | 966 (94.7%) | +72 |
 | WARN | 57 | 30 | -27 |
 | FAIL | 69 | 24 | -45 |
 | Scenario regressions | — | **0** | 0 |
+
+Realistic-perception rescoring is in the next section. The perfect-perception pedestrian min gaps of 30–47 m were **not** achievable on the real car: stock openpilot never saw those pedestrians.
 
 The overlay is behind the `HelioraLongitudinalSafety` Param (default OFF). The simulator enables it when the module is present, matching the existing lateral-buffer sim path. Tesla panda / opendbc limits stay at **-3.48 .. +2.0 m/s²**. Driver override is unchanged.
 
@@ -26,6 +30,68 @@ Reproduce:
   sim_reports_full/feature__longitudinal-safety_report.json \
   --compare-out sim_reports_full/compare_lateral-buffer_vs_longitudinal-safety.md
 ```
+
+## Overlay input audit (real car vs first sim)
+
+| Hazard | First-sim overlay input | Exists on 2026 Model Y HW4 + openpilot? |
+|---|---|---|
+| Stalled / lead vehicle | `radarState.leadOne.dRel/vLead` | **Yes, as a vision lead.** This car has `radarUnavailable`; `radard` fills `leadOne`/`leadTwo` from `modelV2.leadsV3`. Supercombo leads are **vehicles only**. |
+| Cut-in | `radarState.leadTwo` + lateral closing, or sim `|d|` history | **Partly.** `leadTwo` is the model's secondary vehicle lead. There is no dedicated cut-in flag. Adjacent cars can appear as `leadTwo` before they enter the path, with model latency. |
+| Pedestrian / crossing object | Sim ground-truth actor pose, including roadside peds at 55–90 m | **No.** Supercombo does not output pedestrians. `radarState` has no pedestrian class. The first overlay therefore saw peds earlier than any real detector. |
+| Detector tracks | not used in the first sim | **Now added:** `helioraObjectTracks` from YOLOX-Nano on road + wide cameras. Fallback: if the message is absent or `available=false`, the overlay uses only `radarState` vehicle leads. |
+
+On-car overlay inputs after this hardening:
+
+1. `radarState.leadOne` / `leadTwo` — vehicle leads only
+2. `helioraObjectTracks.tracks[]` — `dRel`, `yRel`, `vLead`, `vLat`, `prob`, class (`pedestrian`/`cyclist`/`vehicle`), camera source
+3. `carState.vEgo`
+4. Params `HelioraLongitudinalSafety` and `HelioraObjectDetector` (both default OFF)
+
+## Perfect vs realistic perception
+
+Realistic model (`--perception realistic`, now the sim default):
+
+- Vehicle range ~110 m day / 72 m night / 58 m haze
+- Pedestrian range ~52 m day / 32 m night / 28 m haze
+- 100–300 ms latency, range-dependent position/velocity noise
+- Missed detections and rare false-positive pedestrians
+- Pedestrians invisible until they emerge from the roadside and start crossing
+
+| Suite | Perception | Baseline PASS/WARN/FAIL | Candidate PASS/WARN/FAIL | Candidate regressions vs that baseline |
+|---|---|---|---|---|
+| 1,020 seeds | Perfect | 894 / 57 / 69 | 966 / 30 / 24 | 0 |
+| 1,020 seeds | Realistic | 850 / 55 / 115 | 931 / 42 / 47 | **0** |
+
+| Family | Perfect candidate | Realistic baseline | Realistic candidate |
+|---|---|---|---|
+| Pedestrians | 83 / 0 / 0 | 0 / 7 / 76 | 51 / 11 / 21 |
+| Cut-ins | 83 / 0 / 0 | 54 / 17 / 12 | 83 / 0 / 0 |
+| Stalled / lead braking | 80 / 0 / 3 | 79 / 1 / 3 | 79 / 1 / 3 |
+| OpenSCENARIO | 3 / 0 / 0 | 0 / 0 / 3 | 1 / 0 / 2 |
+
+The perfect-perception 83/83 pedestrian result is an upper bound. With occlusion until emerge, many urban crossings are first seen inside the Tesla stopping envelope. Those remaining realistic pedestrian FAILs are detection-timing limits, not a license to raise panda accel.
+
+## On-device detector
+
+- Model: Megvii YOLOX-Nano ONNX, **Apache-2.0**, 0.91 M params, 416×416, COCO person/bicycle/car/motorcycle/bus/truck
+- Not used: Ultralytics YOLO (AGPL-3.0)
+- Daemon: `heliora_detectord` on road and wide cameras, 10 Hz alternating
+- Range/bearing: flat-ground pinhole from box footpoint, camera height and pitch
+- Message: `helioraObjectTracks` on `CustomReserved1` / `@108`
+- Side-camera compatibility: `cloud/side-fusion` is not on the remote yet. `feature/multicam` and `cloud/camera-tap` already occupy `CustomReserved0` / `@107` as `HelioraMultiCamState`. Side fusion should publish the same `HelioraObjectTracks` schema and set `sourceCamera` to `leftRepeater` / `rightRepeater` / `leftPillar` / `rightPillar` / `rear`
+- Fallback: missing model, missing onnxruntime, missing frames, or Params off → `available=false`; overlay uses stock vehicle leads only
+
+### comma four compute budget
+
+Measured YOLOX-Nano CPU on this x86 VM: **~76 ms/frame**. comma four (`mici`) should run the same ONNX on the Adreno GPU / HTP faster than that CPU number.
+
+| Item | Budget |
+|---|---|
+| `modeld` supercombo | 20 Hz, already the main vision load |
+| Detector | 10 Hz, one camera per tick (road/wide alternate) |
+| Target | ≤ 35 ms GPU / ≤ 80 ms CPU so detector ≤ ~0.4–0.8 core-equivalent |
+| Memory | 3.5 MB weights + ~20 MB runtime activations |
+| Fit next to modeld | Yes at 10 Hz; do not run both cameras at 20 Hz on CPU |
 
 ## Failure-family before / after
 
@@ -184,7 +250,13 @@ Panda safety (`TESLA_LONG_LIMITS` min_accel = 288 → -3.48 m/s²), `CarControll
 
 4. **On-car default remains OFF.** Enabling the Param is required before the overlay changes stock openpilot behaviour. The simulator turns it on automatically when the module is present so this branch can be scored.
 
-5. **Controls-backend fidelity.** The 1,020-scenario run uses the 100 Hz Tesla plant, real opendbc Tesla controller / LongControl, and synthetic perception. It does not run `modeld` vision. Cut-in / pedestrian lead timing on the car still depends on `modelV2` / `radarState` quality, especially on HW4 vision-only Model Y.
+5. **Realistic pedestrian remainder.** Under realistic perception the candidate still has 21 urban pedestrian FAILs plus the night OpenSCENARIO pedestrian. First detection is often after emerge, inside the -3.48 m/s² stopping distance. Improving this needs better night/haze recall or earlier emerge, not weaker panda limits.
+
+6. **OpenSCENARIO sand-haze stall** (`xosc_uae_sand_stalled`) fails under realistic haze range/latency even though it passed perfect perception. Same Tesla stopping-cap issue as the three high-speed stalled cases, made worse by haze.
+
+7. **Detector runtime on device.** The daemon falls back cleanly without onnxruntime. A comma four image needs onnxruntime (or a later tinygrad/SNPE build of the same Apache weights) for live detections.
+
+8. **Bulky sim artifacts** are gitignored (`sim_reports/`, `sim_reports_full/*.json|html|jsonl`). Numbers live in this report.
 
 ## Safety statement
 
