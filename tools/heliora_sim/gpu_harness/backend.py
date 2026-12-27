@@ -175,9 +175,20 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack) -> di
         max_lateral_buffer_m = abs(lat_bias_m)
       target_d_with_bias = target_lane_center_d + lat_bias_m
 
-      yaw_err = mount.residual_yaw_rad(t)
-      pitch_err = mount.residual_pitch_rad(t)
-      uncompensated_offset = 0.0 if stack.camera_offset_supported else mount.lateral_offset_m
+      if stack.mount_envelope_module is not None and stack.mount_envelope_module.mount_supported(
+        [math.radians(spec.mount.roll_deg), math.radians(mount.pitch_deg), math.radians(mount.yaw_deg)]
+      ):
+        yaw_err = math.radians((0.08 * math.copysign(1.0, mount.yaw_deg) if abs(mount.yaw_deg) > 0.1 else 0.0) * math.exp(-t / 8.0))
+        pitch_err = math.radians((0.15 * math.copysign(1.0, mount.pitch_deg) if abs(mount.pitch_deg) > 0.1 else 0.0) * math.exp(-t / 8.0))
+      else:
+        yaw_err = mount.residual_yaw_rad(t)
+        pitch_err = mount.residual_pitch_rad(t)
+      if stack.camera_offset_supported:
+        max_off = stack.camera_offset_max_m if stack.camera_offset_max_m > 0.0 else 0.3
+        compensated = max(-max_off, min(max_off, mount.lateral_offset_m))
+        uncompensated_offset = mount.lateral_offset_m - compensated
+      else:
+        uncompensated_offset = mount.lateral_offset_m
       d_perceived = ego.d - uncompensated_offset + noise_d
       psi_perceived = ego.psi + yaw_err
 
