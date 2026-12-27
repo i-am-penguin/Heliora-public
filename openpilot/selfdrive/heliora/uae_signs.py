@@ -166,6 +166,8 @@ class FusedSpeedLimit:
   school_zone_detected: bool = False
   no_overtaking_detected: bool = False
   roundabout_ahead_detected: bool = False
+  give_way_detected: bool = False
+  stop_detected: bool = False
 
 
 def letterbox_image(img_hwc: np.ndarray, target_size: int = 640) -> tuple[np.ndarray, float, tuple[int, int]]:
@@ -232,16 +234,24 @@ class UAESignDetector:
     input_size: int = 416,
     conf_threshold: float = 0.50,
     iou_threshold: float = 0.45,
+    digit_model_path: str | Path | None = None,
+    digit_conf_threshold: float = 0.55,
   ):
     self.model_path = Path(model_path) if model_path is not None else None
     self.input_size = int(input_size)
     self.conf_threshold = float(conf_threshold)
     self.iou_threshold = float(iou_threshold)
+    self.digit_model_path = Path(digit_model_path) if digit_model_path is not None else None
+    self.digit_conf_threshold = float(digit_conf_threshold)
     self._session = None
     self._input_name: str | None = None
+    self._digit_session = None
+    self._digit_input_name: str | None = None
 
     if self.model_path is not None and self.model_path.exists():
       self._load_session()
+    if self.digit_model_path is not None and self.digit_model_path.exists():
+      self._load_digit_session()
 
   @property
   def ready(self) -> bool:
@@ -260,6 +270,19 @@ class UAESignDetector:
       self._session = None
       self._input_name = None
 
+  def _load_digit_session(self) -> None:
+    try:
+      import onnxruntime as ort  # type: ignore
+      providers = [p for p in ("QNNExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider")
+                   if p in ort.get_available_providers()]
+      if not providers:
+        providers = ["CPUExecutionProvider"]
+      self._digit_session = ort.InferenceSession(str(self.digit_model_path), providers=providers)
+      self._digit_input_name = self._digit_session.get_inputs()[0].name
+    except Exception:
+      self._digit_session = None
+      self._digit_input_name = None
+
   def detect(self, frame_rgb: np.ndarray, timestamp_s: float, source_camera: str = "roadCameraState") -> list[SignDetection]:
     """Run ONNX inference on an HxWx3 RGB frame. Returns empty list if model not loaded."""
     if self._session is None or self._input_name is None:
@@ -267,7 +290,8 @@ class UAESignDetector:
     chw, scale, (pad_x, pad_y) = letterbox_image(frame_rgb, self.input_size)
     inp = np.expand_dims(chw, axis=0)
     outputs = self._session.run(None, {self._input_name: inp})
-    return self._decode_outputs(outputs, timestamp_s, scale, pad_x, pad_y, source_camera)
+    detections = self._decode_outputs(outputs, timestamp_s, scale, pad_x, pad_y, source_camera)
+    return self._refine_speed_digits(frame_rgb, detections)
 
   def _decode_outputs(
     self,
@@ -352,6 +376,57 @@ class UAESignDetector:
       ))
     return results
 
+  def _refine_speed_digits(self, frame_rgb: np.ndarray, detections: list[SignDetection]) -> list[SignDetection]:
+    """Replace a static speed-limit class with the crop digit classifier when it is confident."""
+    if self._digit_session is None or self._digit_input_name is None or not detections:
+      return detections
+    speeds = (30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 160)
+    speed_to_sign = {
+      30: UAESignClass.SPEED_30, 40: UAESignClass.SPEED_40, 50: UAESignClass.SPEED_50,
+      60: UAESignClass.SPEED_60, 70: UAESignClass.SPEED_70, 80: UAESignClass.SPEED_80,
+      90: UAESignClass.SPEED_90, 100: UAESignClass.SPEED_100, 110: UAESignClass.SPEED_110,
+      120: UAESignClass.SPEED_120, 130: UAESignClass.SPEED_130, 140: UAESignClass.SPEED_140,
+      160: UAESignClass.SPEED_160,
+    }
+    h, w = frame_rgb.shape[:2]
+    refined: list[SignDetection] = []
+    for det in detections:
+      if det.sign_class not in SIGN_SPEED_MAP_KPH or det.sign_class in VMS_CLASSES or det.is_vms:
+        refined.append(det)
+        continue
+      x1, y1, x2, y2 = det.bbox_xyxy
+      pad = 0.08 * max(x2 - x1, y2 - y1, 1.0)
+      xa, ya = max(0, int(x1 - pad)), max(0, int(y1 - pad))
+      xb, yb = min(w, int(x2 + pad)), min(h, int(y2 + pad))
+      if xb - xa < 8 or yb - ya < 8:
+        refined.append(det)
+        continue
+      crop = frame_rgb[ya:yb, xa:xb]
+      ys = np.linspace(0, crop.shape[0] - 1, 64).astype(np.int32)
+      xs = np.linspace(0, crop.shape[1] - 1, 64).astype(np.int32)
+      resized = crop[ys][:, xs].astype(np.float32) / 255.0
+      inp = np.transpose(resized, (2, 0, 1))[None, ...]
+      logits = np.asarray(self._digit_session.run(None, {self._digit_input_name: inp})[0])[0]
+      logits = logits - np.max(logits)
+      probs = np.exp(logits) / np.sum(np.exp(logits))
+      idx = int(np.argmax(probs))
+      conf = float(probs[idx])
+      if conf < self.digit_conf_threshold or idx >= len(speeds):
+        refined.append(det)
+        continue
+      sign = speed_to_sign[speeds[idx]]
+      refined.append(SignDetection(
+        sign_class=sign,
+        confidence=max(det.confidence, conf),
+        timestamp_s=det.timestamp_s,
+        bbox_xyxy=det.bbox_xyxy,
+        speed_kph=float(speeds[idx]),
+        is_vms=False,
+        is_fog=False,
+        source_camera=det.source_camera,
+      ))
+    return refined
+
 
 @dataclass
 class _ConfirmedSignState:
@@ -364,23 +439,24 @@ class _ConfirmedSignState:
 
 class SpeedLimitFusion:
   """
-  Fuses Tesla CAN speed limit (DAS_status 0x39B), camera-detected UAE signs (including VMS/fog gantries),
-  and optional OpenStreetMap/rule-engine speed limit.
+  Fuses Tesla CAN speed limit (DAS_fusedSpeedLimit / DAS_visionOnlySpeedLimit, published as
+  HelioraUAESpeedLimitKph), camera-detected UAE signs, and optional OpenStreetMap limits.
 
-  Safety-first fusion policy:
-    1. Filter camera detections by minimum confidence (>= 0.55) and bbox legibility (>= 16 px).
-    2. Require multi-frame confirmation (2 frames within 2.0 s) OR single high-confidence (>= 0.85) detection.
-    3. Fog/VMS gantry override: confirmed VMS/fog 80 km/h sign overrides higher static CAN/map limits
-       and holds for vms_hold_s (default 120 s) unless superseded by another VMS sign.
-    4. When multiple fresh sources (CAN, camera, map) agree on validity, pick the LOWER (safer) speed limit.
-    5. Static camera sign decays after static_hold_s (default 45 s) or if CAN rises by >= 20 km/h after
-       can_release_s (default 10 s) with no recent lower camera sign, preventing sticky old limits.
+  Fusion policy:
+    1. Tesla CAN is the primary speed limit whenever it is valid.
+    2. The camera confirms CAN when a high-confidence speed sign agrees with it.
+    3. The camera overrides CAN only after a high-confidence detection (>= 0.85), including
+       fog/VMS 80 km/h gantries that Tesla does not expose as a separate class.
+    4. Map fills in only when CAN is missing.
+    5. Context signs Tesla does not expose (no overtaking, roundabout, school zone, give way, stop)
+       are reported separately and do not change the speed limit by themselves.
   """
 
   def __init__(
     self,
     min_confidence: float = 0.55,
     high_confidence_single_frame: float = 0.85,
+    override_confidence: float = 0.85,
     min_bbox_height_px: float = 16.0,
     confirm_frames: int = 2,
     confirm_window_s: float = 2.0,
@@ -391,6 +467,7 @@ class SpeedLimitFusion:
   ):
     self.min_confidence = min_confidence
     self.high_confidence_single_frame = high_confidence_single_frame
+    self.override_confidence = override_confidence
     self.min_bbox_height_px = min_bbox_height_px
     self.confirm_frames = confirm_frames
     self.confirm_window_s = confirm_window_s
@@ -429,6 +506,10 @@ class SpeedLimitFusion:
         self._context_timestamps["no_overtaking"] = t
       elif det.sign_class == UAESignClass.ROUNDABOUT_AHEAD:
         self._context_timestamps["roundabout_ahead"] = t
+      elif det.sign_class == UAESignClass.GIVE_WAY:
+        self._context_timestamps["give_way"] = t
+      elif det.sign_class == UAESignClass.STOP:
+        self._context_timestamps["stop"] = t
 
       speed = det.resolved_speed_kph()
       if speed <= 0.0:
@@ -497,38 +578,31 @@ class SpeedLimitFusion:
     if can_lim > 0.0:
       self._last_can_limit_kph = can_lim
 
-    # Determine fused limit (safety-first: pick lowest valid limit; VMS/fog takes explicit priority label)
-    candidates: list[tuple[float, str, float]] = []
-    if cam_lim > 0.0:
-      src = "camera_vms_fog" if fog_active else ("camera_vms" if vms_active else "camera")
-      candidates.append((cam_lim, src, cam_conf))
+    # CAN is primary. Camera may confirm it, or override it only at high confidence.
     if can_lim > 0.0:
-      candidates.append((can_lim, "can", 0.90))
-    if map_lim > 0.0:
-      candidates.append((map_lim, "map", 0.75))
-
-    if not candidates:
-      final_lim, final_src, final_conf = 0.0, "none", 0.0
-    else:
-      min_lim = min(c[0] for c in candidates)
-      # If VMS/fog is active and sets the minimum, report it explicitly
-      if cam_lim > 0.0 and cam_lim <= min_lim + 1e-6 and (fog_active or vms_active):
+      # Override only downward: a high-confidence camera limit below CAN is the safer posted value.
+      if cam_lim > 0.0 and cam_conf >= self.override_confidence and cam_lim + 1.0 < can_lim:
         final_lim = cam_lim
-        final_src = "camera_vms_fog" if fog_active else "camera_vms"
+        final_src = "camera_vms_fog" if fog_active else ("camera_vms" if vms_active else "camera_override")
         final_conf = cam_conf
-      elif len(candidates) > 1 and can_lim > 0.0 and cam_lim > 0.0:
-        final_lim = min_lim
-        final_src = "fused_min"
-        final_conf = max(cam_conf, 0.90) if abs(can_lim - cam_lim) < 1e-3 else (
-          cam_conf if cam_lim <= can_lim else 0.90
-        )
+      elif cam_lim > 0.0 and abs(cam_lim - can_lim) < 1.0:
+        final_lim, final_src, final_conf = can_lim, "can_confirmed", max(cam_conf, 0.90)
       else:
-        winner = min(candidates, key=lambda c: c[0])
-        final_lim, final_src, final_conf = winner
+        final_lim, final_src, final_conf = can_lim, "can", 0.90
+    elif cam_lim > 0.0:
+      final_lim = cam_lim
+      final_src = "camera_vms_fog" if fog_active else ("camera_vms" if vms_active else "camera")
+      final_conf = cam_conf
+    elif map_lim > 0.0:
+      final_lim, final_src, final_conf = map_lim, "map", 0.75
+    else:
+      final_lim, final_src, final_conf = 0.0, "none", 0.0
 
     school_det = (t - self._context_timestamps.get("school_zone", -1e9)) <= self.context_hold_s
     no_overtake_det = (t - self._context_timestamps.get("no_overtaking", -1e9)) <= self.context_hold_s
     rb_det = (t - self._context_timestamps.get("roundabout_ahead", -1e9)) <= self.context_hold_s
+    give_way_det = (t - self._context_timestamps.get("give_way", -1e9)) <= self.context_hold_s
+    stop_det = (t - self._context_timestamps.get("stop", -1e9)) <= self.context_hold_s
 
     return FusedSpeedLimit(
       limit_kph=final_lim,
@@ -542,4 +616,6 @@ class SpeedLimitFusion:
       school_zone_detected=school_det,
       no_overtaking_detected=no_overtake_det,
       roundabout_ahead_detected=rb_det,
+      give_way_detected=give_way_det,
+      stop_detected=stop_det,
     )

@@ -182,11 +182,14 @@ def main() -> None:
   ap.add_argument("--neg-dir", type=Path, default=None)
   ap.add_argument("--real-dir", type=Path, default=None)
   ap.add_argument("--real-labels", type=Path, default=None)
-  ap.add_argument("--img-size", type=int, default=320)
+  ap.add_argument("--img-size", type=int, default=416)
+  ap.add_argument("--digit-model", type=Path, default=None)
   ap.add_argument("--out", type=Path, default=None)
   args = ap.parse_args()
 
-  det = UAESignDetector(model_path=args.model, input_size=args.img_size, conf_threshold=0.25)
+  det = UAESignDetector(
+    model_path=args.model, input_size=args.img_size, conf_threshold=0.25, digit_model_path=args.digit_model,
+  )
   report = {
     "model": str(args.model),
     "ready": det.ready,

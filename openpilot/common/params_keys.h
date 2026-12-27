@@ -166,6 +166,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraUAESchoolZoneControl", {PERSISTENT, BOOL, "0"}},       // speed control: opt-in school zone cap (30 km/h Dubai from 1 Mar 2027)
     {"HelioraUAERoundaboutYield", {PERSISTENT, BOOL, "0"}},         // speed control: opt-in roundabout approach slowdown & Art. 6 left-priority yield
     {"HelioraUAEFusedLimitKph", {CLEAR_ON_MANAGER_START, INT, "0"}}, // runtime fused CAN+camera+map limit (0 = unknown)
+    {"HelioraUAESignContext", {CLEAR_ON_MANAGER_START, STRING, ""}}, // runtime camera context signs Tesla CAN does not expose
     {"HelioraUAEEmirate", {CLEAR_ON_MANAGER_START, STRING, ""}},    // runtime GPS emirate code
     {"HelioraUAEActiveAdvisory", {CLEAR_ON_MANAGER_START, STRING, ""}}, // runtime HUD advisory banner
 

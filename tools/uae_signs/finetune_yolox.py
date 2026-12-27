@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Fine-tune Megvii YOLOX-Nano from official COCO weights (Apache-2.0).
+"""Fine-tune Megvii YOLOX from official COCO weights (Apache-2.0).
 
-This script never trains from scratch. It loads:
-  https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.pth
-  SHA-256 cd28f55fbbc1829f99d9ac9b38a16d259a22889739c8728ea877610201feff7b
+This script never trains from scratch. Default start is YOLOX-S:
+  https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.pth
+  SHA-256 f55ded7181e1b0c13285c56e7790b8f0e8f8db590fe4edb37f0b7f345c913a30
 
-The COCO classification heads are replaced for the 32 UAE sign classes; the
-pretrained backbone, FPN, regression and objectness weights are kept.
+YOLOX-Nano remains available for a smaller export. The COCO classification
+heads are replaced for the 32 UAE sign classes; pretrained backbone, FPN,
+regression and objectness weights are kept.
 """
 from __future__ import annotations
 
@@ -25,9 +26,23 @@ from torch.utils.data import DataLoader, Dataset
 from openpilot.selfdrive.heliora.uae_signs import UAE_SIGN_CLASSES
 
 YOLOX_URL = "https://github.com/Megvii-BaseDetection/YOLOX.git"
-WEIGHTS_URL = "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.pth"
-WEIGHTS_SHA256 = "cd28f55fbbc1829f99d9ac9b38a16d259a22889739c8728ea877610201feff7b"
-PRETRAINED_NAME = "YOLOX-Nano COCO (Megvii, Apache-2.0, release 0.1.1rc0)"
+ARCH_WEIGHTS = {
+  "yolox-nano": {
+    "url": "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.pth",
+    "sha256": "cd28f55fbbc1829f99d9ac9b38a16d259a22889739c8728ea877610201feff7b",
+    "name": "YOLOX-Nano COCO (Megvii, Apache-2.0, release 0.1.1rc0)",
+    "file": "yolox_nano.pth",
+  },
+  "yolox-s": {
+    "url": "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.pth",
+    "sha256": "f55ded7181e1b0c13285c56e7790b8f0e8f8db590fe4edb37f0b7f345c913a30",
+    "name": "YOLOX-S COCO (Megvii, Apache-2.0, release 0.1.1rc0)",
+    "file": "yolox_s.pth",
+  },
+}
+WEIGHTS_URL = ARCH_WEIGHTS["yolox-s"]["url"]
+WEIGHTS_SHA256 = ARCH_WEIGHTS["yolox-s"]["sha256"]
+PRETRAINED_NAME = ARCH_WEIGHTS["yolox-s"]["name"]
 
 
 def ensure_yolox(root: Path) -> Path:
@@ -38,15 +53,16 @@ def ensure_yolox(root: Path) -> Path:
   return root
 
 
-def ensure_weights(path: Path) -> Path:
+def ensure_weights(path: Path, arch: str = "yolox-s") -> Path:
   import hashlib
   import urllib.request
+  spec = ARCH_WEIGHTS[arch]
   path.parent.mkdir(parents=True, exist_ok=True)
   if not path.exists():
-    urllib.request.urlretrieve(WEIGHTS_URL, path)
+    urllib.request.urlretrieve(spec["url"], path)
   digest = hashlib.sha256(path.read_bytes()).hexdigest()
-  if digest != WEIGHTS_SHA256:
-    raise RuntimeError(f"YOLOX-Nano weights hash mismatch: {digest}")
+  if digest != spec["sha256"]:
+    raise RuntimeError(f"{arch} weights hash mismatch: {digest}")
   return path
 
 
@@ -100,12 +116,18 @@ class YoloXDataset(Dataset):
     return torch.from_numpy(chw), torch.from_numpy(labels)
 
 
-def build_finetune_model(yolox_root: Path, weights: Path, num_classes: int, device: torch.device):
+def build_finetune_model(
+  yolox_root: Path,
+  weights: Path,
+  num_classes: int,
+  device: torch.device,
+  arch: str = "yolox-s",
+):
   if str(yolox_root) not in sys.path:
     sys.path.insert(0, str(yolox_root))
   from yolox.exp import get_exp
 
-  exp = get_exp(None, "yolox-nano")
+  exp = get_exp(None, arch)
   exp.num_classes = num_classes
   model = exp.get_model()
   ckpt = torch.load(str(weights), map_location="cpu")
@@ -120,7 +142,12 @@ def build_finetune_model(yolox_root: Path, weights: Path, num_classes: int, devi
       skipped += 1
   model.load_state_dict(current)
   model.to(device)
-  return model, {"tensors_loaded": loaded, "tensors_skipped": skipped, "pretrained": PRETRAINED_NAME}
+  return model, {
+    "tensors_loaded": loaded,
+    "tensors_skipped": skipped,
+    "pretrained": ARCH_WEIGHTS[arch]["name"],
+    "arch": arch,
+  }
 
 
 class ExportWrapper(torch.nn.Module):
@@ -149,10 +176,13 @@ def finetune(
   img_size: int = 416,
   lr: float = 1e-3,
   resume: Path | None = None,
+  arch: str = "yolox-s",
+  freeze_backbone_epochs: int = 0,
 ) -> dict:
   out_dir.mkdir(parents=True, exist_ok=True)
   device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-  model, load_info = build_finetune_model(yolox_root, weights, len(UAE_SIGN_CLASSES), device)
+  torch.set_num_threads(max(1, os.cpu_count() or 1))
+  model, load_info = build_finetune_model(yolox_root, weights, len(UAE_SIGN_CLASSES), device, arch=arch)
   if resume is not None and Path(resume).exists():
     prev = torch.load(str(resume), map_location="cpu")
     model.load_state_dict(prev["model"])
@@ -174,6 +204,10 @@ def finetune(
 
   history = []
   for epoch in range(epochs):
+    freeze = epoch < freeze_backbone_epochs
+    for name, param in model.named_parameters():
+      if name.startswith("backbone"):
+        param.requires_grad = not freeze
     model.train()
     # YOLOX head uses labels only in train mode
     running, steps = 0.0, 0
@@ -200,17 +234,19 @@ def finetune(
       "epoch": epoch + 1,
       "train_loss": running / max(steps, 1),
       "val_loss": val_running / max(val_steps, 1),
+      "backbone_frozen": freeze,
     }
     history.append(rec)
     print(json.dumps(rec), flush=True)
 
-  ckpt_path = out_dir / "heliora_uae_yolox_nano.pt"
+  ckpt_path = out_dir / f"heliora_uae_{arch.replace('-', '_')}.pt"
   torch.save({
     "model": model.state_dict(),
     "img_size": img_size,
     "classes": [c.value for c in UAE_SIGN_CLASSES],
-    "pretrained": PRETRAINED_NAME,
-    "weights_sha256": WEIGHTS_SHA256,
+    "pretrained": ARCH_WEIGHTS[arch]["name"],
+    "weights_sha256": ARCH_WEIGHTS[arch]["sha256"],
+    "arch": arch,
   }, ckpt_path)
 
   model.eval().cpu()
@@ -237,9 +273,11 @@ def finetune(
     print("onnx check failed:", exc)
 
   report = {
-    "pretrained": PRETRAINED_NAME,
-    "weights_url": WEIGHTS_URL,
-    "weights_sha256": WEIGHTS_SHA256,
+    "pretrained": ARCH_WEIGHTS[arch]["name"],
+    "weights_url": ARCH_WEIGHTS[arch]["url"],
+    "weights_sha256": ARCH_WEIGHTS[arch]["sha256"],
+    "arch": arch,
+    "freeze_backbone_epochs": freeze_backbone_epochs,
     "licence": "Apache-2.0",
     "fine_tune_only": True,
     "load_info": load_info,
@@ -258,22 +296,26 @@ def finetune(
 
 
 def main() -> None:
-  ap = argparse.ArgumentParser(description="Fine-tune YOLOX-Nano COCO weights for UAE signs")
+  ap = argparse.ArgumentParser(description="Fine-tune YOLOX COCO weights for UAE signs")
   ap.add_argument("--data-dir", type=Path, required=True)
   ap.add_argument("--out-dir", type=Path, default=Path("models/uae_signs"))
   ap.add_argument("--yolox-root", type=Path, default=Path("/tmp/YOLOX"))
-  ap.add_argument("--weights", type=Path, default=Path("/tmp/uae_signs_data/pretrained/yolox_nano.pth"))
+  ap.add_argument("--arch", choices=sorted(ARCH_WEIGHTS), default="yolox-s")
+  ap.add_argument("--weights", type=Path, default=None)
   ap.add_argument("--epochs", type=int, default=8)
-  ap.add_argument("--batch-size", type=int, default=8)
+  ap.add_argument("--batch-size", type=int, default=4)
   ap.add_argument("--img-size", type=int, default=416)
   ap.add_argument("--lr", type=float, default=1e-3)
+  ap.add_argument("--freeze-backbone-epochs", type=int, default=2)
   ap.add_argument("--resume", type=Path, default=None)
   args = ap.parse_args()
   yolox_root = ensure_yolox(args.yolox_root)
-  weights = ensure_weights(args.weights)
+  weights = args.weights or Path("/tmp/uae_signs_data/pretrained") / ARCH_WEIGHTS[args.arch]["file"]
+  weights = ensure_weights(weights, args.arch)
   print(json.dumps(finetune(
     args.data_dir, args.out_dir, yolox_root, weights,
     args.epochs, args.batch_size, args.img_size, args.lr, resume=args.resume,
+    arch=args.arch, freeze_backbone_epochs=args.freeze_backbone_epochs,
   ), indent=2))
 
 

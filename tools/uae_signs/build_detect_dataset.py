@@ -253,7 +253,8 @@ def compose_scene(
 
   for _ in range(n):
     sign = UAE_SIGN_CLASSES[int(rng.integers(0, len(UAE_SIGN_CLASSES)))]
-    side = int(rng.integers(36, 118))
+    # Include distant signs as well as close ones.
+    side = int(rng.integers(22, 132))
     arr = None
     if arts_mapped and rng.random() < 0.28:
       candidates = [p for p, cls in arts_mapped if cls == sign]
