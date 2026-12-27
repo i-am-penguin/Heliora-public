@@ -46,9 +46,69 @@ From `opendbc` `tesla_model3_party.dbc` (2026 Model Y):
 
 Sim: `nolines_adjacent_left` held a 0.25 m buffer and matched the clear-line adjacent RMS (ratio 1.00).
 
-## Sims
+## Controls sim (line probabilities only)
 
-Controls-level 100 Hz Tesla Model Y plant driving real openpilot/opendbc controls. Vision-in-the-loop (`cloud/vision-sim`) can fade markings in RGB, but this VM has no NVIDIA GPU / MetaDrive; degraded scenes were run as synthetic line-probability + perception-noise on the existing sim stack.
+The first 16/16 table only lowers the line probabilities fed to the controls sim. Those ratios near 1.00 are expected: the plant still tracks road-centre truth. That test does **not** show whether the driving model still finds the path when paint is gone.
+
+## Vision-level model test
+
+`driving_supercombo.onnx` was run on CPU with onnxruntime. comma2k19 `Example_1` segment `40` (1200 frames, GNSS `global_pose`) plus 16 public BDD100K validation stills from the Hugging Face `dgural/bdd100k` mirror. Mapillary needs a login. OpenDV-YouTube clips were not downloaded. DrivingDojo videos on Hugging Face are not readable without accepting gated access.
+
+Paired degradations on the same frames: paint fade 30/60/90%, full erase, sand overlay, night gamma (`I' = 255*(I/255)^2.4*0.28`). Path error is metres of lateral error vs GNSS future trajectory at 10/20/40 m. Road departure uses the model's predicted road edges.
+
+### comma2k19 vs GNSS (n=29 frames, stride 8)
+
+Clear-frame GT error: **0.089 / 0.179 / 0.350 m** at 10/20/40 m.
+
+| Condition | Err 10 m | Err 20 m | Err 40 m | Ratio 10/20/40 | Road departures |
+|---|---:|---:|---:|---|---:|
+| clear | 0.089 | 0.179 | 0.350 | 1.00 / 1.00 / 1.00 | 0% |
+| fade_30 | 0.089 | 0.180 | 0.350 | 1.01 / 1.01 / 1.00 | 0% |
+| fade_60 | 0.092 | 0.185 | 0.360 | 1.04 / 1.03 / 1.03 | 0% |
+| fade_90 | 0.097 | 0.194 | 0.372 | 1.09 / 1.08 / 1.06 | 0% |
+| erase_100 | 0.094 | 0.189 | 0.364 | 1.06 / 1.05 / 1.04 | 0% |
+| sand | 0.102 | 0.205 | 0.397 | 1.14 / 1.14 / 1.13 | 0% |
+| night | 0.106 | 0.219 | 0.455 | 1.19 / **1.22** / **1.30** | 0% |
+
+Paint fade, full erase, and sand stayed within 20% of clear-frame GT error. **Night exceeded 20% at 20 m and 40 m.** The stock model still kept the path inside the predicted road edges on this highway clip.
+
+### BDD100K stills (no future GNSS)
+
+Error below is the lateral shift of the predicted path versus the same still with no degradation. Clear error is 0 by construction.
+
+| Condition | Shift 10 m | Shift 20 m | Shift 40 m | Road departures |
+|---|---:|---:|---:|---:|
+| fade_30 | 0.002 | 0.007 | 0.025 | 0% |
+| fade_60 | 0.004 | 0.010 | 0.041 | 0% |
+| fade_90 | 0.006 | 0.019 | 0.071 | 0% |
+| erase_100 | 0.006 | 0.022 | 0.090 | 0% |
+| sand | 0.009 | 0.028 | 0.149 | 0% |
+| night | 0.007 | 0.026 | 0.151 | 0% |
+
+Night and sand move the still-image path by about 0.15 m at 40 m. That is a real model shift, but there is no GNSS truth on these stills.
+
+Because night GT error on comma2k19 is >20% at 20 m and 40 m, `training/config/laneless_sampling.yaml` now up-weights night frames and lists the exact clips above for the training run.
+
+## Longitudinal collision re-run
+
+The original 8 batch FAILs were re-run on a temporary worktree merge of `feature/laneless` + `feature/longitudinal-safety` (`6274f6c3b`) + `feature/fsd-parity` (`edb54ecfe`). The merge is not on this branch. The safety overlay was enabled in the sim harness. Default perception on that harness is `realistic`.
+
+| Scenario | Original laneless batch | Merge re-run | Why |
+|---|---|---|---|
+| aggressive_cut_ins_0001 | FAIL gap -1.94 m | PASS gap 8.15 m | Safety overlay brakes for the cut-in. |
+| pedestrians_and_urban_0001 | FAIL gap -0.14 m | PASS gap 4.96 m | Pedestrian promoted to a controlling lead. |
+| aggressive_cut_ins_0002 | FAIL gap -0.48 m | PASS gap 9.91 m | Same cut-in brake. |
+| stalled_and_lead_braking_0004 | FAIL gap -1.81 m | FAIL gap -1.81 m | 91 km/h, stalled car 94.5 m ahead. Max Tesla brake needs ~95.5 m including 0.15 s delay. Contact is physically unavoidable; safety cannot create stopping distance. Same gap with perfect or realistic perception. |
+| pedestrians_and_urban_0004 | FAIL gap -1.30 m | PASS gap 3.60 m | Pedestrian lead + brake. |
+| xosc_dubai_night_pedestrian | FAIL gap -1.27 m | FAIL gap -1.34 m | Fails only with realistic night perception (pedestrian range 32 m, late/missed detect). With perfect perception the same merge PASSes (gap 34.8 m). |
+| xosc_uae_highway_cut_in | FAIL gap -0.80 m | PASS gap 12.40 m | Cut-in brake. |
+| mount_tilt_extreme | FAIL lat departure | FAIL | Not a longitudinal case. +15 deg pitch is outside the calibration envelope. |
+
+FSD-parity overlays did not change these collision outcomes; the passes come from `HelioraLongitudinalSafety`.
+
+## Controls sim (original laneless suite)
+
+Controls-level 100 Hz Tesla Model Y plant driving real openpilot/opendbc controls. Vision-in-the-loop (`cloud/vision-sim`) can fade markings in RGB, but this VM has no NVIDIA GPU / MetaDrive; the first degraded suite only changed line probabilities.
 
 Target: no-line and faded lateral RMS within 20% of the paired clear-line scene, zero departures.
 
@@ -89,7 +149,9 @@ It up-weights laneless/faded segments from comma2k19, OpenDV-YouTube, DrivingDoj
 ## Tests run on this VM
 
 - Unit: `test_laneless.py`, `test_uae.py`, `test_uae_perception.py`, `test_lateral_offset.py`, `test_multicam.py`, `test_sim_full.py` — 90 passed.
-- Laneless eval: 16/16 PASS.
+- Controls laneless eval: 16/16 PASS (probability-only; not a vision test).
+- Vision-level model eval: paint fade/erase/sand within 20% of comma2k19 GT error; **night 22% @ 20 m and 30% @ 40 m**.
+- Longitudinal merge re-run: 5/7 collisions PASS; stalled lead and night pedestrian still FAIL for the reasons above.
 - Full sim suite: 36/37 PASS (`mount_tilt_extreme` FAIL, pre-existing).
 - Process replay TESLA vs comma.ai refs (`8acf040`): `controlsd`, `plannerd`, `lagd` matched; `card` reported `carState.canValid` / `valid` diffs. Heliora `card` already diverged from those comma refs (UAE DAS decode). This branch adds optional DAS_road / DAS_status2 reads on the same parser.
 
@@ -100,6 +162,8 @@ PYTHONPATH=$PWD:$PWD/opendbc_repo .venv/bin/python -m pytest -q \
   openpilot/selfdrive/heliora/test_laneless.py \
   openpilot/selfdrive/modeld/tests/test_lateral_offset.py
 PYTHONPATH=$PWD:$PWD/opendbc_repo .venv/bin/python tools/heliora_sim/laneless_eval.py
+PYTHONPATH=$PWD:$PWD/opendbc_repo .venv/bin/python tools/heliora_sim/vision_laneless_eval.py \
+  --comma-root /tmp/heliora-vision-data/comma2k19 --bdd-root /tmp/heliora-vision-data/bdd
 PYTHONPATH=$PWD:$PWD/opendbc_repo .venv/bin/python tools/heliora_sim/runner.py \
   --branch feature/laneless --target-repo $PWD --out-dir sim_reports
 ```
