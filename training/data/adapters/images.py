@@ -43,12 +43,28 @@ def _image_sample(adapter: SourceAdapter, path: Path, plan, action, v_ego: float
 
 
 class BDD100KAdapter(SourceAdapter):
+  """Official bdd-data.berkeley.edu portal is dead. Prefer ETH / HF / Kaggle mirrors or a local path."""
+
+  MIRRORS = (
+    "https://dl.cv.ethz.ch/bdd100k/data/",
+    "https://huggingface.co/datasets/dronefreak/BDD100K",
+    "https://huggingface.co/datasets/ShantyCam/bdd100k-det",
+    "https://www.kaggle.com/datasets/solesensei/solesensei_bdd100k",
+  )
+
   def _images(self) -> list[Path]:
     hits: list[Path] = []
-    for root in self.local_roots() + [self.data_root / "bdd100k"]:
+    for root in self.local_roots() + [self.data_root / "bdd100k", self.data_root / "sources" / "bdd100k"]:
       if root.exists():
         hits.extend(sorted(root.rglob("*.jpg")))
-    return hits
+        hits.extend(sorted(root.rglob("*.png")))
+    # unique
+    out, seen = [], set()
+    for p in hits:
+      if p not in seen:
+        seen.add(p)
+        out.append(p)
+    return out
 
   def has_local_sample(self) -> bool:
     return bool(self._images())

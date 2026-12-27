@@ -14,6 +14,8 @@ from pathlib import Path
 
 from huggingface_hub import hf_hub_download
 
+from training.data.hf_auth import hf_token
+
 
 def free_gb(path: Path) -> float:
   usage = shutil.disk_usage(path)
@@ -38,6 +40,7 @@ def download_chunk(chunk: int, dest_root: Path, dl_root: Path, min_free_gb: floa
     filename=f"raw_data/Chunk_{chunk}.zip",
     repo_type="dataset",
     local_dir=str(dl_root),
+    token=hf_token(),
   ))
   print(f"[download] extracting {zip_path} -> {dest_root}", flush=True)
   subprocess.run(["unzip", "-q", "-o", str(zip_path), "-d", str(dest_root)], check=True)

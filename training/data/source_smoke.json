@@ -44,8 +44,8 @@
       "access": "gated_hf",
       "login_required": true,
       "deploy_ok": false,
-      "status": "needs_owner_signup",
-      "detail": "nvidia_physicalai_av needs free registration/login: Owner must create a Hugging Face account, accept the NVIDIA AV Dataset License, and set HF_TOKEN."
+      "status": "needs_owner_signup_or_local_path",
+      "detail": "nvidia_physicalai_av: Hugging Face blocks automated signup. Use an existing account, accept the NVIDIA AV license, set HF_TOKEN, or point PHYSICALAI_ROOT at a local copy. Ungated sources still load without a token."
     },
     {
       "name": "waymo_perception",
@@ -54,7 +54,7 @@
       "access": "registration",
       "login_required": true,
       "deploy_ok": false,
-      "status": "needs_owner_signup",
+      "status": "needs_owner_signup_or_local_path",
       "detail": "waymo_perception needs free registration/login: Register at waymo.com/open with a Google account. Not allowed in deployed weights."
     },
     {
@@ -64,18 +64,18 @@
       "access": "registration",
       "login_required": true,
       "deploy_ok": false,
-      "status": "needs_owner_signup",
+      "status": "needs_owner_signup_or_local_path",
       "detail": "waymo_motion needs free registration/login: Same Waymo registration as Perception."
     },
     {
       "name": "nuscenes",
       "size": "1000 scenes / ~1.4 TB full",
       "license": "CC BY-NC-SA 4.0",
-      "access": "registration",
+      "access": "local_or_registration",
       "login_required": true,
       "deploy_ok": false,
-      "status": "needs_owner_signup",
-      "detail": "nuscenes needs free registration/login: Free Motional account at nuscenes.org. Non-commercial."
+      "status": "needs_owner_signup_or_local_path",
+      "detail": "nuscenes needs free registration/login: Owner already has a Motional account. Downloads run on his PC. Point NUSCENES_ROOT at the extracted v1.0-mini or v1.0-trainval folder. Non-commercial; excluded from deployed weights."
     },
     {
       "name": "nuplan",
@@ -84,7 +84,7 @@
       "access": "registration",
       "login_required": true,
       "deploy_ok": false,
-      "status": "needs_owner_signup",
+      "status": "needs_owner_signup_or_local_path",
       "detail": "nuplan needs free registration/login: Same Motional account as nuScenes."
     },
     {
@@ -106,7 +106,7 @@
       "access": "registration",
       "login_required": true,
       "deploy_ok": false,
-      "status": "needs_owner_signup",
+      "status": "needs_owner_signup_or_local_path",
       "detail": "lyft_level5 needs free registration/login: Register at woven.toyota/en/prediction-dataset."
     },
     {
@@ -150,7 +150,7 @@
       "access": "registration",
       "login_required": true,
       "deploy_ok": false,
-      "status": "needs_owner_signup",
+      "status": "needs_owner_signup_or_local_path",
       "detail": "kitti360 needs free registration/login: Free cvlibs account, institutional email preferred."
     },
     {
@@ -160,7 +160,7 @@
       "access": "registration",
       "login_required": true,
       "deploy_ok": false,
-      "status": "needs_owner_signup",
+      "status": "needs_owner_signup_or_local_path",
       "detail": "cityscapes needs free registration/login: Free registration at cityscapes-dataset.com; manual approval can take days."
     },
     {
@@ -170,7 +170,7 @@
       "access": "registration",
       "login_required": true,
       "deploy_ok": false,
-      "status": "needs_owner_signup",
+      "status": "needs_owner_signup_or_local_path",
       "detail": "mapillary_vistas needs free registration/login: Mapillary login required. Research only; no product use."
     },
     {

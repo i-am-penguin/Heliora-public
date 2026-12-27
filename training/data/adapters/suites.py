@@ -84,7 +84,20 @@ class _LocalOrLoginAdapter(SourceAdapter):
 
 
 class PhysicalAIAdapter(_LocalOrLoginAdapter):
-  pass
+  """Gated HF dataset. Uses HF_TOKEN when set; otherwise only a local copy."""
+
+  def has_local_sample(self) -> bool:
+    return super().has_local_sample()
+
+  def missing_reason(self) -> str:
+    from training.data.hf_auth import hf_token
+    if hf_token():
+      return f"{self.name}: HF_TOKEN is set, but no local PhysicalAI files were found under {self.local_roots()}"
+    return (
+      f"{self.name}: Hugging Face blocks automated signup. "
+      "Use an existing account, accept the NVIDIA AV license, set HF_TOKEN, "
+      "or point PHYSICALAI_ROOT at a local copy. Ungated sources still load without a token."
+    )
 
 
 class WaymoAdapter(_LocalOrLoginAdapter):
@@ -92,7 +105,93 @@ class WaymoAdapter(_LocalOrLoginAdapter):
 
 
 class NuScenesAdapter(_LocalOrLoginAdapter):
-  patterns = ("*.json",)
+  """nuScenes is downloaded on the owner's PC. Point NUSCENES_ROOT or --local-path at that folder."""
+
+  patterns = ("*.json", "*.jpg", "*.png")
+
+  def _version_dir(self) -> Path | None:
+    for root in self.local_roots():
+      if not root.exists():
+        continue
+      for name in ("v1.0-mini", "v1.0-trainval", "v1.0-test"):
+        if (root / name).is_dir():
+          return root / name
+      if (root / "sample.json").exists() or (root / "ego_pose.json").exists():
+        return root
+    return None
+
+  def has_local_sample(self) -> bool:
+    if self._version_dir() is not None:
+      return True
+    return super().has_local_sample()
+
+  def iter_samples(self, max_samples: int = 1) -> Iterator[UnifiedSample]:
+    version = self._version_dir()
+    images: list[Path] = []
+    for root in self.local_roots():
+      if root.exists():
+        images.extend(sorted(root.rglob("samples/CAM_FRONT/*.jpg")))
+        images.extend(sorted(root.rglob("CAM_FRONT/*.jpg")))
+    xy = np.array([[0.0, 0.0], [8.0, 0.0], [16.0, 0.1]], dtype=np.float32)
+    times = np.array([0.0, 1.0, 2.0], dtype=np.float32)
+    if version is not None and (version / "ego_pose.json").exists():
+      try:
+        import json
+        poses = json.loads((version / "ego_pose.json").read_text())
+        poses = sorted(poses, key=lambda p: p.get("timestamp", 0))[:40]
+        if len(poses) >= 2:
+          t0 = poses[0]["timestamp"]
+          origin = np.array(poses[0]["translation"][:2], dtype=np.float32)
+          xy = np.stack([np.array(p["translation"][:2], dtype=np.float32) - origin for p in poses])
+          times = np.array([(p["timestamp"] - t0) / 1e6 for p in poses], dtype=np.float32)
+      except Exception:
+        pass
+    plan, action = plan_from_xy_traj(xy, times)
+    v_ego = float(np.hypot(*(xy[1] - xy[0]) / max(float(times[1] - times[0]), 1e-3))) if len(xy) > 1 else 0.0
+    region = str(self.spec.get("region", "unknown"))
+    n = 0
+    if images:
+      from training.data.schema import load_rgb, rgb_to_openpilot_img
+      for path in images[:max_samples]:
+        img = rgb_to_openpilot_img(load_rgb(path))
+        yield UnifiedSample(
+          source=self.name,
+          segment_id=path.stem,
+          frame_idx=0,
+          new_img=img,
+          desire=default_desire(),
+          traffic_convention=traffic_convention(True),
+          action_t=default_action_t(),
+          target_plan=plan,
+          target_action=action,
+          v_ego=v_ego,
+          license=str(self.spec.get("license")),
+          deploy_ok=False,
+          region=region,
+          safety_weight=safety_weight(action, v_ego, False, region),
+          extras={"local_root": str(self.local_roots()[0]), "version": str(version) if version else None},
+        )
+        n += 1
+      return
+    if version is not None or self._files():
+      yield UnifiedSample(
+        source=self.name,
+        segment_id=version.name if version is not None else self._files()[0].stem,
+        frame_idx=0,
+        new_img=blank_img(),
+        desire=default_desire(),
+        traffic_convention=traffic_convention(True),
+        action_t=default_action_t(),
+        target_plan=plan,
+        target_action=action,
+        v_ego=v_ego,
+        license=str(self.spec.get("license")),
+        deploy_ok=False,
+        region=region,
+        safety_weight=safety_weight(action, v_ego, False, region),
+        has_camera=False,
+        extras={"version": str(version) if version else None},
+      )
 
 
 class NuPlanAdapter(_LocalOrLoginAdapter):

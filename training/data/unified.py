@@ -12,17 +12,29 @@ from training.data.adapters.registry import list_adapters, load_adapter, load_ma
 from training.data.schema import UnifiedSample
 
 
+def _parse_local_paths(items: list[str] | None) -> dict[str, Path]:
+  out: dict[str, Path] = {}
+  for item in items or []:
+    if "=" not in item:
+      raise ValueError(f"local path must be name=/path, got {item}")
+    name, path = item.split("=", 1)
+    out[name.strip()] = Path(path).expanduser()
+  return out
+
+
 def iter_unified_samples(
   data_root: Path | None = None,
   deployed_weights_only: bool = True,
   max_per_source: int = 2,
   sources: list[str] | None = None,
+  local_paths: dict[str, Path] | None = None,
 ) -> Iterator[UnifiedSample]:
   man = load_manifest()
   names = sources or list_adapters(man)
   scored: list[UnifiedSample] = []
+  local_paths = local_paths or {}
   for name in names:
-    adapter = load_adapter(name, man, data_root)
+    adapter = load_adapter(name, man, data_root, local_path=local_paths.get(name))
     if deployed_weights_only and not adapter.deploy_ok:
       continue
     if adapter.login_required and not adapter.has_local_sample():
@@ -53,9 +65,16 @@ def main() -> None:
   ap.add_argument("--data-root", type=Path, default=Path("/home/ubuntu/heliora-data"))
   ap.add_argument("--all-licenses", action="store_true", help="Include NC/ToS sources for research only.")
   ap.add_argument("--max-per-source", type=int, default=1)
+  ap.add_argument("--local-path", action="append", default=[],
+                  help="Override one source root as name=/path. Repeatable. Also honors NUSCENES_ROOT, BDD100K_ROOT, HF_TOKEN.")
   args = ap.parse_args()
   n = 0
-  for s in iter_unified_samples(args.data_root, deployed_weights_only=not args.all_licenses, max_per_source=args.max_per_source):
+  for s in iter_unified_samples(
+    args.data_root,
+    deployed_weights_only=not args.all_licenses,
+    max_per_source=args.max_per_source,
+    local_paths=_parse_local_paths(args.local_path),
+  ):
     print(f"{s.source:22s} {s.segment_id:24s} deploy={s.deploy_ok} w={s.safety_weight:.2f} region={s.region} img={s.new_img.shape} plan={s.target_plan.shape}")
     n += 1
   print(f"[unified] emitted {n} samples")

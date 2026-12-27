@@ -9,13 +9,14 @@ from pathlib import Path
 from training.data.adapters.registry import list_adapters, load_adapter, load_manifest
 
 
-def run_smoke(data_root: Path) -> dict:
+def run_smoke(data_root: Path, local_paths: dict[str, Path] | None = None) -> dict:
   man = load_manifest()
   rows = []
   failures = []
+  local_paths = local_paths or {}
   for name in list_adapters(man):
     spec = man["sources"][name]
-    adapter = load_adapter(name, man, data_root)
+    adapter = load_adapter(name, man, data_root, local_path=local_paths.get(name))
     row = {
       "name": name,
       "size": spec.get("size"),
@@ -26,7 +27,7 @@ def run_smoke(data_root: Path) -> dict:
       "status": "pending",
     }
     if adapter.login_required and not adapter.has_local_sample():
-      row["status"] = "needs_owner_signup"
+      row["status"] = "needs_owner_signup_or_local_path"
       row["detail"] = adapter.missing_reason()
       rows.append(row)
       continue
@@ -56,7 +57,7 @@ def run_smoke(data_root: Path) -> dict:
     "data_root": str(data_root),
     "sources": rows,
     "loaded": [r["name"] for r in rows if r["status"] == "loaded"],
-    "needs_owner_signup": [r["name"] for r in rows if r["status"] == "needs_owner_signup"],
+    "needs_owner_signup": [r["name"] for r in rows if str(r["status"]).startswith("needs_owner_signup")],
     "failures": failures,
   }
   return report
@@ -66,8 +67,14 @@ def main() -> None:
   ap = argparse.ArgumentParser()
   ap.add_argument("--data-root", type=Path, default=Path("/home/ubuntu/heliora-data"))
   ap.add_argument("--output-json", type=Path, default=None)
+  ap.add_argument("--local-path", action="append", default=[],
+                  help="name=/path override, e.g. nuscenes=/data/nuscenes. Also reads NUSCENES_ROOT and BDD100K_ROOT.")
   args = ap.parse_args()
-  report = run_smoke(args.data_root)
+  local_paths = {}
+  for item in args.local_path:
+    name, path = item.split("=", 1)
+    local_paths[name.strip()] = Path(path).expanduser()
+  report = run_smoke(args.data_root, local_paths=local_paths)
   text = json.dumps(report, indent=2)
   print(text)
   if args.output_json:

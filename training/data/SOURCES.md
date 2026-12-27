@@ -13,13 +13,25 @@ KITTI/KITTI-360, Cityscapes, Mapillary, BDD100K, PhysicalAI-AV, OpenDV-YouTube)
 stay in the research loader. The default unified iterator drops them so shipped
 comma-four weights are not trained on non-commercial or YouTube-ToS data.
 
+## Access notes
+
+- **BDD100K:** the official `bdd-data.berkeley.edu` portal is dead. Use the ETH mirror
+  `https://dl.cv.ethz.ch/bdd100k/data/`, Hugging Face copies (`dronefreak/BDD100K`,
+  `ShantyCam/bdd100k-det`), Kaggle, or set `BDD100K_ROOT` to a local extract.
+- **nuScenes:** the owner already has a Motional account. Downloads run on his PC.
+  Point the adapter at that tree with `NUSCENES_ROOT=/path/to/nuscenes` or
+  `--local-path nuscenes=/path/to/nuscenes`. Expected layout: `v1.0-mini` or
+  `v1.0-trainval` plus `samples/CAM_FRONT`.
+- **Hugging Face:** automated signup is blocked. Loaders read optional `HF_TOKEN`
+  (or `HUGGING_FACE_HUB_TOKEN`) for gated repos such as PhysicalAI-AV. Without a
+  token they fall back to ungated sources (comma, KITTI AWS, Argoverse S3, HF/ETH
+  BDD mirrors, OpenDV CSV).
+
 ## Owner signup list
 
-Create free accounts / accept terms for:
-
-- NVIDIA PhysicalAI-AV — Hugging Face account + NVIDIA AV Dataset License + `HF_TOKEN`
+- NVIDIA PhysicalAI-AV — existing HF account + NVIDIA AV Dataset License + optional `HF_TOKEN`
 - Waymo Open Perception + Motion — Google account at waymo.com/open
-- nuScenes and nuPlan — Motional account at nuscenes.org
+- nuScenes and nuPlan — Motional account already exists; local path on the owner's PC
 - Lyft / Woven Level 5 — woven.toyota prediction dataset form
 - KITTI-360 — cvlibs account
 - Cityscapes — cityscapes-dataset.com (manual approval)

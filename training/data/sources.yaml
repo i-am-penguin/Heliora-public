@@ -5,6 +5,8 @@
 
 defaults:
   data_root: /home/ubuntu/heliora-data
+  hf_token_env: HF_TOKEN
+  hf_token_optional: true
   prefer_middle_east: true
   prefer_right_hand_traffic: true
   prefer_highway: true
@@ -57,10 +59,12 @@ sources:
     access: gated_hf
     login_required: true
     deploy_ok: false
+    hf_repo: nvidia/PhysicalAI-Autonomous-Vehicles
+    local_path_env: PHYSICALAI_ROOT
     region: multi-country
     right_hand_traffic: mixed
     highway: mixed
-    notes: "Owner must create a Hugging Face account, accept the NVIDIA AV Dataset License, and set HF_TOKEN."
+    notes: "HF blocks automated signup. If the owner already has an account, accept the NVIDIA AV license and set HF_TOKEN. Without a token the loader uses a local copy or skips to ungated sources."
 
   waymo_perception:
     adapter: training.data.adapters.suites:WaymoAdapter
@@ -90,13 +94,14 @@ sources:
     adapter: training.data.adapters.suites:NuScenesAdapter
     size: "1000 scenes / ~1.4 TB full"
     license: CC BY-NC-SA 4.0
-    access: registration
+    access: local_or_registration
     login_required: true
     deploy_ok: false
+    local_path_env: NUSCENES_ROOT
     region: Boston, Singapore
     right_hand_traffic: mixed
     highway: false
-    notes: "Free Motional account at nuscenes.org. Non-commercial."
+    notes: "Owner already has a Motional account. Downloads run on his PC. Point NUSCENES_ROOT at the extracted v1.0-mini or v1.0-trainval folder. Non-commercial; excluded from deployed weights."
 
   nuplan:
     adapter: training.data.adapters.suites:NuPlanAdapter
@@ -156,7 +161,8 @@ sources:
     region: US
     right_hand_traffic: true
     highway: mixed
-    notes: "ETH/HF mirrors work without login. Images have no 10 s ego pose; used as camera + scene context."
+    local_path_env: BDD100K_ROOT
+    notes: "Official bdd-data.berkeley.edu portal is dead. Use ETH https://dl.cv.ethz.ch/bdd100k/data/, Hugging Face copies (dronefreak/BDD100K, ShantyCam/bdd100k-det), or Kaggle, or set BDD100K_ROOT. Images have no 10 s ego pose."
 
   kitti:
     adapter: training.data.adapters.images:KittiAdapter
