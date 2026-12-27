@@ -28,14 +28,20 @@ jobs:
                 clang g++ ca-certificates file binutils python3 python3-pip python3-venv
 
               python3 -m venv /opt/venv
-              /opt/venv/bin/pip install --no-cache-dir comma-deps-json11 pytest
+              /opt/venv/bin/pip install --no-cache-dir comma-deps-json11 comma-deps-capnproto pytest
 
               JSON11_INC=$(/opt/venv/bin/python -c "import json11; print(json11.INCLUDE_DIR)")
               JSON11_LIB=$(/opt/venv/bin/python -c "import json11; print(json11.LIB_DIR)")
-              echo "JSON11_INC=$JSON11_INC"
-              echo "JSON11_LIB=$JSON11_LIB"
+              CAPNP_INC=$(/opt/venv/bin/python -c "import capnproto; print(capnproto.INCLUDE_DIR)")
+              CAPNP_BIN=$(/opt/venv/bin/python -c "import capnproto, os; print(os.path.join(os.path.dirname(capnproto.INCLUDE_DIR), '''bin'''))")
+              export PATH="$CAPNP_BIN:$PATH"
 
-              CXXFLAGS="-D__COMMA_HARDWARE__ -mcpu=cortex-a57 -g -fPIC -pipe -O2 -std=c++1z -Wunused -Werror -Wno-unknown-warning-option -Wno-inconsistent-missing-override -Wno-c99-designator -Wno-reorder-init-list -Wno-vla-cxx-extension -Iopenpilot -I. -I$JSON11_INC"
+              mkdir -p openpilot/cereal/gen/cpp
+              capnpc --src-prefix=openpilot/cereal --src-prefix=opendbc_repo/opendbc/car --import-path=opendbc_repo/opendbc/car \
+                openpilot/cereal/log.capnp openpilot/cereal/deprecated.capnp openpilot/cereal/custom.capnp opendbc_repo/opendbc/car/car.capnp \
+                -o c++:openpilot/cereal/gen/cpp/
+
+              CXXFLAGS="-D__COMMA_HARDWARE__ -mcpu=cortex-a57 -g -fPIC -pipe -O2 -std=c++1z -Wunused -Werror -Wno-unknown-warning-option -Wno-inconsistent-missing-override -Wno-c99-designator -Wno-reorder-init-list -Wno-vla-cxx-extension -Iopenpilot -I. -Iopenpilot/cereal/gen/cpp -I$JSON11_INC -I$CAPNP_INC"
 
               mkdir -p /tmp/build
               for src in params.cc params_c.cc swaglog.cc util.cc ratekeeper.cc yuv.cc; do
@@ -56,7 +62,6 @@ jobs:
               echo "=== Native aarch64 runtime verification of Params & Heliora keys ==="
               PYTHONPATH=/src /opt/venv/bin/python - << "PYEOF"
               import ctypes, tempfile
-              from pathlib import Path
 
               lib = ctypes.CDLL("/src/openpilot/common/libparams_c.so")
               lib.params_create.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
@@ -101,7 +106,6 @@ jobs:
                   assert val == exp_def, f"{key}: default {val!r} != {exp_def!r}"
                   print(f"OK {key.decode()}: type={kt} default={val.decode()!r}")
 
-                # Put/get round-trip
                 rc = lib.params_put(h, b"CameraOffset", b"0.05", 4, True)
                 assert rc == 0, f"put failed: {rc}"
                 buf = lib.params_get(h, b"CameraOffset", True)
