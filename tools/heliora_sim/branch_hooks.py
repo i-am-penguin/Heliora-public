@@ -33,6 +33,8 @@ class BranchStack:
   camera_offset_supported: bool = False
   camera_offset_helper_cls: Any = None
   uae_module: Any = None
+  uae_signs_module: Any = None
+  uae_rules_module: Any = None
   multicam_fusion_obj: Any = None
   multicam_protocol_mod: Any = None
 
@@ -153,6 +155,18 @@ def load_branch_stack() -> BranchStack:
 
   buf_obj, lane_geom_cls, cam_helper_cls, cam_offset_ok, lat_features = _probe_lateral_offset()
   uae_mod, uae_features = _probe_uae_module()
+  uae_signs_mod = None
+  uae_rules_mod = None
+  try:
+    uae_signs_mod = importlib.import_module("openpilot.selfdrive.heliora.uae_signs")
+    uae_features.append("openpilot.selfdrive.heliora.uae_signs")
+  except Exception:
+    pass
+  try:
+    uae_rules_mod = importlib.import_module("openpilot.selfdrive.heliora.uae_rules")
+    uae_features.append("openpilot.selfdrive.heliora.uae_rules")
+  except Exception:
+    pass
   mc_fusion_obj, mc_proto_mod, mc_features = _probe_multicam_module()
 
   # Instantiate CurveSpeed with UAE conservative tuning if the branch supports it
@@ -187,6 +201,8 @@ def load_branch_stack() -> BranchStack:
     camera_offset_supported=cam_offset_ok,
     camera_offset_helper_cls=cam_helper_cls,
     uae_module=uae_mod,
+    uae_signs_module=uae_signs_mod,
+    uae_rules_module=uae_rules_mod,
     multicam_fusion_obj=mc_fusion_obj,
     multicam_protocol_mod=mc_proto_mod,
   )
