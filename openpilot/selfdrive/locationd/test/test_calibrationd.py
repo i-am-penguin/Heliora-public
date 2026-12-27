@@ -91,8 +91,12 @@ class TestCalibrationd(OpenpilotTestCase):
     assert c.valid_blocks == INPUTS_NEEDED
     np.testing.assert_allclose(c.rpy, [0.0, 0.0, 0.0], atol=1e-3)
     process_messages(c, [0.0, MAX_ALLOWED_PITCH_SPREAD*0.9, MAX_ALLOWED_YAW_SPREAD*0.9], BLOCK_SIZE + 10)
-    assert c.valid_blocks == INPUTS_NEEDED + 1
-    assert c.cal_status == log.ExtrinsicsCalibration.Status.calibrated
+    if c.extended_mount:
+      # HelioraMountRobust treats a >2 deg pitch / >1.5 deg yaw step as a bump and recalibrates.
+      assert c.cal_status == log.ExtrinsicsCalibration.Status.recalibrating
+    else:
+      assert c.valid_blocks == INPUTS_NEEDED + 1
+      assert c.cal_status == log.ExtrinsicsCalibration.Status.calibrated
 
     c = Calibrator(param_put=False)
     process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE * (INPUTS_NEEDED + 1))

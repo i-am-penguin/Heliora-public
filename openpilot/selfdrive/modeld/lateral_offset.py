@@ -15,11 +15,11 @@ import math
 from dataclasses import dataclass
 import numpy as np
 
-# Camera lateral offset (mount off-centre compensation)
-CAMERA_OFFSET_MIN = -0.5  # metres
-CAMERA_OFFSET_MAX = 0.5   # metres
-DEFAULT_CAMERA_HEIGHT = 1.22  # metres
-MIN_CAMERA_HEIGHT = 0.5   # metres (guard against corrupt calibration height)
+# Camera lateral offset (mount off-center compensation)
+CAMERA_OFFSET_MIN = -0.5  # meters
+CAMERA_OFFSET_MAX = 0.5   # meters
+DEFAULT_CAMERA_HEIGHT = 1.22  # meters
+MIN_CAMERA_HEIGHT = 0.5   # meters (guard against corrupt calibration height)
 CAMERA_OFFSET_SMOOTH_ALPHA = 0.1  # matches sunnypilot's 0.9/0.1 filter
 
 # Adjacent-vehicle lateral buffer limits

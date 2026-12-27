@@ -10,20 +10,17 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import time
 
 import numpy as np
 
 from openpilot.selfdrive.modeld.lateral_offset import LaneGeometry
-from openpilot.system.heliora_multicam.calibration import MultiCamCalibrationBank
 from openpilot.system.heliora_multicam.detector import YoloxNanoDetector
 from openpilot.system.heliora_multicam.fusion import MultiCamFusionEngine
 from openpilot.system.heliora_multicam.perception import RawBBoxDetection
 from openpilot.system.heliora_multicam.runtime import SidePerceptionRuntime
 from tools.heliora_side_det.render import Actor3D, SIDE_CAMERAS, render_rig
-from tools.heliora_tapbox.cameras import TeslaCameraId
 
 
 def _lanes() -> LaneGeometry:
@@ -150,7 +147,7 @@ def main() -> int:
   detector = YoloxNanoDetector(args.onnx)
   names = ["adjacent_crowding", "aggressive_cut_in", "fast_rear_approach", "rear_cross_pedestrian"]
   results = [run_core_regression()]
-  t0 = time.time()
+  t0 = time.monotonic()
   for name in names:
     results.append(run_scenario(name, False, detector))
     on = run_scenario(name, True, detector)
@@ -194,7 +191,7 @@ def main() -> int:
   summary = {
     "detector_available": detector.available,
     "onnx": detector.onnx_path,
-    "runtime_s": round(time.time() - t0, 3),
+    "runtime_s": round(time.monotonic() - t0, 3),
     "results": results,
     "pass": sum(1 for r in results if r["status"] == "PASS"),
     "fail": sum(1 for r in results if r["status"] == "FAIL"),

@@ -19,6 +19,7 @@ if str(REPO_ROOT_SUITE) not in sys.path:
 
 from tools.heliora_sim.branch_hooks import load_branch_stack
 from tools.heliora_sim.scenarios import build_scenarios, run_route_replay_check, run_scenario
+from tools.heliora_sim.uae_scenarios import run_uae_perception_scenarios
 
 
 def _git_info(repo_dir: str) -> dict:
@@ -77,6 +78,7 @@ def main() -> int:
 
   results = [run_scenario(spec, stack) for spec in scenarios]
   results.append(run_route_replay_check(stack))
+  results.extend(run_uae_perception_scenarios(stack))
 
   runtime_s = time.perf_counter() - t0
   passed = sum(1 for r in results if r["status"] == "PASS")

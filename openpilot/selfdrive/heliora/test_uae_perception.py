@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import numpy as np
-import pytest
+from openpilot.common.test import approx
 
 from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex, haversine_m
 from openpilot.selfdrive.heliora.uae_rules import (
@@ -13,7 +13,6 @@ from openpilot.selfdrive.heliora.uae_rules import (
   UAERuleEngine,
   apply_uae_rule_speed_cap,
   effective_school_zone_limit_kph,
-  evaluate_lane_discipline,
   evaluate_roundabout_yield,
   get_radar_buffer_kph,
   is_school_zone_active,
@@ -48,7 +47,7 @@ def test_letterbox_and_nms():
   chw, scale, (px, py) = letterbox_image(img, target_size=640)
   assert chw.shape == (3, 640, 640)
   assert chw.dtype == np.float32
-  assert scale == pytest.approx(640 / 1920, rel=1e-3)
+  assert scale == approx(640 / 1920, rel=1e-3)
   assert px == 0 and py > 0
 
   boxes = np.array([[10, 10, 50, 50], [12, 12, 52, 52], [200, 200, 260, 260]], dtype=np.float32)
@@ -164,7 +163,7 @@ def test_roundabout_left_priority_law_14_2024_art_6():
 
 def test_osm_seed_e311_salik_tunnel_and_rule_engine_opt_in():
   osm = UAEMapIndex.load()
-  assert osm.metadata.get("licence") == "ODbL-1.0"
+  assert osm.metadata.get("license") == "ODbL-1.0"
   engine = UAERuleEngine(osm)
 
   # 1. Abu Dhabi E311 100 km/h corridor effective 14 Sep 2026
@@ -231,4 +230,5 @@ def test_overpass_parser_and_detector_stub():
   det = UAESignDetector(model_path=None)
   assert det.ready is False
   assert det.detect(np.zeros((64, 64, 3), dtype=np.uint8), timestamp_s=0.0) == []
-  assert haversine_m(25.0, 55.0, 25.0, 55.0) == pytest.approx(0.0)
+  assert haversine_m(25.0, 55.0, 25.0, 55.0) == approx(0.0)
+

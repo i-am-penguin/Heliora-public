@@ -9,6 +9,7 @@ class CopyRamRGBCamera(RGBCamera):
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
     self.cpu_texture = Texture()
+    assert self.buffer is not None
     self.buffer.addRenderTexture(self.cpu_texture, GraphicsOutput.RTMCopyRam)
 
   def get_rgb_array_cpu(self):

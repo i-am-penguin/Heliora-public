@@ -77,6 +77,9 @@ def heliora_mount_robust_enabled(params: Params | None = None) -> bool:
   """Return True when Heliora extended mount calibration is active on this device."""
   if not HELIORA_EXTENDED_MOUNT:
     return False
+  # Process replay compares against stock calibrationd refs.
+  if os.getenv("REPLAY") == "1":
+    return False
   if params is None:
     return True
   try:
@@ -390,7 +393,10 @@ def main() -> NoReturn:
   config_realtime_process([0, 1, 2, 3], 5)
 
   pm = messaging.PubMaster(['extrinsicsCalibration'])
-  sm = messaging.SubMaster(['cameraOdometry', 'carState', 'deviceMotion'], poll='cameraOdometry')
+  # deviceMotion is optional: stock replay logs and some devices do not publish it.
+  sm = messaging.SubMaster(['cameraOdometry', 'carState', 'deviceMotion'], poll='cameraOdometry',
+                           ignore_alive=['deviceMotion'], ignore_valid=['deviceMotion'],
+                           ignore_avg_freq=['deviceMotion'])
 
   params_reader = Params()
   CP = messaging.log_from_bytes(params_reader.get("CarParams", block=True), car.CarParams)
@@ -426,7 +432,7 @@ def main() -> NoReturn:
 
     # 4Hz driven by cameraOdometry
     if sm.frame % 5 == 0:
-      calibrator.send_data(pm, sm.all_checks())
+      calibrator.send_data(pm, sm.all_checks(['cameraOdometry', 'carState']))
 
 
 if __name__ == "__main__":

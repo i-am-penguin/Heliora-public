@@ -96,7 +96,7 @@ def main() -> None:
   clients = {}
   if VisionIpcClient is not None:
     try:
-      clients["road"] = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_ROAD, True)
+      clients["road"] = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
       clients["wideRoad"] = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_WIDE_ROAD, True)
     except Exception as exc:
       cloudlog.warning(f"heliora detectord VisionIPC unavailable: {exc}")

@@ -14,10 +14,10 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
-from enum import Enum
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
-from typing import Iterable, Sequence
+from collections.abc import Iterable, Sequence
 
 import numpy as np
 
@@ -34,7 +34,7 @@ VALID_UAE_SPEEDS_KPH = frozenset({
 })
 
 
-class UAESignClass(str, Enum):
+class UAESignClass(StrEnum):
   SPEED_30 = "speed_30"
   SPEED_40 = "speed_40"
   SPEED_50 = "speed_50"
@@ -75,7 +75,7 @@ class UAESignClass(str, Enum):
 
 # Ordered class list matching ONNX detector / classifier head indices
 UAE_SIGN_CLASSES: tuple[UAESignClass, ...] = tuple(UAESignClass)
-CLASS_ID_TO_SIGN: dict[int, UAESignClass] = {i: c for i, c in enumerate(UAE_SIGN_CLASSES)}
+CLASS_ID_TO_SIGN: dict[int, UAESignClass] = dict(enumerate(UAE_SIGN_CLASSES))
 SIGN_TO_CLASS_ID: dict[UAESignClass, int] = {c: i for i, c in enumerate(UAE_SIGN_CLASSES)}
 
 SIGN_SPEED_MAP_KPH: dict[UAESignClass, float] = {
@@ -249,7 +249,7 @@ class UAESignDetector:
 
   def _load_session(self) -> None:
     try:
-      import onnxruntime as ort  # type: ignore
+      import onnxruntime as ort  # type: ignore[import-not-found]
       providers = [p for p in ("QNNExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider")
                    if p in ort.get_available_providers()]
       if not providers:

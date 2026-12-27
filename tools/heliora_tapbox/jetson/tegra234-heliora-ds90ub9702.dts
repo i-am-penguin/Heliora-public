@@ -1,0 +1,182 @@
+// Heliora device-tree overlay: TI DS90UB9702-Q1 quad FPD-Link IV deserializer
+// Target: Jetson Orin Nano / Orin NX (Tegra234), camera I2C after the CAM_I2C mux.
+//
+// Compile (on the Jetson, after installing device-tree-compiler):
+//   dtc -@ -I dts -O dtb -o tegra234-heliora-ds90ub9702.dtbo \
+//       tools/heliora_tapbox/jetson/tegra234-heliora-ds90ub9702.dts
+//
+// Kernel driver: CONFIG_VIDEO_DS90UB960 (compatible "ti,ds90ub9702-q1").
+// JetPack L4T does not ship this driver; port it from mainline 6.6+ or TI's tree.
+//
+// IN-CAR TAP: leave i2c-alias-pool populated but keep BCC I2C pass-through disabled
+// in userspace (TapMode.IN_CAR_RX_ONLY). Tesla HW4 remains the camera I2C master.
+// BENCH: the same overlay is used; userspace enables pass-through after lock.
+
+/dts-v1/;
+/plugin/;
+
+/ {
+  overlay-name = "Heliora DS90UB9702-Q1 FPD-Link IV";
+  compatible = "nvidia,p3768-0000+p3767-0000", "nvidia,tegra234";
+
+  fragment@0 {
+    target-path = "/bus@0/i2c@3180000";  // CAM_I2C; confirm bus on the carrier
+    __overlay__ {
+      #address-cells = <1>;
+      #size-cells = <0>;
+      status = "okay";
+
+      heliora_deser0: deser@3d {
+        compatible = "ti,ds90ub9702-q1";
+        reg = <0x3d>;
+        clocks = <&heliora_deser0_refclk>;
+        clock-names = "refclk";
+        i2c-alias-pool = <0x4a 0x4b 0x4c 0x4d 0x4e 0x4f>;
+
+        ports {
+          #address-cells = <1>;
+          #size-cells = <0>;
+
+          port@0 {
+            reg = <0>;
+            deser0_fpd_in0: endpoint {
+              remote-endpoint = <&cam_repeat_l_out>;
+            };
+          };
+          port@1 {
+            reg = <1>;
+            deser0_fpd_in1: endpoint {
+              remote-endpoint = <&cam_repeat_r_out>;
+            };
+          };
+          port@2 {
+            reg = <2>;
+            deser0_fpd_in2: endpoint {
+              remote-endpoint = <&cam_pillar_l_out>;
+            };
+          };
+          port@3 {
+            reg = <3>;
+            deser0_fpd_in3: endpoint {
+              remote-endpoint = <&cam_pillar_r_out>;
+            };
+          };
+          port@4 {
+            reg = <4>;
+            deser0_csi_out0: endpoint {
+              data-lanes = <1 2 3 4>;
+              link-frequencies = /bits/ 64 <800000000>;
+              remote-endpoint = <&csi_in0>;
+            };
+          };
+          port@5 {
+            reg = <5>;
+          };
+        };
+
+        links {
+          #address-cells = <1>;
+          #size-cells = <0>;
+
+          // RX mode 3 = CSI2 SYNC; cdr-mode 1 = FPD-Link IV.
+          // If the used-repeater test finds DS90UB953, set cdr-mode = 0.
+
+          link@0 {
+            reg = <0>;
+            i2c-alias = <0x44>;
+            ti,rx-mode = <3>;
+            ti,cdr-mode = <1>;
+            serializer@30 {
+              compatible = "ti,ds90ub971-q1";
+              reg = <0x30>;
+              ports {
+                #address-cells = <1>;
+                #size-cells = <0>;
+                port@1 {
+                  reg = <1>;
+                  cam_repeat_l_out: endpoint {
+                    remote-endpoint = <&deser0_fpd_in0>;
+                  };
+                };
+              };
+            };
+          };
+
+          link@1 {
+            reg = <1>;
+            i2c-alias = <0x45>;
+            ti,rx-mode = <3>;
+            ti,cdr-mode = <1>;
+            serializer@30 {
+              compatible = "ti,ds90ub971-q1";
+              reg = <0x30>;
+              ports {
+                #address-cells = <1>;
+                #size-cells = <0>;
+                port@1 {
+                  reg = <1>;
+                  cam_repeat_r_out: endpoint {
+                    remote-endpoint = <&deser0_fpd_in1>;
+                  };
+                };
+              };
+            };
+          };
+
+          link@2 {
+            reg = <2>;
+            i2c-alias = <0x46>;
+            ti,rx-mode = <3>;
+            ti,cdr-mode = <1>;
+            serializer@30 {
+              compatible = "ti,ds90ub971-q1";
+              reg = <0x30>;
+              ports {
+                #address-cells = <1>;
+                #size-cells = <0>;
+                port@1 {
+                  reg = <1>;
+                  cam_pillar_l_out: endpoint {
+                    remote-endpoint = <&deser0_fpd_in2>;
+                  };
+                };
+              };
+            };
+          };
+
+          link@3 {
+            reg = <3>;
+            i2c-alias = <0x47>;
+            ti,rx-mode = <3>;
+            ti,cdr-mode = <1>;
+            serializer@30 {
+              compatible = "ti,ds90ub971-q1";
+              reg = <0x30>;
+              ports {
+                #address-cells = <1>;
+                #size-cells = <0>;
+                port@1 {
+                  reg = <1>;
+                  cam_pillar_r_out: endpoint {
+                    remote-endpoint = <&deser0_fpd_in3>;
+                  };
+                };
+              };
+            };
+          };
+        };
+      };
+    };
+  };
+
+  fragment@1 {
+    target-path = "/";
+    __overlay__ {
+      heliora_deser0_refclk: heliora-deser0-refclk {
+        compatible = "fixed-clock";
+        #clock-cells = <0>;
+        clock-frequency = <25000000>;
+      };
+    };
+  };
+};

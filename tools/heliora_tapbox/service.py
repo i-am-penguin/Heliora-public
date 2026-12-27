@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import socket
 import time
-from typing import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 
 from tools.heliora_tapbox.cameras import (
   LIVE_DRIVING_PRIORITY_CAMERAS,
@@ -43,7 +43,7 @@ class TapBoxService:
 
   def __init__(
     self,
-    sources: dict[TeslaCameraId, CameraSource],
+    sources: Mapping[TeslaCameraId, CameraSource],
     target_host: str = "192.168.77.1",
     target_port: int = 5810,
     fps: float = 20.0,

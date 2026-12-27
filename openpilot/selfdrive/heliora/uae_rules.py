@@ -29,15 +29,15 @@ from __future__ import annotations
 import datetime as dt
 import math
 from dataclasses import dataclass
-from enum import Enum
-from typing import Iterable
+from enum import StrEnum
+from collections.abc import Iterable
 
 from openpilot.selfdrive.heliora.uae import KPH_TO_MS, keep_right_advisory
 from openpilot.selfdrive.heliora.uae_osm import MapContext, UAEMapIndex
 from openpilot.selfdrive.heliora.uae_signs import FusedSpeedLimit
 
 
-class Emirate(str, Enum):
+class Emirate(StrEnum):
   ABU_DHABI = "ABU_DHABI"
   DUBAI = "DUBAI"
   SHARJAH = "SHARJAH"
@@ -284,7 +284,7 @@ def evaluate_lane_discipline(
 
   allow_left = not no_overtaking_sign
   # Right-side overtaking rule (strictly enforced from 1 Jan 2027; always good practice in UAE):
-  # Allowed only in slow queue traffic (< 40 km/h) or when lead vehicle is signalling a left turn.
+  # Allowed only in slow queue traffic (< 40 km/h) or when lead vehicle is signaling a left turn.
   strict_2027 = d >= UAE_OVERTAKING_RULES_2027_DATE
   right_overtake_blocked = (v_kph >= 40.0) and (not lead_turning_left) and (strict_2027 or limit_kph >= 80.0)
   # Note: moving back to a slower right lane (keep-right) is allowed; right-overtake flag warns/blocks passing on right.
@@ -336,7 +336,7 @@ class UAERuleEngine:
     left_blinker: bool = False,
     right_blinker: bool = False,
     roundabout_actors: Iterable[RoundaboutActor] = (),
-    # Opt-in behaviour flags (default OFF where they affect speed)
+    # Opt-in behavior flags (default OFF where they affect speed)
     speed_limit_control_enabled: bool = False,
     speed_limit_offset_kph: float = 0.0,
     fog_control_enabled: bool = False,

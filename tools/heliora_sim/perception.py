@@ -14,7 +14,7 @@ import numpy as np
 
 from tools.heliora_sim.physics import MODEL_Y_LENGTH_M, EgoState, TrafficActor
 
-# Day / night / haze detection ranges (metres) by class.
+# Day / night / haze detection ranges (meters) by class.
 RANGE_M = {
   "vehicle": {"day": 110.0, "night": 72.0, "haze": 58.0},
   "pedestrian": {"day": 52.0, "night": 32.0, "haze": 28.0},
@@ -162,7 +162,6 @@ class RealisticPerception:
 
     # Prefer the most critical delayed track as the controlling lead.
     def key(tr: dict[str, Any]) -> tuple[float, float]:
-      rel = 20.0  # unused; sort by range then class
       return (tr["dRel"], 0.0 if tr["class"] != "vehicle" else 1.0)
 
     delayed.sort(key=key)
