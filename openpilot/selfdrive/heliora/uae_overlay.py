@@ -44,7 +44,14 @@ class UAEOverlay:
     try:
       self.enabled = self.params.get_bool("HelioraUAE")
       lim = self.params.get("HelioraUAESpeedLimitKph", return_default=True)
-      self.limit_kph = int(lim) if lim is not None else 0
+      fused = self.params.get("HelioraUAEFusedLimitKph", return_default=True)
+      can_lim = int(lim) if lim is not None else 0
+      fused_lim = int(fused) if fused is not None else 0
+      # Prefer the fused CAN+camera+map limit when the opt-in detector has published one.
+      if self.params.get_bool("HelioraUAESignDetector") and fused_lim > 0:
+        self.limit_kph = min(can_lim, fused_lim) if can_lim > 0 else fused_lim
+      else:
+        self.limit_kph = can_lim
     except Exception:
       self.enabled = False
       self.limit_kph = 0

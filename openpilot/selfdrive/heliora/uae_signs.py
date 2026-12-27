@@ -229,7 +229,7 @@ class UAESignDetector:
   def __init__(
     self,
     model_path: str | Path | None = None,
-    input_size: int = 640,
+    input_size: int = 416,
     conf_threshold: float = 0.50,
     iou_threshold: float = 0.45,
   ):

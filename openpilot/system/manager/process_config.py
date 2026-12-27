@@ -61,6 +61,9 @@ def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
 def heliora_multicam(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HelioraMultiCam")
 
+def uae_sign_detector(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return started and params.get_bool("HelioraUAE") and params.get_bool("HelioraUAESignDetector")
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -90,6 +93,7 @@ procs = [
 
   PythonProcess("heliora_multicam", "openpilot.system.heliora_multicam.daemon", heliora_multicam),
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", only_onroad),
+  PythonProcess("uae_signd", "openpilot.selfdrive.heliora.uae_signd", uae_sign_detector),
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),

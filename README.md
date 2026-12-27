@@ -26,6 +26,7 @@ All items sit behind `HelioraUAE` (default ON). Anything that changes speed is O
 | `HelioraUAESpeedLimitOffsetKph` | int | `0` | Offset added to the limit for that cap, clamped to [-20, 20]. Default 0 means never above the posted limit. |
 | `HelioraUAECurveSlowdown` | bool | `0` | Conservative curve / roundabout slow-down: CurveSpeed lateral-accel threshold 2.8 -> 2.3 m/s², lookahead 6 -> 7 s. Only acts with openpilot longitudinal control. |
 | `HelioraUAECameraSigns` | bool | `1` | Passive camera UAE sign recognition and CAN/camera/map fusion (`feature/uae-perception`). |
+| `HelioraUAESignDetector` | bool | `0` | Opt-in UAE ONNX sign detector on the road camera. Default OFF. When enabled, `uae_signd` fuses CAN + camera + OSM and writes `HelioraUAEFusedLimitKph`. |
 | `HelioraUAEFogSpeedControl` | bool | `0` | Opt-in 80 km/h cap on fog VMS gantries. |
 | `HelioraUAESchoolZoneControl` | bool | `0` | Opt-in school-zone cap. |
 | `HelioraUAERoundaboutYield` | bool | `0` | Opt-in roundabout approach slowdown. |

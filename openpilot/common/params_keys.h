@@ -161,6 +161,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraUAESpeedLimitOffsetKph", {PERSISTENT, INT, "0"}},      // offset added to the limit for the cap, clamped [-20, 20]
     {"HelioraUAECurveSlowdown", {PERSISTENT, BOOL, "0"}},           // speed control: conservative curve/roundabout slow-down
     {"HelioraUAECameraSigns", {PERSISTENT, BOOL, "1"}},             // passive: camera UAE sign recognition & CAN/camera fusion
+    {"HelioraUAESignDetector", {PERSISTENT, BOOL, "0"}},            // opt-in: run the UAE ONNX sign detector (default OFF)
     {"HelioraUAEFogSpeedControl", {PERSISTENT, BOOL, "0"}},         // speed control: opt-in 80 km/h cap on fog VMS gantry
     {"HelioraUAESchoolZoneControl", {PERSISTENT, BOOL, "0"}},       // speed control: opt-in school zone cap (30 km/h Dubai from 1 Mar 2027)
     {"HelioraUAERoundaboutYield", {PERSISTENT, BOOL, "0"}},         // speed control: opt-in roundabout approach slowdown & Art. 6 left-priority yield
