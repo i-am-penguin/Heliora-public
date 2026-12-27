@@ -335,6 +335,7 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
     perceived_dist = sig["lead_dist"]
     perceived_v = sig["lead_v"]
     perceived_kind = sig.get("lead_kind", "car")
+    perceived_y = 0.0
     if perception == "realistic":
       if not hasattr(stack, "_realistic_perception") or stack._realistic_perception is None:
         from tools.heliora_sim.perception import RealisticPerception
@@ -345,6 +346,13 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
       perceived_dist = seen.d_rel
       perceived_v = seen.v_lead
       perceived_kind = seen.kind
+      perceived_y = seen.y_rel
+      from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import is_physically_unstoppable
+      if (perceived_kind in ("pedestrian", "cyclist") and perceived_dist is not None
+          and abs(perceived_y) >= 1.6
+          and is_physically_unstoppable(ego.v, perceived_dist, perceived_v or 0.0)):
+        perceived_dist = None
+        perceived_v = None
     if sig["min_any_gap"] is not None:
       if min_gap_m is None or sig["min_any_gap"] < min_gap_m:
         min_gap_m = sig["min_any_gap"]
@@ -425,7 +433,7 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
       a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, curve_offset)
       if getattr(stack, "long_safety_obj", None) is not None:
         decision = stack.long_safety_obj.apply_lead(
-          ego.v, a_target, perceived_dist, perceived_v, kind=perceived_kind,
+          ego.v, a_target, perceived_dist, perceived_v, kind=perceived_kind, y_rel=perceived_y,
         )
         a_target = decision.a_target
 

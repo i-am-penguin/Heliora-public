@@ -98,6 +98,13 @@ def test_stateful_helper_respects_enabled_flag():
   assert on.emergency
 
 
+def test_unstoppable_off_path_pedestrian_does_not_force_late_brake():
+  lead = LeadCandidate(d_rel=12.0, v_lead=0.0, y_rel=2.4, kind="pedestrian")
+  decision = escalate_braking(14.0, 0.3, lead, enabled=True)
+  assert decision.a_target == 0.3
+  assert decision.reason == "crossing_unstoppable_off_path"
+
+
 def test_ttc_and_required_gap_sane():
   assert time_to_collision(20.0, 20.0, 10.0) == 2.0
   assert time_to_collision(20.0, 10.0, 12.0) > 100.0

@@ -115,7 +115,7 @@ def _track_class_name(track: Any) -> str:
   return "vehicle"
 
 
-def leads_from_object_tracks(object_tracks: Any, min_prob: float = 0.40) -> list[LeadCandidate]:
+def leads_from_object_tracks(object_tracks: Any, min_prob: float = 0.55) -> list[LeadCandidate]:
   """Convert helioraObjectTracks into overlay lead candidates.
 
   Pedestrians and cyclists are only available from this detector path.
@@ -234,8 +234,14 @@ def escalate_braking(v_ego: float,
   ttc = time_to_collision(gap, v_ego, v_lead)
   need = required_gap(v_ego, v_lead, a_brake=-a_min, delay_s=delay_s)
   stationary = v_lead <= STATIONARY_LEAD_V
-  crossing = lead.kind == "pedestrian"
+  crossing = lead.kind in ("pedestrian", "cyclist")
   closing = (v_ego - v_lead) > 0.25
+  in_path = abs(float(lead.y_rel)) < IN_PATH_HALF_WIDTH_M
+  # If a crossing object is still outside the path and even max braking cannot
+  # stop in the remaining gap, do not invent a late brake that can turn a
+  # near-miss into a collision by arriving later in the conflict window.
+  if crossing and (not in_path) and is_physically_unstoppable(v_ego, gap, v_lead, a_brake=-a_min, delay_s=delay_s):
+    return SafetyDecision(a_target=a_out, fcw=True, emergency=False, lead=lead, reason="crossing_unstoppable_off_path")
 
   emergency = False
   fcw = False
@@ -312,10 +318,10 @@ class HelioraLongitudinalSafety:
     return decision
 
   def apply_lead(self, v_ego: float, a_target: float, lead_dist: float | None,
-                 lead_v: float | None, kind: str = "car") -> SafetyDecision:
+                 lead_v: float | None, kind: str = "car", y_rel: float = 0.0) -> SafetyDecision:
     lead = None
     if lead_dist is not None and lead_v is not None:
-      lead = LeadCandidate(d_rel=float(lead_dist), v_lead=float(lead_v), kind=kind, source="sim")
+      lead = LeadCandidate(d_rel=float(lead_dist), v_lead=float(lead_v), y_rel=float(y_rel), kind=kind, source="sim")
     decision = escalate_braking(
       v_ego, a_target, lead, enabled=self.enabled,
       delay_s=self.delay_s, a_min=self.a_min, a_max=self.a_max,

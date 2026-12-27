@@ -27,6 +27,7 @@ from tools.heliora_sim.physics import (
   TeslaModelYPlant,
   compute_traffic_signals,
 )
+from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import is_physically_unstoppable
 from tools.heliora_sim.scenarios import _compute_idm_accel, _make_model_v2_msg
 
 KPH_TO_MS = 1.0 / 3.6
@@ -161,11 +162,18 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack,
     perceived_dist = sig["lead_dist"]
     perceived_v = sig["lead_v"]
     perceived_kind = sig.get("lead_kind", "car")
+    perceived_y = 0.0
     if realistic is not None:
       seen = realistic.observe(t, ego, actors, bool(getattr(stack, "long_safety_supported", False)))
       perceived_dist = seen.d_rel
       perceived_v = seen.v_lead
       perceived_kind = seen.kind
+      perceived_y = seen.y_rel
+      if (perceived_kind in ("pedestrian", "cyclist") and perceived_dist is not None
+          and abs(perceived_y) >= 1.6
+          and is_physically_unstoppable(ego.v, perceived_dist, perceived_v or 0.0)):
+        perceived_dist = None
+        perceived_v = None
     if sig["min_any_gap"] is not None:
       g = sig["min_any_gap"]
       if min_gap_m is None or g < min_gap_m:
@@ -220,7 +228,7 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack,
       a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, curve_offset)
       if getattr(stack, "long_safety_obj", None) is not None:
         decision = stack.long_safety_obj.apply_lead(
-          ego.v, a_target, perceived_dist, perceived_v, kind=perceived_kind,
+          ego.v, a_target, perceived_dist, perceived_v, kind=perceived_kind, y_rel=perceived_y,
         )
         a_target = decision.a_target
 

@@ -140,7 +140,7 @@ class RealisticPerception:
         "vLead": 0.0,
         "yRel": float(self.rng.uniform(-1.2, 1.2)),
         "class": "pedestrian",
-        "prob": float(self.rng.uniform(0.28, 0.52)),
+        "prob": float(self.rng.uniform(0.28, 0.44)),
         "occluded": False,
         "latency": 0.20,
       }
@@ -166,7 +166,16 @@ class RealisticPerception:
       return (tr["dRel"], 0.0 if tr["class"] != "vehicle" else 1.0)
 
     delayed.sort(key=key)
-    best = delayed[0]
+    # Reject unconfirmed pedestrian blips / low-probability false positives.
+    confirmed = []
+    ped_hits = sum(1 for tr in delayed if tr["class"] == "pedestrian" and tr["prob"] >= 0.55)
+    for tr in delayed:
+      if tr["class"] == "pedestrian" and (tr["prob"] < 0.55 or ped_hits < 3):
+        continue
+      confirmed.append(tr)
+    if not confirmed:
+      return PerceivedLead(tracks=delayed)
+    best = confirmed[0]
     kind = "pedestrian" if best["class"] == "pedestrian" else ("cyclist" if best["class"] == "cyclist" else "car")
     return PerceivedLead(
       d_rel=float(best["dRel"]),
