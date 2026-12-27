@@ -46,7 +46,7 @@ def apply_metadrive_patches(arrive_dest_done=True):
     return False
 
   if not arrive_dest_done:
-    MetaDriveEnv._is_arrive_destination = arrive_destination_patch
+    MetaDriveEnv._is_arrive_destination = arrive_destination_patch  # ty: ignore[invalid-assignment]
 
 def metadrive_process(dual_camera: bool, config: dict, camera_array, wide_camera_array, image_lock,
                       controls_recv: Connection, simulation_state_send: Connection, vehicle_state_send: Connection,

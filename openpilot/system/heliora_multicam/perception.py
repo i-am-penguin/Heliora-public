@@ -2,7 +2,7 @@
 Lightweight side/rear perception module (preferred runtime: Jetson Orin TensorRT FP16;
 also runnable via ONNX Runtime / CPU fallback for bench testing).
 
-Pretrained Model Registry & Licence Notes:
+Pretrained Model Registry & License Notes:
   - Vehicle detector (recommended): RT-DETR-R18 (Apache-2.0) or YOLOX-Nano (Apache-2.0)
     Note: Ultralytics YOLOv8/YOLOv11 weights are AGPL-3.0; prefer Apache-2.0 RT-DETR-R18
     or YOLOX-Nano for clean integration without copyleft obligations.
@@ -266,7 +266,7 @@ def detect_repeater_lane_marking_cpu(
   """
   if gray_img.ndim != 2 or gray_img.size == 0:
     return None, 0.0
-  h, w = gray_img.shape
+  h, _w = gray_img.shape
   roi = gray_img[int(h * 0.55):int(h * 0.90), :]
   if roi.size == 0:
     return None, 0.0

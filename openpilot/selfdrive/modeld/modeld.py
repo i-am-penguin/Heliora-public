@@ -432,7 +432,9 @@ def main(demo=False):
       lateral_buffer_enabled = params.get_bool("HelioraLateralBuffer")
       multicam_enabled = params.get_bool("HelioraMultiCam")
       _mr = params.get("HelioraMountRobust", return_default=True)
-      mount_robust_enabled = True if _mr is None else (str(_mr.decode() if isinstance(_mr, (bytes, bytearray)) else _mr).strip() not in ("0", "false", "False", ""))
+      mount_robust_enabled = True if _mr is None else (
+        str(_mr.decode() if isinstance(_mr, (bytes, bytearray)) else _mr).strip() not in ("0", "false", "False", "")
+      )
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]

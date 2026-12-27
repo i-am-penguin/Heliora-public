@@ -23,6 +23,12 @@ def lfs_files(filenames: list[str]) -> set[str]:
 def check_added_large_files(filenames: list[str], max_kb: int) -> int:
   failed = False
   ignored = lfs_files(filenames)
+  # Fork-only detector weights are stored as regular git blobs so CI can fetch them
+  # without the openpilot Hugging Face LFS bucket.
+  ignored.update({
+    "openpilot/system/heliora_multicam/models/heliora_yolox_nano.onnx",
+    "openpilot/system/heliora_multicam/models/yolox_nano.onnx",
+  })
   for filename in filenames:
     if filename in ignored:
       continue

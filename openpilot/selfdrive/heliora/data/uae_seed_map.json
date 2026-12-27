@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "licence": "ODbL-1.0",
+    "license": "ODbL-1.0",
     "attribution": "© OpenStreetMap contributors (https://www.openstreetmap.org/copyright)",
     "source": "Heliora UAE built-in seed extract (replace/extend with tools/uae_signs/build_osm_uae.py on Geofabrik gcc-states-latest.osm.pbf)",
     "generated_utc": "2026-12-27T12:50:00Z",
@@ -218,8 +218,8 @@
   ],
   "roundabouts": [
     {
-      "id": "rb_dxb_trade_centre",
-      "name": "Trade Centre Roundabout",
+      "id": "rb_dxb_trade_center",
+      "name": "Trade Center Roundabout",
       "emirate": "DUBAI",
       "lat": 25.2255,
       "lon": 55.2866,

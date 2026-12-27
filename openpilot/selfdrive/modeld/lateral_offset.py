@@ -15,21 +15,21 @@ import math
 from dataclasses import dataclass
 import numpy as np
 
-# Camera lateral offset (mount off-centre compensation)
-CAMERA_OFFSET_MIN = -0.5  # metres
-CAMERA_OFFSET_MAX = 0.5   # metres
-DEFAULT_CAMERA_HEIGHT = 1.22  # metres
-MIN_CAMERA_HEIGHT = 0.5   # metres (guard against corrupt calibration height)
+# Camera lateral offset (mount off-center compensation)
+CAMERA_OFFSET_MIN = -0.5  # meters
+CAMERA_OFFSET_MAX = 0.5   # meters
+DEFAULT_CAMERA_HEIGHT = 1.22  # meters
+MIN_CAMERA_HEIGHT = 0.5   # meters (guard against corrupt calibration height)
 CAMERA_OFFSET_SMOOTH_ALPHA = 0.1  # matches sunnypilot's 0.9/0.1 filter
 
 # Adjacent-vehicle lateral buffer limits
-MAX_BUFFER_OFFSET = 0.25  # metres max shift away from adjacent vehicle
-MAX_OFFSET_RATE = 0.10    # metres/second max ramp-in and ramp-out rate
+MAX_BUFFER_OFFSET = 0.25  # meters max shift away from adjacent vehicle
+MAX_OFFSET_RATE = 0.10    # meters/second max ramp-in and ramp-out rate
 MIN_SPEED_MS = 40.0 / 3.6  # ~11.111 m/s (40 km/h)
 MIN_LANE_PROB = 0.5        # minimum opposite lane-line confidence
 MAX_ROAD_EDGE_STD = 1.0    # road-edge std threshold to treat as confident
-MIN_OPPOSITE_LANE_CLEARANCE = 1.35       # m from car centre to opposite lane line
-MIN_OPPOSITE_ROAD_EDGE_CLEARANCE = 1.45  # m from car centre to opposite road edge
+MIN_OPPOSITE_LANE_CLEARANCE = 1.35       # m from car center to opposite lane line
+MIN_OPPOSITE_ROAD_EDGE_CLEARANCE = 1.45  # m from car center to opposite road edge
 LANE_CHANGE_PROB_THRESHOLD = 0.1         # disable when model predicts lane change
 
 
@@ -119,7 +119,7 @@ class LaneGeometry:
 
 class LateralBufferController:
   """
-  Computes a smooth, rate-limited lateral offset (in metres, same sign convention as
+  Computes a smooth, rate-limited lateral offset (in meters, same sign convention as
   CameraOffset) to gently shift away from an adjacent vehicle in the blind spot.
 
   Sign convention:
@@ -209,7 +209,7 @@ class LateralBufferController:
       return 0.0
 
     # Note: because modeld's laneLines are in the currently-sheared frame,
-    # opp_lane_dist equals the distance from the un-buffered lane centre (minus any
+    # opp_lane_dist equals the distance from the un-buffered lane center (minus any
     # tracking error) to the opposite lane line, so subtracting min_lane_clearance
     # gives the exact maximum safe offset magnitude without feedback oscillation.
     max_mag = max(0.0, opp_lane_dist - self.min_lane_clearance)

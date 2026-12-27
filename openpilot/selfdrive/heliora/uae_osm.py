@@ -1,7 +1,7 @@
 """
 OpenStreetMap UAE spatial feature index for Heliora.
 
-Licence notice:
+License notice:
   Map data derived from OpenStreetMap is licensed under the Open Database License (ODbL 1.0):
   © OpenStreetMap contributors (https://www.openstreetmap.org/copyright).
   Use tools/uae_signs/build_osm_uae.py to build a full UAE extract from Geofabrik's
@@ -23,7 +23,7 @@ DEFAULT_SEED_PATH = Path(__file__).resolve().parent / "data" / "uae_seed_map.jso
 
 
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-  """Great-circle distance in metres between two WGS-84 coordinates."""
+  """Great-circle distance in meters between two WGS-84 coordinates."""
   p1, p2 = math.radians(lat1), math.radians(lat2)
   dp = math.radians(lat2 - lat1)
   dl = math.radians(lon2 - lon1)

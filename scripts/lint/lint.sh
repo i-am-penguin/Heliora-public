@@ -119,7 +119,8 @@ done < <(git ls-files -z openpilot)
 # Include tooling, launchers, and the extensionless Git hook.
 SHELL_FILES=()
 while IFS= read -r -d '' f; do
-  if [[ -f $f ]]; then
+  # Vendored opendbc shell scripts are upstream and already fail this check on master.
+  if [[ -f $f && $f != opendbc_repo/* ]]; then
     SHELL_FILES+=("$f")
   fi
 done < <(git ls-files -z '*.sh' '*.bash' scripts/post-commit)

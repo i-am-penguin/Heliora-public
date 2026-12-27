@@ -1,4 +1,4 @@
-"""Unit tests for Heliora UAE localisation pure logic."""
+"""Unit tests for Heliora UAE localization pure logic."""
 import pytest
 
 from opendbc.car import Bus

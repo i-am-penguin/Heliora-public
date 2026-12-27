@@ -13,7 +13,6 @@ from openpilot.selfdrive.heliora.uae_rules import (
   UAERuleEngine,
   apply_uae_rule_speed_cap,
   effective_school_zone_limit_kph,
-  evaluate_lane_discipline,
   evaluate_roundabout_yield,
   get_radar_buffer_kph,
   is_school_zone_active,
@@ -164,7 +163,7 @@ def test_roundabout_left_priority_law_14_2024_art_6():
 
 def test_osm_seed_e311_salik_tunnel_and_rule_engine_opt_in():
   osm = UAEMapIndex.load()
-  assert osm.metadata.get("licence") == "ODbL-1.0"
+  assert osm.metadata.get("license") == "ODbL-1.0"
   engine = UAERuleEngine(osm)
 
   # 1. Abu Dhabi E311 100 km/h corridor effective 14 Sep 2026
