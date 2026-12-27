@@ -66,15 +66,22 @@ def test_speed_limit_fusion_picks_lower_and_handles_fog_vms():
   assert r0.limit_kph == 120.0
   assert r0.source == "can"
 
-  # Medium-confidence needs 2 frames within confirm_window_s
+  # Medium-confidence camera signs do not override the Tesla CAN limit
   med1 = SignDetection(UAESignClass.SPEED_100, confidence=0.70, timestamp_s=2.0)
   r1 = fusion.update(t=2.0, can_limit_kph=120.0, detections=[med1])
-  assert r1.limit_kph == 120.0  # not yet confirmed
+  assert r1.limit_kph == 120.0
+  assert r1.source == "can"
 
   med2 = SignDetection(UAESignClass.SPEED_100, confidence=0.72, timestamp_s=2.5)
   r2 = fusion.update(t=2.5, can_limit_kph=120.0, detections=[med2])
-  assert r2.limit_kph == 100.0
-  assert r2.source == "fused_min"
+  assert r2.limit_kph == 120.0
+  assert r2.source == "can"
+
+  # High-confidence camera limit below CAN overrides
+  hi = SignDetection(UAESignClass.SPEED_100, confidence=0.91, timestamp_s=3.0)
+  r_hi = fusion.update(t=3.0, can_limit_kph=120.0, detections=[hi])
+  assert r_hi.limit_kph == 100.0
+  assert r_hi.source == "camera_override"
 
   # High-confidence Abu Dhabi fog VMS 80 km/h overrides CAN 120 immediately
   fog_det = SignDetection(UAESignClass.VMS_FOG_80, confidence=0.91, timestamp_s=5.0, is_vms=True, is_fog=True)
@@ -95,12 +102,31 @@ def test_speed_limit_fusion_picks_lower_and_handles_fog_vms():
   assert r5.fog_active is False
 
 
-def test_speed_limit_fusion_can_lower_than_camera():
+def test_speed_limit_fusion_can_is_primary_when_camera_is_higher():
   fusion = SpeedLimitFusion()
   det = SignDetection(UAESignClass.SPEED_120, confidence=0.95, timestamp_s=1.0)
   r = fusion.update(t=1.0, can_limit_kph=100.0, detections=[det])
   assert r.limit_kph == 100.0
-  assert r.source == "fused_min"
+  assert r.source == "can"
+
+
+def test_speed_limit_fusion_reports_signs_tesla_does_not_expose():
+  fusion = SpeedLimitFusion()
+  dets = [
+    SignDetection(UAESignClass.STOP, confidence=0.92, timestamp_s=1.0),
+    SignDetection(UAESignClass.GIVE_WAY, confidence=0.90, timestamp_s=1.0),
+    SignDetection(UAESignClass.NO_OVERTAKING, confidence=0.88, timestamp_s=1.0),
+    SignDetection(UAESignClass.ROUNDABOUT_AHEAD, confidence=0.87, timestamp_s=1.0),
+    SignDetection(UAESignClass.SCHOOL_ZONE, confidence=0.86, timestamp_s=1.0),
+  ]
+  r = fusion.update(t=1.0, can_limit_kph=80.0, detections=dets)
+  assert r.limit_kph == 80.0
+  assert r.source == "can"
+  assert r.stop_detected is True
+  assert r.give_way_detected is True
+  assert r.no_overtaking_detected is True
+  assert r.roundabout_ahead_detected is True
+  assert r.school_zone_detected is True
 
 
 def test_emirate_resolution_and_date_aware_buffers():

@@ -16,6 +16,7 @@ from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
 from openpilot.selfdrive.heliora.uae_signs import SpeedLimitFusion, UAESignDetector
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent / "models" / "heliora_uae_signs.onnx"
+DEFAULT_DIGIT_MODEL_PATH = Path(__file__).resolve().parent / "models" / "heliora_uae_speed_digits.onnx"
 DEFAULT_INPUT_SIZE = 416
 DETECT_HZ = 5.0
 
@@ -54,7 +55,10 @@ def map_limit_kph(osm: UAEMapIndex, lat: float, lon: float) -> float:
 
 def load_detector(model_path: Path | None = None) -> UAESignDetector:
   path = Path(model_path) if model_path is not None else DEFAULT_MODEL_PATH
-  return UAESignDetector(model_path=path, input_size=DEFAULT_INPUT_SIZE, conf_threshold=0.45)
+  digit = DEFAULT_DIGIT_MODEL_PATH if DEFAULT_DIGIT_MODEL_PATH.exists() else None
+  return UAESignDetector(
+    model_path=path, input_size=DEFAULT_INPUT_SIZE, conf_threshold=0.45, digit_model_path=digit,
+  )
 
 
 def main() -> None:
@@ -132,6 +136,18 @@ def main() -> None:
     if limit_int != published:
       params.put("HelioraUAEFusedLimitKph", limit_int)
       published = limit_int
+    context = []
+    if fused.stop_detected:
+      context.append("stop")
+    if fused.give_way_detected:
+      context.append("give_way")
+    if fused.no_overtaking_detected:
+      context.append("no_overtaking")
+    if fused.roundabout_ahead_detected:
+      context.append("roundabout_ahead")
+    if fused.school_zone_detected:
+      context.append("school_zone")
+    params.put("HelioraUAESignContext", ",".join(context))
 
 
 if __name__ == "__main__":

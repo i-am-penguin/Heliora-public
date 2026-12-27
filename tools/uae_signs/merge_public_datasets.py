@@ -64,6 +64,16 @@ LISA_MAP = {
   "yield": UAESignClass.GIVE_WAY,
 }
 
+# Augmented LISA YOLO export (Zenodo / Roboflow, CC BY 4.0). US mph speeds are not mapped.
+LISA_YOLO_MAP = {
+  8: UAESignClass.NO_OVERTAKING,       # doNotPass
+  17: UAESignClass.NO_OVERTAKING,      # noPassingZone
+  27: UAESignClass.ROUNDABOUT_AHEAD,   # roundabout
+  28: UAESignClass.SCHOOL_ZONE,        # school
+  43: UAESignClass.STOP,               # stop
+  52: UAESignClass.GIVE_WAY,           # yield
+}
+
 
 def yolo_line(cls_id: int, x1: float, y1: float, x2: float, y2: float, w: int, h: int) -> str:
   cx = ((x1 + x2) / 2.0) / w
@@ -143,7 +153,7 @@ def ingest_gtsdb(zip_path: Path, extract_dir: Path, dst: Path, stats: dict) -> N
   stats["gtsdb"] = {"images_used": used, "mapped_boxes": mapped, "status": "ok"}
 
 
-def ingest_gtsrb_crops(train_zip: Path, extract_dir: Path, dst: Path, stats: dict, max_per_class: int = 80) -> None:
+def ingest_gtsrb_crops(train_zip: Path, extract_dir: Path, dst: Path, stats: dict, max_per_class: int = 220) -> None:
   """Composite a subset of mapped GTSRB crops onto blank canvases as detection samples."""
   if not train_zip.exists():
     stats["gtsrb"] = {"images_used": 0, "status": "missing"}
@@ -180,7 +190,7 @@ def ingest_gtsrb_crops(train_zip: Path, extract_dir: Path, dst: Path, stats: dic
   stats["gtsrb"] = {"images_used": used, "status": "ok", "note": "mapped crops composited; official licence unstated"}
 
 
-def ingest_dfg(img_tar: Path, annot_zip: Path, extract_dir: Path, dst: Path, stats: dict, max_images: int = 1200) -> None:
+def ingest_dfg(img_tar: Path, annot_zip: Path, extract_dir: Path, dst: Path, stats: dict, max_images: int = 2200) -> None:
   if not annot_zip.exists():
     stats["dfg"] = {"images_used": 0, "status": "annotations_missing"}
     return
@@ -245,7 +255,7 @@ def ingest_dfg(img_tar: Path, annot_zip: Path, extract_dir: Path, dst: Path, sta
   stats["dfg"] = {"images_used": used, "mapped_boxes": mapped, "status": "ok"}
 
 
-def ingest_tt100k(zip_path: Path, extract_dir: Path, dst: Path, stats: dict, max_images: int = 1500) -> None:
+def ingest_tt100k(zip_path: Path, extract_dir: Path, dst: Path, stats: dict, max_images: int = 2200) -> None:
   if not zip_path.exists():
     stats["tt100k"] = {"images_used": 0, "status": "missing"}
     return
@@ -304,7 +314,7 @@ def ingest_tt100k(zip_path: Path, extract_dir: Path, dst: Path, stats: dict, max
   stats["tt100k"] = {"images_used": used, "mapped_boxes": mapped, "status": "ok"}
 
 
-def ingest_lisa(zip_path: Path, extract_dir: Path, dst: Path, stats: dict, max_images: int = 800) -> None:
+def ingest_lisa(zip_path: Path, extract_dir: Path, dst: Path, stats: dict, max_images: int = 1200) -> None:
   if not zip_path.exists():
     stats["lisa"] = {"images_used": 0, "status": "missing"}
     return
@@ -365,6 +375,61 @@ def ingest_lisa(zip_path: Path, extract_dir: Path, dst: Path, stats: dict, max_i
   stats["lisa"] = {"images_used": used, "mapped_boxes": mapped, "status": "ok" if used else "parsed_zero"}
 
 
+def ingest_lisa_yolo(zip_path: Path, extract_dir: Path, dst: Path, stats: dict, max_images: int = 1200) -> None:
+  """Ingest the CC BY 4.0 augmented LISA YOLO export. Unmapped US signs become background."""
+  if not zip_path.exists() or zip_path.stat().st_size < 1000:
+    stats["lisa"] = {"images_used": 0, "status": "missing"}
+    return
+  extract_dir.mkdir(parents=True, exist_ok=True)
+  if not any(extract_dir.rglob("data.yaml")):
+    try:
+      with zipfile.ZipFile(zip_path) as z:
+        z.extractall(extract_dir)
+    except zipfile.BadZipFile:
+      stats["lisa"] = {"images_used": 0, "status": "bad_zip"}
+      return
+  label_paths = sorted(p for p in extract_dir.rglob("*.txt") if p.parent.name == "labels")
+  used = mapped = negatives = 0
+  for lbl in label_paths:
+    if used >= max_images:
+      break
+    img = None
+    for ext in (".jpg", ".jpeg", ".png"):
+      cand = lbl.parent.parent / "images" / (lbl.stem + ext)
+      if cand.exists():
+        img = cand
+        break
+    if img is None:
+      continue
+    lines = []
+    for raw in lbl.read_text(encoding="utf-8", errors="replace").splitlines():
+      parts = raw.split()
+      if len(parts) != 5:
+        continue
+      sign = LISA_YOLO_MAP.get(int(float(parts[0])))
+      if sign is None:
+        continue
+      cls, cx, cy, bw, bh = parts
+      lines.append(f"{SIGN_TO_CLASS_ID[sign]} {float(cx):.6f} {float(cy):.6f} {float(bw):.6f} {float(bh):.6f}")
+      mapped += 1
+    # Keep a bounded set of unmapped US frames as distractor negatives.
+    if not lines:
+      if negatives >= max_images // 4:
+        continue
+      negatives += 1
+    im = Image.open(img).convert("RGB")
+    split = "val" if used % 6 == 0 else "train"
+    add_image(dst, split, f"lisa_{used:05d}", im, lines)
+    used += 1
+  stats["lisa"] = {
+    "images_used": used,
+    "mapped_boxes": mapped,
+    "distractor_negatives": negatives,
+    "status": "ok" if used else "parsed_zero",
+    "licence": "CC BY 4.0",
+  }
+
+
 def merge(args) -> dict:
   dst = args.out_dir
   if dst.exists():
@@ -376,8 +441,16 @@ def merge(args) -> dict:
   ingest_gtsrb_crops(args.gtsrb_zip, args.work_dir / "gtsrb", dst, stats)
   ingest_dfg(args.dfg_images, args.dfg_annot, args.work_dir / "dfg", dst, stats)
   ingest_tt100k(args.tt100k_zip, args.work_dir / "tt100k", dst, stats)
-  lisa_zip = args.lisa_zip if args.lisa_zip.exists() else args.lisa_frames_zip
-  ingest_lisa(lisa_zip, args.work_dir / "lisa", dst, stats)
+  lisa_zip = args.lisa_zip if args.lisa_zip.exists() and args.lisa_zip.stat().st_size > 1000 else args.lisa_frames_zip
+  if lisa_zip.exists() and zipfile.is_zipfile(lisa_zip):
+    with zipfile.ZipFile(lisa_zip) as z:
+      yolo = any(name.endswith("data.yaml") for name in z.namelist())
+    if yolo:
+      ingest_lisa_yolo(lisa_zip, args.work_dir / "lisa", dst, stats)
+    else:
+      ingest_lisa(lisa_zip, args.work_dir / "lisa", dst, stats)
+  else:
+    stats["lisa"] = {"images_used": 0, "status": "missing"}
   n_train = len(list((dst / "images" / "train").glob("*.jpg")))
   n_val = len(list((dst / "images" / "val").glob("*.jpg")))
   stats["merged_train"] = n_train
