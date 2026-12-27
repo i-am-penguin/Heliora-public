@@ -1,5 +1,6 @@
 """Heliora features must stay inside stock Tesla steering and accel limits."""
 import math
+import unittest
 
 from opendbc.car.interfaces import ACCEL_MAX, ACCEL_MIN
 from opendbc.car.lateral import apply_steer_angle_limits_vm, get_max_angle_vm
@@ -43,7 +44,7 @@ STANDARD_LANES = LaneGeometry(
 )
 
 
-class TestStockLimitConstantsUnchanged:
+class TestStockLimitConstantsUnchanged(unittest.TestCase):
   def test_carcontroller_accel_limits_match_stock(self):
     assert CarControllerParams.ACCEL_MAX == STOCK_ACCEL_MAX
     assert CarControllerParams.ACCEL_MIN == STOCK_ACCEL_MIN
@@ -56,7 +57,7 @@ class TestStockLimitConstantsUnchanged:
     assert CarControllerParams.ANGLE_LIMITS.STEER_ANGLE_MAX == STOCK_STEER_ANGLE_MAX_DEG
 
 
-class TestLateralBufferCannotExceedSteerLimits:
+class TestLateralBufferCannotExceedSteerLimits(unittest.TestCase):
   def test_buffer_offset_is_centimetre_scale_not_steer_command(self):
     # The buffer is a modeld camera-path offset in meters, not a steering command.
     # Even at the maximum 0.25 m it cannot request more than the stock 360 deg EPS limit.
@@ -106,7 +107,7 @@ class TestLateralBufferCannotExceedSteerLimits:
     assert abs(limited) <= STOCK_STEER_ANGLE_MAX_DEG + 1e-6
 
 
-class TestUaeCannotExceedAccelOrSpeedLimits:
+class TestUaeCannotExceedAccelOrSpeedLimits(unittest.TestCase):
   def test_speed_limit_cap_never_raises_cruise_target(self):
     for v_cruise in (40.0, 80.0, 120.0, 160.0):
       for limit in (0.0, 60.0, 100.0, 120.0, 140.0):

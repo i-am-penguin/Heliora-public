@@ -149,7 +149,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CameraOffset", {PERSISTENT, FLOAT, "0.0"}},
     {"HelioraLateralBuffer", {PERSISTENT, BOOL, "0"}},
 
-    // Heliora UAE localisation
+    // Heliora UAE localization
     {"HelioraUAE", {PERSISTENT, BOOL, "1"}},                        // passive: speed-limit display + keep-right hints
     {"HelioraUAESpeedLimitKph", {CLEAR_ON_MANAGER_START, INT, "0"}},  // runtime value written by card, 0 = unknown
     {"HelioraUAESpeedLimitControl", {PERSISTENT, BOOL, "0"}},       // speed control: cap cruise target at limit + offset

@@ -201,7 +201,7 @@ class Car:
     return CS, RD
 
   def publish_speed_limit(self) -> None:
-    """Heliora UAE: expose the car's recognised speed limit (km/h, 0 = unknown) as HelioraUAESpeedLimitKph."""
+    """Heliora UAE: expose the car's recognized speed limit (km/h, 0 = unknown) as HelioraUAESpeedLimitKph."""
     if not self.heliora_uae:
       return
     raw = float(getattr(self.CI.CS, "speed_limit_kph", 0.0) or 0.0)

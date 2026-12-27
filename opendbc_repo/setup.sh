@@ -12,8 +12,8 @@ if ! command -v uv &>/dev/null; then
   curl -LsSf https://astral.sh/uv/install.sh | sh
 
   # must source this after install on some platforms
-  if [ -f $HOME/.local/bin/env ]; then
-    source $HOME/.local/bin/env
+  if [ -f "$HOME/.local/bin/env" ]; then
+    source "$HOME/.local/bin/env"
   fi
 fi
 
