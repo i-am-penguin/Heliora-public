@@ -108,6 +108,7 @@ def evaluate_models(
   use_cuda: bool = False,
   extra_dirs: list[Path] | None = None,
   max_segments: int = 0,
+  max_val_segments: int = 0,
 ) -> dict[str, Any]:
   if synthetic or comma2k19_dir is None:
     samples = list(iter_synthetic_samples(num_frames=max_frames))
@@ -131,6 +132,8 @@ def evaluate_models(
     dummy_ids = np.array(["/".join(p.parts[-3:]) for p in segs])
     _, val_seg_idx = split_train_val_indices(dummy_ids, val_fraction)
     val_segs = [segs[int(i)] for i in val_seg_idx]
+    if max_val_segments and max_val_segments > 0:
+      val_segs = val_segs[:max_val_segments]
 
     def factory():
       for seg in val_segs:
@@ -168,6 +171,8 @@ def main() -> None:
   ap.add_argument("--output-json", type=Path, required=True)
   ap.add_argument("--extra-data-dir", action="append", default=None)
   ap.add_argument("--max-segments", type=int, default=0)
+  ap.add_argument("--max-val-segments", type=int, default=0,
+                  help="Cap held-out segments scored after the train/val split (0 = all val segments).")
   args = ap.parse_args()
 
   report = evaluate_models(
@@ -181,6 +186,7 @@ def main() -> None:
     use_cuda=args.cuda,
     extra_dirs=args.extra_data_dir,
     max_segments=args.max_segments,
+    max_val_segments=args.max_val_segments,
   )
   args.output_json.parent.mkdir(parents=True, exist_ok=True)
   args.output_json.write_text(json.dumps(report, indent=2))
