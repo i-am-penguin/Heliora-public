@@ -6,26 +6,26 @@ OUT_FILENAME="../../FORD_CADS_64.dbc"
 build_bo(){
 id=$1
 # bo=$(($id + 287))
-bo=$(expr $id + 287)
+bo=$(expr "$id" + 287)
 
 len=64
 if [ "$id" = "22" ]; then
    len=24
 fi
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 BO_ ${bo} MRR_Detection_0${id}: ${len} MRR
 EOF
 
-build_bo_segment $id "01"
-build_bo_segment $id "02"
-build_bo_segment $id "03"
+build_bo_segment "$id" "01"
+build_bo_segment "$id" "02"
+build_bo_segment "$id" "03"
 if [ "$id" != "22" ]; then
-   build_bo_segment $id "04"
-   build_bo_segment $id "05"
-   build_bo_segment $id "06"
+   build_bo_segment "$id" "04"
+   build_bo_segment "$id" "05"
+   build_bo_segment "$id" "06"
 fi
-echo "" >> ${OUT_FILENAME}
+echo "" >> "${OUT_FILENAME}"
 
 }
 
@@ -33,7 +33,7 @@ build_bo_segment(){
    id=$1
    seg=$2
    base=$((($2 - 1)*72))
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
    SG_ CAN_DET_CONFID_AZIMUTH_${id}_${seg} : $(expr $base + 33)|2@0+ (1,0) [0|3] "" IFV_VFP
    SG_ CAN_DET_SUPER_RES_TARGET_${id}_${seg} : $(expr $base + 56)|1@0+ (1,0) [0|1] "" IFV_VFP
    SG_ CAN_DET_ND_TARGET_${id}_${seg} : $(expr $base + 48)|1@0+ (1,0) [0|1] "" IFV_VFP
@@ -51,14 +51,14 @@ EOF
 build_ba(){
 id=$1
 # bo=$(($id + 287))
-ba=$(expr $id + 287)
+ba=$(expr "$id" + 287)
 
 len=64
 if [ "$id" = "22" ]; then
    len=24
 fi
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 BA_ "GenMsgSendType" BO_ ${ba} 1;
 BA_ "GenMsgILSupport" BO_ ${ba} 1;
 BA_ "GenMsgNrOfRepetition" BO_ ${ba} 0;
@@ -67,13 +67,13 @@ BA_ "NetworkInitialization" BO_ ${ba} 0;
 BA_ "GenMsgDelayTime" BO_ ${ba} 0;
 EOF
 
-build_ba_segment $ba $id "01"
-build_ba_segment $ba $id "02"
-build_ba_segment $ba $id "03"
+build_ba_segment "$ba" "$id" "01"
+build_ba_segment "$ba" "$id" "02"
+build_ba_segment "$ba" "$id" "03"
 if [ "$id" != "22" ]; then
-   build_ba_segment $ba $id "04"
-   build_ba_segment $ba $id "05"
-   build_ba_segment $ba $id "06"
+   build_ba_segment "$ba" "$id" "04"
+   build_ba_segment "$ba" "$id" "05"
+   build_ba_segment "$ba" "$id" "06"
 fi
 
 }
@@ -83,7 +83,7 @@ build_ba_segment(){
    id=$2
    seg=$3
    
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 BA_ "GenSigVtEn" SG_ ${ba} CAN_DET_CONFID_AZIMUTH_${id}_${seg} "CAN_DET_CONFID_AZIMUTH_${id}_${seg}";
 BA_ "GenSigVtName" SG_ ${ba} CAN_DET_CONFID_AZIMUTH_${id}_${seg} "CAN_DET_CONFID_AZIMUTH_${id}_${seg}";
 BA_ "GenSigSendType" SG_ ${ba} CAN_DET_CONFID_AZIMUTH_${id}_${seg} 0;
@@ -114,15 +114,15 @@ EOF
 build_val(){
 id=$1
 # bo=$(($id + 287))
-val=$(expr $id + 287)
+val=$(expr "$id" + 287)
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 VAL_ ${val} CAN_DET_CONFID_AZIMUTH_${id}_01 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
 VAL_ ${val} CAN_DET_CONFID_AZIMUTH_${id}_02 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
 VAL_ ${val} CAN_DET_CONFID_AZIMUTH_${id}_03 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
 EOF
 if [ "$id" != "22" ]; then
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 VAL_ ${val} CAN_DET_CONFID_AZIMUTH_${id}_04 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
 VAL_ ${val} CAN_DET_CONFID_AZIMUTH_${id}_05 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
 VAL_ ${val} CAN_DET_CONFID_AZIMUTH_${id}_06 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
@@ -132,7 +132,7 @@ fi
 }
 
 
-cat <<EOF > ${OUT_FILENAME}
+cat <<EOF > "${OUT_FILENAME}"
 VERSION ""
 
 
@@ -358,7 +358,7 @@ EOF
 
 build_bo "04"
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 BO_ 351 MRR_Detection_064: 8 MRR
    SG_ CAN_DET_CONFID_AZIMUTH_64 : 33|2@0+ (1,0) [0|3] "" IFV_VFP
    SG_ CAN_DET_SUPER_RES_TARGET_64 : 56|1@0+ (1,0) [0|1] "" IFV_VFP
@@ -775,7 +775,7 @@ build_bo "20"
 build_bo "19"
 build_bo "18"
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 BO_ 341 MRR_Detection_054: 8 MRR
    SG_ CAN_DET_CONFID_AZIMUTH_54 : 33|2@0+ (1,0) [0|3] "" IFV_VFP
    SG_ CAN_DET_SUPER_RES_TARGET_54 : 56|1@0+ (1,0) [0|1] "" IFV_VFP
@@ -890,7 +890,7 @@ build_bo "05"
 build_bo "03"
 build_bo "02"
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 BO_ 256 MRR_Status_CANVersion: 8 MRR
    SG_ CAN_USC_SECTION_COMPATIBILITY : 23|16@0+ (1,0) [0|65535] "" External_Tool
    SG_ CAN_PCAN_MINOR_MRR : 7|8@0+ (1,0) [0|255] "" IFV_VFP
@@ -914,7 +914,7 @@ EOF
 
 build_bo "01"
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 BA_DEF_ SG_ "CrossOver_InfoCAN" ENUM "No","Yes";
 BA_DEF_ SG_ "CrossOver_LIN" ENUM "No","Yes","No","Yes";
 BA_DEF_ SG_ "UsedOnPgmDBC" ENUM "No","Yes","No","Yes","No","Yes";
@@ -1272,7 +1272,7 @@ EOF
 
 build_ba "04"
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 BA_ "GenMsgSendType" BO_ 351 1;
 BA_ "GenMsgILSupport" BO_ 351 1;
 BA_ "GenMsgNrOfRepetition" BO_ 351 0;
@@ -2301,7 +2301,7 @@ build_ba "20"
 build_ba "19"
 build_ba "18"
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 BA_ "GenMsgSendType" BO_ 341 1;
 BA_ "GenMsgILSupport" BO_ 341 1;
 BA_ "GenMsgNrOfRepetition" BO_ 341 0;
@@ -2560,7 +2560,7 @@ build_ba "05"
 build_ba "03"
 build_ba "02"
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 BA_ "GenMsgSendType" BO_ 256 1;
 BA_ "GenMsgILSupport" BO_ 256 1;
 BA_ "GenMsgNrOfRepetition" BO_ 256 0;
@@ -2624,7 +2624,7 @@ EOF
 
 build_ba "01"
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 BA_DEF_DEF_ "CrossOver_InfoCAN" "No";
 BA_DEF_DEF_ "CrossOver_LIN" "No";
 BA_DEF_DEF_ "UsedOnPgmDBC" "Yes";
@@ -2758,7 +2758,7 @@ EOF
 
 build_val "04"
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 VAL_ 351 CAN_DET_CONFID_AZIMUTH_64 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
 VAL_ 350 CAN_DET_CONFID_AZIMUTH_63 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
 VAL_ 349 CAN_DET_CONFID_AZIMUTH_62 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
@@ -2801,7 +2801,7 @@ build_val "20"
 build_val "19"
 build_val "18"
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 VAL_ 341 CAN_DET_CONFID_AZIMUTH_54 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
 VAL_ 340 CAN_DET_CONFID_AZIMUTH_53 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
 VAL_ 339 CAN_DET_CONFID_AZIMUTH_52 3 "Low" 2 "Medium_Low" 1 "Medium_High" 0 "High";
@@ -2828,7 +2828,7 @@ build_val "05"
 build_val "03"
 build_val "02"
 
-cat <<EOF >> ${OUT_FILENAME}
+cat <<EOF >> "${OUT_FILENAME}"
 VAL_ 257 CAN_INTERFERENCE_TYPE 2 "Star PD-Like" 1 "Slow FMCW" 0 "No Interference";
 VAL_ 257 CAN_RECOMMEND_UNCONVERGE 1 "Recommended" 0 "Not Recommended";
 VAL_ 257 CAN_RADAR_ALIGN_INCOMPLETE 1 "Alignment Incomplete" 0 "Alignment Completed";

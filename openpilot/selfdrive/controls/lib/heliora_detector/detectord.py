@@ -32,7 +32,8 @@ CAM_TO_CAPNP = {"road": "road", "wideRoad": "wideRoad"}
 
 def _try_vision_client():
   try:
-    from openpilot.cereal.visionipc import VisionIpcClient, VisionStreamType
+    from msgq.visionipc import VisionIpcClient
+    from openpilot.cereal.visionipc import VisionStreamType
     return VisionIpcClient, VisionStreamType
   except Exception:
     return None, None

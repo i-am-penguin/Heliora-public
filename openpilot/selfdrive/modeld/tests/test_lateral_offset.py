@@ -1,4 +1,3 @@
-import math
 import numpy as np
 import pytest
 
@@ -109,7 +108,7 @@ class TestLateralBufferController:
     # Negative offset = shift car RIGHT away from left vehicle
     assert ctrl.current_offset == pytest.approx(-MAX_BUFFER_OFFSET, abs=1e-6)
 
-    # Smoothly return to centre when clear
+    # Smoothly return to center when clear
     for _ in range(80):
       off = ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
@@ -181,7 +180,7 @@ class TestLateralBufferController:
       )
     assert ctrl.current_offset == pytest.approx(-MAX_BUFFER_OFFSET)
 
-    # Second vehicle arrives on right -> ramps back to centre
+    # Second vehicle arrives on right -> ramps back to center
     for _ in range(80):
       ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,

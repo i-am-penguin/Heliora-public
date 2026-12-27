@@ -19,9 +19,14 @@ def main():
   ldw = LaneDepartureWarning()
   longitudinal_planner = LongitudinalPlanner(CP)
   pm = messaging.PubMaster(['longitudinalPlan', 'driverAssistance'])
+  # Detector tracks are optional. Replay logs and cars without the detector must
+  # keep publishing valid plans when this service is absent.
   sm = messaging.SubMaster(['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState',
                             'vehicleParameters', 'helioraObjectTracks'],
-                           poll='modelV2')
+                           poll='modelV2',
+                           ignore_alive=['helioraObjectTracks'],
+                           ignore_avg_freq=['helioraObjectTracks'],
+                           ignore_valid=['helioraObjectTracks'])
 
   while True:
     sm.update()

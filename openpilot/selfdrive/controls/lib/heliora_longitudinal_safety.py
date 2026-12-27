@@ -1,6 +1,6 @@
 """Heliora longitudinal safety overlays for Tesla Model Y (HW4).
 
-Default stock openpilot behaviour is unchanged unless the
+Default stock openpilot behavior is unchanged unless the
 ``HelioraLongitudinalSafety`` Param is enabled.
 
 The overlay:
@@ -200,8 +200,8 @@ def select_controlling_lead(lead_one: LeadCandidate | None,
   candidates: list[LeadCandidate] = []
   if lead_one is not None and lead_one.present and lead_one.d_rel > 0.0:
     candidates.append(lead_one)
-  if lead_two_is_cut_in(lead_two, prev_lead_two_y, v_ego):
-    candidates.append(lead_two)  # type: ignore[arg-type]
+  if lead_two is not None and lead_two_is_cut_in(lead_two, prev_lead_two_y, v_ego):
+    candidates.append(lead_two)
   if extra:
     for c in extra:
       if c.present and c.d_rel > 0.0:

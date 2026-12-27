@@ -139,7 +139,7 @@ class LongitudinalPlanner:
 
     object_tracks = None
     try:
-      if 'helioraObjectTracks' in sm.data:
+      if 'helioraObjectTracks' in sm.data and sm.seen.get('helioraObjectTracks', False):
         object_tracks = sm['helioraObjectTracks']
     except Exception:
       object_tracks = None

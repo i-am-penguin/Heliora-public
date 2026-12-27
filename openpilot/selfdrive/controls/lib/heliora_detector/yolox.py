@@ -110,7 +110,8 @@ class YoloxNano:
         self.fallback_reason = f"missing model {self.model_path}: {exc}"
         return
     try:
-      import onnxruntime as ort
+      import importlib
+      ort = importlib.import_module("onnxruntime")
     except Exception as exc:
       self.fallback_reason = f"onnxruntime unavailable: {exc}"
       return

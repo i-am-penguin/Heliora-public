@@ -48,7 +48,7 @@ def test_overlay_uses_detector_pedestrian_when_available():
 
 def test_yolox_letterbox_and_blank_infer():
   img = np.zeros((240, 320, 3), dtype=np.uint8)
-  canvas, scale, pad = letterbox(img, 416)
+  canvas, _scale, _pad = letterbox(img, 416)
   assert canvas.shape == (416, 416, 3)
   model = YoloxNano()
   # Model may be present via LFS; either way infer must not throw.

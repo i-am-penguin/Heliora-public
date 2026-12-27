@@ -27,7 +27,7 @@ DESCRIPTIONS = {
   ),
   "HelioraLateralBuffer": tr_noop(
     "Gently shift laterally (up to 0.25 m) away from a vehicle detected in the adjacent blind spot " +
-    "above 40 km/h, staying inside lane lines and smoothly returning to centre when clear."
+    "above 40 km/h, staying inside lane lines and smoothly returning to center when clear."
   ),
   "HelioraLongitudinalSafety": tr_noop(
     "Brake earlier for cutting-in vehicles, crossing pedestrians, and stationary leads, " +
