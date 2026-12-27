@@ -287,6 +287,7 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
   if getattr(stack, "long_safety_obj", None) is not None and hasattr(stack.long_safety_obj, "reset"):
     stack.long_safety_obj.reset()
     stack.long_safety_obj.set_enabled(True)
+  stack._realistic_perception = None
 
   lp = stack.cereal_log.VehicleParameters.new_message()
   lp.stiffnessFactor = 1.0
@@ -328,8 +329,22 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
     for act in actors:
       act.step(DT_SIM, t, ego.s)
 
+    perception = getattr(stack, "perception_mode", "realistic")
     sig = compute_traffic_signals(ego, actors, road.lane_width_m,
-                                  long_safety=bool(getattr(stack, "long_safety_supported", False)))
+                                  long_safety=bool(getattr(stack, "long_safety_supported", False)) and perception == "perfect")
+    perceived_dist = sig["lead_dist"]
+    perceived_v = sig["lead_v"]
+    perceived_kind = sig.get("lead_kind", "car")
+    if perception == "realistic":
+      if not hasattr(stack, "_realistic_perception") or stack._realistic_perception is None:
+        from tools.heliora_sim.perception import RealisticPerception
+        stack._realistic_perception = RealisticPerception(
+          weather="clear", seed=1, detector_enabled=bool(getattr(stack, "long_safety_supported", False)),
+        )
+      seen = stack._realistic_perception.observe(t, ego, actors, bool(getattr(stack, "long_safety_supported", False)))
+      perceived_dist = seen.d_rel
+      perceived_v = seen.v_lead
+      perceived_kind = seen.kind
     if sig["min_any_gap"] is not None:
       if min_gap_m is None or sig["min_any_gap"] < min_gap_m:
         min_gap_m = sig["min_any_gap"]
@@ -407,10 +422,10 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
 
       m_v2 = _make_model_v2_msg(stack, ego.v, k_ahead)
       curve_offset = stack.curve_speed.update(m_v2, lp.roll)
-      a_target = _compute_idm_accel(ego.v, v_cruise, sig["lead_dist"], sig["lead_v"], curve_offset)
+      a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, curve_offset)
       if getattr(stack, "long_safety_obj", None) is not None:
         decision = stack.long_safety_obj.apply_lead(
-          ego.v, a_target, sig["lead_dist"], sig["lead_v"], kind=sig.get("lead_kind", "car"),
+          ego.v, a_target, perceived_dist, perceived_v, kind=perceived_kind,
         )
         a_target = decision.a_target
 

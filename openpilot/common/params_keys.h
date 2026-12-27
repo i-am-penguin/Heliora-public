@@ -149,4 +149,5 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CameraOffset", {PERSISTENT, FLOAT, "0.0"}},
     {"HelioraLateralBuffer", {PERSISTENT, BOOL, "0"}},
     {"HelioraLongitudinalSafety", {PERSISTENT, BOOL, "0"}},
+    {"HelioraObjectDetector", {PERSISTENT, BOOL, "0"}},
 };

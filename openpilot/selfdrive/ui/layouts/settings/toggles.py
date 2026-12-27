@@ -33,6 +33,10 @@ DESCRIPTIONS = {
     "Brake earlier for cutting-in vehicles, crossing pedestrians, and stationary leads, " +
     "using the full Tesla allowed deceleration range in emergencies. Does not change panda safety limits."
   ),
+  "HelioraObjectDetector": tr_noop(
+    "Run the Apache-2.0 YOLOX-Nano detector on the road and wide cameras for pedestrians, " +
+    "cyclists, and vehicles. Falls back to stock lead vehicles if the detector is unavailable."
+  ),
   "AlwaysOnDM": tr_noop("Enable driver monitoring even when openpilot is not engaged."),
   'RecordFront': tr_noop("Upload data from the cabin camera and help improve the driver monitoring algorithm."),
   "IsMetric": tr_noop("Display speed in km/h instead of mph."),
@@ -74,6 +78,12 @@ class TogglesLayout(Widget):
       "HelioraLongitudinalSafety": (
         lambda: tr("Longitudinal Safety Overlay"),
         DESCRIPTIONS["HelioraLongitudinalSafety"],
+        "warning.png",
+        False,
+      ),
+      "HelioraObjectDetector": (
+        lambda: tr("Road Object Detector"),
+        DESCRIPTIONS["HelioraObjectDetector"],
         "warning.png",
         False,
       ),

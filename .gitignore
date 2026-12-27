@@ -98,3 +98,10 @@ build/
 .context/
 PLAN.md
 TASK.md
+
+# Heliora simulation outputs (keep the written report; do not commit bulky JSON/HTML)
+sim_reports/
+sim_reports_full/*.json
+sim_reports_full/*.html
+sim_reports_full/*.jsonl
+sim_reports_full/*_checkpoint.jsonl

@@ -18,6 +18,7 @@ from tools.heliora_sim.generator import (
 )
 from tools.heliora_sim.gpu_harness.carla_runner import is_carla_available, run_carla_scenario
 from tools.heliora_sim.gpu_harness.metadrive_runner import is_metadrive_available, run_metadrive_scenario
+from tools.heliora_sim.perception import RealisticPerception
 from tools.heliora_sim.physics import (
   DT_MODEL,
   DT_SIM,
@@ -74,7 +75,8 @@ def _perception_noise_std(spec: FullScenarioSpec) -> tuple[float, float]:
   return lat_std, curv_std
 
 
-def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack) -> dict[str, Any]:
+def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack,
+                              perception: str = "realistic") -> dict[str, Any]:
   """Run any FullScenarioSpec at 100 Hz using REAL openpilot + opendbc Tesla controls on CPU."""
   road = build_road_from_config(spec.road)
   lane_width = max(3.0, float(spec.road.lane_width_m))
@@ -107,6 +109,13 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack) -> di
   plant = TeslaModelYPlant(initial_v=v_cruise, initial_d=spec.initial_d)
   rng = np.random.default_rng(spec.seed)
   lat_noise_std, curv_noise_std = _perception_noise_std(spec)
+  realistic = None
+  if perception == "realistic":
+    realistic = RealisticPerception(
+      weather=spec.env.weather,
+      seed=spec.seed,
+      detector_enabled=bool(getattr(stack, "long_safety_supported", False)),
+    )
 
   lp = SimpleNamespace(
     stiffnessFactor=1.0,
@@ -148,7 +157,15 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack) -> di
       a.step(DT_SIM, t, ego.s)
 
     sig = compute_traffic_signals(ego, actors, lane_width=lane_width,
-                                  long_safety=bool(getattr(stack, "long_safety_supported", False)))
+                                  long_safety=bool(getattr(stack, "long_safety_supported", False)) and perception == "perfect")
+    perceived_dist = sig["lead_dist"]
+    perceived_v = sig["lead_v"]
+    perceived_kind = sig.get("lead_kind", "car")
+    if realistic is not None:
+      seen = realistic.observe(t, ego, actors, bool(getattr(stack, "long_safety_supported", False)))
+      perceived_dist = seen.d_rel
+      perceived_v = seen.v_lead
+      perceived_kind = seen.kind
     if sig["min_any_gap"] is not None:
       g = sig["min_any_gap"]
       if min_gap_m is None or g < min_gap_m:
@@ -200,10 +217,10 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack) -> di
 
       m_v2 = _make_model_v2_msg(stack, ego.v, k_ahead)
       curve_offset = stack.curve_speed.update(m_v2, lp.roll)
-      a_target = _compute_idm_accel(ego.v, v_cruise, sig["lead_dist"], sig["lead_v"], curve_offset)
+      a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, curve_offset)
       if getattr(stack, "long_safety_obj", None) is not None:
         decision = stack.long_safety_obj.apply_lead(
-          ego.v, a_target, sig["lead_dist"], sig["lead_v"], kind=sig.get("lead_kind", "car"),
+          ego.v, a_target, perceived_dist, perceived_v, kind=perceived_kind,
         )
         a_target = decision.a_target
 
@@ -297,6 +314,7 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack) -> di
     "category": spec.category,
     "description": spec.description,
     "backend": "controls_100hz",
+    "perception": perception,
     "multicam": False,
     "duration_s": spec.duration_s,
     "v_cruise_kph": round(spec.v_cruise_kph, 1),
@@ -340,5 +358,5 @@ def run_full_scenario(
   if chosen == "controls":
     if stack is None:
       raise ValueError("BranchStack is required for controls backend")
-    return run_controls_full_scenario(spec, stack)
+    return run_controls_full_scenario(spec, stack, perception=getattr(stack, "perception_mode", "realistic"))
   raise ValueError(f"Unknown backend: {backend}")

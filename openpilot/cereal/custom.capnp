@@ -13,7 +13,49 @@ $Cxx.namespace("cereal");
 struct CustomReserved0 @0x81c2f05a394cf4af {
 }
 
-struct CustomReserved1 @0xaedffd8f31e7b55d {
+# HelioraObjectTracks is the shared detector output for road/wide cameras and,
+# when present, Tesla side-camera fusion (cloud/side-fusion / feature/multicam).
+# CustomReserved0 / @107 remains available for HelioraMultiCamState.
+struct HelioraObjectTracks @0xaedffd8f31e7b55d {
+  available @0 :Bool;
+  modelName @1 :Text;
+  modelLicense @2 :Text;
+  inferenceMs @3 :Float32;
+  fallbackReason @4 :Text;
+  frameAgeMs @5 :Float32;
+  tracks @6 :List(Track);
+
+  enum Class {
+    unknown @0;
+    pedestrian @1;
+    cyclist @2;
+    vehicle @3;
+  }
+
+  enum Camera {
+    unknown @0;
+    road @1;
+    wideRoad @2;
+    leftRepeater @3;
+    rightRepeater @4;
+    leftPillar @5;
+    rightPillar @6;
+    rear @7;
+  }
+
+  struct Track {
+    trackId @0 :UInt32;
+    class @1 :Class;
+    dRel @2 :Float32;       # m ahead of ego, camera-geometry range
+    yRel @3 :Float32;       # m, openpilot sign: +left
+    vLead @4 :Float32;      # m/s absolute longitudinal
+    vLat @5 :Float32;       # m/s, +left
+    dRelStd @6 :Float32;
+    yRelStd @7 :Float32;
+    prob @8 :Float32;
+    sourceCamera @9 :Camera;
+    occluded @10 :Bool;
+  }
 }
 
 struct CustomReserved2 @0xf35cc4560bbf6ec2 {

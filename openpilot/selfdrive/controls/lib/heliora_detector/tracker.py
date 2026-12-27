@@ -1,0 +1,86 @@
+"""Tiny IoU tracker that estimates longitudinal and lateral velocity."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from openpilot.selfdrive.controls.lib.heliora_detector.geometry import closing_speed
+from openpilot.selfdrive.controls.lib.heliora_detector.yolox import Detection
+
+
+def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+  xx1 = max(a[0], b[0])
+  yy1 = max(a[1], b[1])
+  xx2 = min(a[2], b[2])
+  yy2 = min(a[3], b[3])
+  inter = max(0.0, xx2 - xx1) * max(0.0, yy2 - yy1)
+  area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+  area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+  return inter / max(1e-6, area_a + area_b - inter)
+
+
+@dataclass
+class Track:
+  track_id: int
+  cls: str
+  d_rel: float
+  y_rel: float
+  v_lead: float
+  v_lat: float
+  prob: float
+  box: tuple[float, float, float, float]
+  age: int = 1
+  misses: int = 0
+  source_camera: str = "road"
+
+
+@dataclass
+class ObjectTracker:
+  next_id: int = 1
+  tracks: list[Track] = field(default_factory=list)
+
+  def update(self, detections: list[tuple[Detection, float, float]], dt: float, v_ego: float,
+             source_camera: str = "road") -> list[Track]:
+    unmatched = set(range(len(detections)))
+    for tr in self.tracks:
+      best_i = -1
+      best_iou = 0.25
+      for i in unmatched:
+        det, _, _ = detections[i]
+        if det.cls != tr.cls:
+          continue
+        iou = _iou(tr.box, det.box)
+        if iou > best_iou:
+          best_iou = iou
+          best_i = i
+      if best_i < 0:
+        tr.misses += 1
+        continue
+      unmatched.remove(best_i)
+      det, d_rel, y_rel = detections[best_i]
+      tr.v_lead = closing_speed(tr.d_rel, d_rel, dt, v_ego)
+      tr.v_lat = (y_rel - tr.y_rel) / max(dt, 1e-3)
+      tr.d_rel = d_rel
+      tr.y_rel = y_rel
+      tr.prob = det.prob
+      tr.box = det.box
+      tr.age += 1
+      tr.misses = 0
+      tr.source_camera = source_camera
+
+    for i in unmatched:
+      det, d_rel, y_rel = detections[i]
+      self.tracks.append(Track(
+        track_id=self.next_id,
+        cls=det.cls,
+        d_rel=d_rel,
+        y_rel=y_rel,
+        v_lead=max(0.0, v_ego),
+        v_lat=0.0,
+        prob=det.prob,
+        box=det.box,
+        source_camera=source_camera,
+      ))
+      self.next_id += 1
+
+    self.tracks = [t for t in self.tracks if t.misses <= 4]
+    return list(self.tracks)

@@ -36,9 +36,13 @@ from tools.heliora_sim.scenarios import build_scenarios, run_route_replay_check,
 _WORKER_STACK = None
 
 
+_WORKER_PERCEPTION = "realistic"
+
+
 def _init_controls_worker() -> None:
   global _WORKER_STACK
   _WORKER_STACK = load_branch_stack()
+  _WORKER_STACK.perception_mode = _WORKER_PERCEPTION
 
 
 def _run_controls_worker(spec_dict: dict[str, Any]) -> dict[str, Any]:
@@ -125,6 +129,8 @@ def main() -> int:
   parser.add_argument("--resume", action="store_true", help="Resume from existing checkpoint JSONL")
   parser.add_argument("--compare", nargs=2, metavar=("BASE_JSON", "CAND_JSON"), help="Compare two report JSONs and exit")
   parser.add_argument("--compare-out", default=None, help="Output path for comparison Markdown")
+  parser.add_argument("--perception", choices=["perfect", "realistic"], default="realistic",
+                      help="Lead/pedestrian perception model (default: realistic)")
   args = parser.parse_args()
 
   if args.compare:
@@ -154,6 +160,9 @@ def main() -> int:
 
   completed = _load_checkpoint(ckpt_path) if args.resume else {}
   stack = load_branch_stack()
+  stack.perception_mode = args.perception
+  global _WORKER_PERCEPTION
+  _WORKER_PERCEPTION = args.perception
 
   ordered_ids: list[str] = []
   if not args.no_core:
@@ -245,6 +254,7 @@ def main() -> int:
       "detected_features": stack.detected_features,
       "camera_offset_supported": stack.camera_offset_supported,
       "lateral_buffer_active": stack.lateral_buffer_obj is not None,
+      "perception": args.perception,
       "seed": args.seed,
       "runtime_s": round(runtime_s, 3),
     },

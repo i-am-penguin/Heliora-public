@@ -30,6 +30,9 @@ class DrivingLayoutMici(NavScroller):
     long_safety_toggle = BigParamControl("longitudinal safety", "HelioraLongitudinalSafety",
                                          description="Brake earlier for cut-ins, crossing pedestrians, and stationary leads.\n" +
                                                      "Uses the full Tesla allowed decel range in emergencies.")
+    detector_toggle = BigParamControl("road object detector", "HelioraObjectDetector",
+                                      description="Detect pedestrians, cyclists, and vehicles on the road and wide cameras.\n" +
+                                                  "Falls back to stock lead vehicles if the detector is unavailable.")
     always_on_dm_toggle = BigParamControl("always-on driver monitor", "AlwaysOnDM", description="Monitor the driver even when openpilot is not engaged.")
     enable_openpilot = BigParamControl("enable openpilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description="Enable to use openpilot driver assistance.\n" +
@@ -42,6 +45,7 @@ class DrivingLayoutMici(NavScroller):
       ldw_toggle,
       lateral_buffer_toggle,
       long_safety_toggle,
+      detector_toggle,
       enable_openpilot,
     ])
 
@@ -50,6 +54,7 @@ class DrivingLayoutMici(NavScroller):
       ("IsLdwEnabled", ldw_toggle),
       ("HelioraLateralBuffer", lateral_buffer_toggle),
       ("HelioraLongitudinalSafety", long_safety_toggle),
+      ("HelioraObjectDetector", detector_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )

@@ -101,6 +101,59 @@ class SafetyDecision:
   reason: str = ""
 
 
+def _track_class_name(track: Any) -> str:
+  raw = getattr(track, "class_", None)
+  if raw is None:
+    raw = getattr(track, "class", None)
+  if raw is None and isinstance(track, dict):
+    raw = track.get("class", track.get("cls", "vehicle"))
+  name = str(raw).split(".")[-1].lower()
+  if "ped" in name:
+    return "pedestrian"
+  if "cycl" in name or "bike" in name:
+    return "cyclist"
+  return "vehicle"
+
+
+def leads_from_object_tracks(object_tracks: Any, min_prob: float = 0.40) -> list[LeadCandidate]:
+  """Convert helioraObjectTracks into overlay lead candidates.
+
+  Pedestrians and cyclists are only available from this detector path.
+  Vehicles from the detector can supplement model/radar leads for cut-ins.
+  """
+  if object_tracks is None:
+    return []
+  available = bool(getattr(object_tracks, "available", False) if not isinstance(object_tracks, dict)
+                   else object_tracks.get("available", False))
+  if not available:
+    return []
+  tracks = getattr(object_tracks, "tracks", None) if not isinstance(object_tracks, dict) else object_tracks.get("tracks", [])
+  out: list[LeadCandidate] = []
+  for tr in tracks or []:
+    if isinstance(tr, dict):
+      prob = float(tr.get("prob", 0.0))
+      d_rel = float(tr.get("dRel", 0.0))
+      y_rel = float(tr.get("yRel", 0.0))
+      v_lead = float(tr.get("vLead", 0.0))
+      kind = _track_class_name(tr)
+      occluded = bool(tr.get("occluded", False))
+    else:
+      prob = float(getattr(tr, "prob", 0.0))
+      d_rel = float(getattr(tr, "dRel", 0.0))
+      y_rel = float(getattr(tr, "yRel", 0.0))
+      v_lead = float(getattr(tr, "vLead", 0.0))
+      kind = _track_class_name(tr)
+      occluded = bool(getattr(tr, "occluded", False))
+    if occluded or prob < min_prob or d_rel <= 0.4:
+      continue
+    # Crossing / near-path objects only. Adjacent-lane vehicles stay with leadTwo.
+    corridor = 4.2 if kind in ("pedestrian", "cyclist") else 3.6
+    if abs(y_rel) > corridor:
+      continue
+    out.append(LeadCandidate(d_rel=d_rel, v_lead=max(0.0, v_lead), y_rel=y_rel, kind=kind, source="detector"))
+  return out
+
+
 def _lead_from_radar(lead: Any) -> LeadCandidate | None:
   if lead is None:
     return None
@@ -241,10 +294,14 @@ class HelioraLongitudinalSafety:
       self.set_enabled(False)
     return self.enabled
 
-  def apply_radar(self, v_ego: float, a_target: float, radar_state: Any) -> SafetyDecision:
+  def apply_radar(self, v_ego: float, a_target: float, radar_state: Any,
+                  object_tracks: Any = None) -> SafetyDecision:
     lead_one = _lead_from_radar(getattr(radar_state, "leadOne", None) if radar_state is not None else None)
     lead_two = _lead_from_radar(getattr(radar_state, "leadTwo", None) if radar_state is not None else None)
-    lead = select_controlling_lead(lead_one, lead_two, prev_lead_two_y=self._prev_lead_two_y, v_ego=v_ego)
+    extra = leads_from_object_tracks(object_tracks)
+    lead = select_controlling_lead(
+      lead_one, lead_two, extra=extra, prev_lead_two_y=self._prev_lead_two_y, v_ego=v_ego,
+    )
     if lead_two is not None:
       self._prev_lead_two_y = lead_two.y_rel
     decision = escalate_braking(

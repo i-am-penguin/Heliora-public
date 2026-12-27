@@ -35,6 +35,7 @@ class BranchStack:
   uae_module: Any = None
   long_safety_obj: Any = None
   long_safety_supported: bool = False
+  perception_mode: str = "realistic"
 
 
 def _probe_lateral_offset() -> tuple[Any, Any, Any, bool, list[str]]:
@@ -105,6 +106,14 @@ def _probe_uae_module() -> tuple[Any, list[str]]:
 
 def load_branch_stack() -> BranchStack:
   """Instantiate real openpilot & opendbc Tesla Model Y control stack from current PYTHONPATH."""
+  import os
+  import sys
+  target = os.environ.get("HELIORA_TARGET_REPO")
+  if target:
+    for p in (os.path.join(target, "opendbc_repo"), target):
+      if p in sys.path:
+        sys.path.remove(p)
+      sys.path.insert(0, p)
   from opendbc.car.structs import car as car_structs
   from opendbc.car.tesla.carcontroller import CarController
   from opendbc.car.tesla.fingerprints import FW_VERSIONS
@@ -184,6 +193,7 @@ def load_branch_stack() -> BranchStack:
     uae_module=uae_mod,
     long_safety_obj=long_safety_obj,
     long_safety_supported=long_safety_supported,
+    perception_mode="realistic",
   )
 
 

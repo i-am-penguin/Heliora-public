@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Usage:
-#   ./sim_full.sh <branch> [--count 1000] [--backend auto|controls|metadrive|carla] [--multicam] [--resume] [--workers 4]
+#   ./sim_full.sh <branch> [--count 1000] [--backend auto|controls|metadrive|carla] [--perception perfect|realistic] [--multicam] [--resume] [--workers 4]
 #   ./sim_full.sh --compare <base.json> <cand.json> [--compare-out <out.md>]
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,7 +39,10 @@ trap cleanup EXIT
 
 git -C "$REPO_ROOT" worktree add --detach --quiet "$WT_DIR" "$REF"
 
-export PYTHONPATH="$WT_DIR:$WT_DIR/opendbc_repo:$REPO_ROOT"
+# Simulator harness comes from this checkout so every branch is scored with the
+# same perception model. openpilot/opendbc controls still load from the target worktree.
+export HELIORA_TARGET_REPO="$WT_DIR"
+export PYTHONPATH="$REPO_ROOT:$WT_DIR:$WT_DIR/opendbc_repo"
 
 "$VENV_PY" "$REPO_ROOT/tools/heliora_sim/batch_runner.py" \
   --branch "$BRANCH" \

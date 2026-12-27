@@ -137,7 +137,15 @@ class LongitudinalPlanner:
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
-    safety = self.heliora_long_safety.apply_radar(v_ego, self.output_a_target, sm['radarState'])
+    object_tracks = None
+    try:
+      if 'helioraObjectTracks' in sm.data:
+        object_tracks = sm['helioraObjectTracks']
+    except Exception:
+      object_tracks = None
+    safety = self.heliora_long_safety.apply_radar(
+      v_ego, self.output_a_target, sm['radarState'], object_tracks=object_tracks,
+    )
     if self.heliora_long_safety.enabled:
       self.output_a_target = float(safety.a_target)
       if safety.fcw and not sm['carState'].standstill:
