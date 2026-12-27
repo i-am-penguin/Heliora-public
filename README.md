@@ -9,8 +9,9 @@ Private fork of [commaai/openpilot](https://github.com/commaai/openpilot) `maste
    - Positive value shifts the car left (toward the left lane line); negative value shifts right.
    - Set over SSH: `echo -n 0.05 > /data/params/d/CameraOffset` (reset to `0.0` to disable).
 3. Adjacent-vehicle lateral buffer (`HelioraLateralBuffer`) — **implemented on `feature/lateral-buffer`** (default OFF; toggleable in Driving settings or via `echo -n 1 > /data/params/d/HelioraLateralBuffer`). Uses Tesla blind-spot CAN signals (`DAS_status.DAS_blindSpotRearLeft` / `DAS_blindSpotRearRight`) and `modelV2` lane-line/road-edge geometry to shift up to `0.25` m away from an adjacent vehicle, rate-limited to `≤ 0.10 m/s`, disabled below `40 km/h`, during lane changes, when both sides are occupied, or when the opposite lane line (`< 1.35 m`) or road edge (`< 1.45 m`) is close. No panda safety or steering torque/angle limits are modified.
-4. UAE localisation: speed limits from the car's CAN messages, UAE signs and road conventions.
-5. Simulator plus fine-tuning of the driving model on an RTX 3090.
+4. Live HW4 multi-camera tap (`feature/multicam`, hardware integration on `cloud/camera-tap`): Jetson tap-box protocol, comma receiver, and the HW4 camera-tap research in `CAMERA_TAP_REPORT.md`. Hardware is still unverified; do not buy deserializer boards until the used-repeater serializer ID is done.
+5. UAE localisation: speed limits from the car's CAN messages, UAE signs and road conventions.
+6. Simulator plus fine-tuning of the driving model on an RTX 3090.
 
 > Development fork. Not reviewed by comma.ai. Test carefully, and keep supervising the car at all times.
 
