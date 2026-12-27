@@ -12,6 +12,7 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
+from openpilot.selfdrive.heliora.uae_overlay import UAEOverlay
 from openpilot.common.filter_simple import FirstOrderFilter
 
 
@@ -95,6 +96,9 @@ class HudRenderer(Widget):
     self._show_personality = False
     self.speed: float = 0.0
     self.v_ego_cluster_seen: bool = False
+
+    # Heliora UAE: speed-limit sign + keep-right hint (display only)
+    self._uae_overlay = UAEOverlay()
     self._engaged: bool = False
     self._chestnut_fade_time: float = 0
 
@@ -178,6 +182,8 @@ class HudRenderer(Widget):
     """Render HUD elements to the screen."""
 
     self._torque_bar.render(rect)
+
+    self._uae_overlay.render(rect, scale=0.62)
 
     if self.is_cruise_set:
       self._draw_set_speed(rect)

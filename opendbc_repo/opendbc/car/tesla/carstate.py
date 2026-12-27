@@ -18,6 +18,9 @@ class CarState(CarStateBase):
     self.hands_on_level = 0
     self.das_control = None
 
+    # Heliora UAE: Tesla speed limit decoded from DAS_status (km/h, 0 = unknown). Read by card.
+    self.speed_limit_kph = 0.0
+
   def update_autopark_state(self, autopark_state: str, cruise_enabled: bool):
     autopark_now = autopark_state in ("ACTIVE", "COMPLETE", "SELFPARK_STARTED")
     if autopark_now and not self.autopark_prev and not self.cruise_enabled_prev:
@@ -92,6 +95,23 @@ class CarState(CarStateBase):
 
     # Seatbelt
     ret.seatbeltUnlatched = cp_party.vl["UI_warning"]["buckleStatus"] != 1
+
+    # Heliora UAE: speed limit recognised by the car (fused map+vision, fallback vision-only).
+    # DAS_status.DAS_fusedSpeedLimit / DAS_visionOnlySpeedLimit: physical value (factor 5) in the
+    # car's display units; 0 = UNKNOWN_SNA, 155 = NONE. Decoding mirrors selfdrive/heliora/uae.py.
+    try:
+      das_status = cp_ap_party.vl["DAS_status"]
+      units_kph = None if speed_units is None else (speed_units == "KPH")
+      lim = 0.0
+      for raw in (float(das_status["DAS_fusedSpeedLimit"]), float(das_status["DAS_visionOnlySpeedLimit"])):
+        if 5.0 <= raw < 155.0:
+          lim = raw
+          break
+      if lim > 0.0 and units_kph is False:
+        lim *= 1.609344
+      self.speed_limit_kph = float(lim)
+    except (KeyError, TypeError, ValueError):
+      self.speed_limit_kph = 0.0
 
     # Blindspot
     ret.leftBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearLeft"] != 0
