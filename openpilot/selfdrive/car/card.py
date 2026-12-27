@@ -20,6 +20,7 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
+from openpilot.selfdrive.heliora.uae import SpeedLimitTracker
 
 REPLAY = "REPLAY" in os.environ
 
@@ -155,6 +156,11 @@ class Car:
     self.is_metric = self.params.get_bool("IsMetric")
     self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
 
+    # Heliora UAE: publish the Tesla speed limit (km/h) for the UI / planner via a param, only on change
+    self.speed_limit_tracker = SpeedLimitTracker()
+    self.published_speed_limit = None
+    self.heliora_uae = self.params.get_bool("HelioraUAE")
+
     # card is driven by can recv, expected at 100Hz
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
@@ -190,7 +196,20 @@ class Car:
     CS.vCruise = float(self.v_cruise_helper.v_cruise_kph)
     CS.vCruiseCluster = float(self.v_cruise_helper.v_cruise_cluster_kph)
 
+    self.publish_speed_limit()
+
     return CS, RD
+
+  def publish_speed_limit(self) -> None:
+    """Heliora UAE: expose the car's recognised speed limit (km/h, 0 = unknown) as HelioraUAESpeedLimitKph."""
+    if not self.heliora_uae:
+      return
+    raw = float(getattr(self.CI.CS, "speed_limit_kph", 0.0) or 0.0)
+    limit = self.speed_limit_tracker.update(raw, time.monotonic())
+    limit_int = int(round(limit))
+    if limit_int != self.published_speed_limit:
+      self.params.put("HelioraUAESpeedLimitKph", limit_int)
+      self.published_speed_limit = limit_int
 
   def state_publish(self, CS: car.CarState, RD: structs.RadarDataT | None):
     """carState and carParams publish loop"""
@@ -258,6 +277,7 @@ class Car:
     while not evt.is_set():
       self.is_metric = self.params.get_bool("IsMetric")
       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
+      self.heliora_uae = self.params.get_bool("HelioraUAE")
       time.sleep(0.1)
 
   def card_thread(self):
