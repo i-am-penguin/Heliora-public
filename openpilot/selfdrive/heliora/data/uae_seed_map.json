@@ -1,0 +1,305 @@
+{
+  "metadata": {
+    "licence": "ODbL-1.0",
+    "attribution": "© OpenStreetMap contributors (https://www.openstreetmap.org/copyright)",
+    "source": "Heliora UAE built-in seed extract (replace/extend with tools/uae_signs/build_osm_uae.py on Geofabrik gcc-states-latest.osm.pbf)",
+    "generated_utc": "2026-12-27T12:50:00Z",
+    "notes": "Includes Abu Dhabi E311 100 km/h corridor (effective 2026-09-14), Dubai Salik & Abu Dhabi Darb toll gantries, major tunnels, representative roundabouts & school zones."
+  },
+  "speed_corridors": [
+    {
+      "id": "ad_e311_100kph_2026",
+      "name": "E311 Sheikh Mohammed bin Rashid Al Maktoum Rd (Abu Dhabi 100 km/h section)",
+      "emirate": "ABU_DHABI",
+      "maxspeed_kph": 100,
+      "effective_from": "2026-09-14",
+      "bbox": [
+        24.3,
+        54.44,
+        24.46,
+        54.68
+      ],
+      "source_citation": "Abu Dhabi Mobility / Gulf News / Khaleej Times (14 Sep 2026)"
+    },
+    {
+      "id": "dxb_szr_e11_100",
+      "name": "E11 Sheikh Zayed Road (Dubai urban core)",
+      "emirate": "DUBAI",
+      "maxspeed_kph": 100,
+      "effective_from": "2018-01-01",
+      "bbox": [
+        25.06,
+        55.13,
+        25.24,
+        55.31
+      ],
+      "source_citation": "RTA Dubai / OpenStreetMap"
+    },
+    {
+      "id": "ad_e11_shahama_140",
+      "name": "E11 Sheikh Maktoum Bin Rashid Rd (Abu Dhabi-Dubai corridor)",
+      "emirate": "ABU_DHABI",
+      "maxspeed_kph": 140,
+      "effective_from": "2018-08-12",
+      "bbox": [
+        24.53,
+        54.66,
+        24.92,
+        54.99
+      ],
+      "source_citation": "Abu Dhabi Police / OpenStreetMap"
+    }
+  ],
+  "toll_gates": [
+    {
+      "id": "salik_al_barsha",
+      "name": "Salik Al Barsha (SZR)",
+      "operator": "Salik",
+      "emirate": "DUBAI",
+      "lat": 25.1095,
+      "lon": 55.1825,
+      "radius_m": 120
+    },
+    {
+      "id": "salik_al_safa",
+      "name": "Salik Al Safa (SZR)",
+      "operator": "Salik",
+      "emirate": "DUBAI",
+      "lat": 25.1846,
+      "lon": 55.2535,
+      "radius_m": 120
+    },
+    {
+      "id": "salik_al_safa_south",
+      "name": "Salik Al Safa South (SZR)",
+      "operator": "Salik",
+      "emirate": "DUBAI",
+      "lat": 25.1665,
+      "lon": 55.2385,
+      "radius_m": 120
+    },
+    {
+      "id": "salik_al_garhoud",
+      "name": "Salik Al Garhoud Bridge",
+      "operator": "Salik",
+      "emirate": "DUBAI",
+      "lat": 25.2305,
+      "lon": 55.3358,
+      "radius_m": 120
+    },
+    {
+      "id": "salik_al_maktoum",
+      "name": "Salik Al Maktoum Bridge",
+      "operator": "Salik",
+      "emirate": "DUBAI",
+      "lat": 25.2547,
+      "lon": 55.3204,
+      "radius_m": 120
+    },
+    {
+      "id": "salik_business_bay",
+      "name": "Salik Business Bay Crossing",
+      "operator": "Salik",
+      "emirate": "DUBAI",
+      "lat": 25.2116,
+      "lon": 55.3418,
+      "radius_m": 120
+    },
+    {
+      "id": "salik_al_mamzar_n",
+      "name": "Salik Al Mamzar North (E11)",
+      "operator": "Salik",
+      "emirate": "DUBAI",
+      "lat": 25.3025,
+      "lon": 55.3672,
+      "radius_m": 120
+    },
+    {
+      "id": "salik_al_mamzar_s",
+      "name": "Salik Al Mamzar South (E11)",
+      "operator": "Salik",
+      "emirate": "DUBAI",
+      "lat": 25.2912,
+      "lon": 55.3621,
+      "radius_m": 120
+    },
+    {
+      "id": "salik_airport_tunnel",
+      "name": "Salik Airport Tunnel",
+      "operator": "Salik",
+      "emirate": "DUBAI",
+      "lat": 25.2636,
+      "lon": 55.3886,
+      "radius_m": 140
+    },
+    {
+      "id": "salik_jebel_ali",
+      "name": "Salik Jebel Ali (SZR)",
+      "operator": "Salik",
+      "emirate": "DUBAI",
+      "lat": 24.9965,
+      "lon": 55.0912,
+      "radius_m": 140
+    },
+    {
+      "id": "darb_sheikh_zayed",
+      "name": "Darb Sheikh Zayed Bridge",
+      "operator": "Darb",
+      "emirate": "ABU_DHABI",
+      "lat": 24.4215,
+      "lon": 54.4865,
+      "radius_m": 150
+    },
+    {
+      "id": "darb_al_maqta",
+      "name": "Darb Al Maqta Bridge",
+      "operator": "Darb",
+      "emirate": "ABU_DHABI",
+      "lat": 24.4119,
+      "lon": 54.491,
+      "radius_m": 150
+    },
+    {
+      "id": "darb_mussafah",
+      "name": "Darb Mussafah Bridge",
+      "operator": "Darb",
+      "emirate": "ABU_DHABI",
+      "lat": 24.3982,
+      "lon": 54.5023,
+      "radius_m": 150
+    },
+    {
+      "id": "darb_sheikh_khalifa",
+      "name": "Darb Sheikh Khalifa Bridge",
+      "operator": "Darb",
+      "emirate": "ABU_DHABI",
+      "lat": 24.5136,
+      "lon": 54.4126,
+      "radius_m": 150
+    }
+  ],
+  "tunnels": [
+    {
+      "id": "tunnel_shindagha",
+      "name": "Al Shindagha Tunnel",
+      "emirate": "DUBAI",
+      "lat": 25.2683,
+      "lon": 55.2896,
+      "radius_m": 350,
+      "maxspeed_kph": 60
+    },
+    {
+      "id": "tunnel_airport_dxb",
+      "name": "Dubai Airport Tunnel",
+      "emirate": "DUBAI",
+      "lat": 25.2636,
+      "lon": 55.3886,
+      "radius_m": 750,
+      "maxspeed_kph": 80
+    },
+    {
+      "id": "tunnel_sheikh_zayed_ad",
+      "name": "Sheikh Zayed Tunnel (Abu Dhabi)",
+      "emirate": "ABU_DHABI",
+      "lat": 24.4776,
+      "lon": 54.3775,
+      "radius_m": 1200,
+      "maxspeed_kph": 80
+    },
+    {
+      "id": "tunnel_al_nahda",
+      "name": "Al Nahda Tunnel",
+      "emirate": "DUBAI",
+      "lat": 25.2869,
+      "lon": 55.3776,
+      "radius_m": 250,
+      "maxspeed_kph": 60
+    }
+  ],
+  "roundabouts": [
+    {
+      "id": "rb_dxb_trade_centre",
+      "name": "Trade Centre Roundabout",
+      "emirate": "DUBAI",
+      "lat": 25.2255,
+      "lon": 55.2866,
+      "radius_m": 140,
+      "lanes": 4
+    },
+    {
+      "id": "rb_dxb_deira_clocktower",
+      "name": "Deira Clocktower Roundabout",
+      "emirate": "DUBAI",
+      "lat": 25.2591,
+      "lon": 55.3264,
+      "radius_m": 110,
+      "lanes": 3
+    },
+    {
+      "id": "rb_shj_cultural",
+      "name": "Sharjah Cultural Square Roundabout",
+      "emirate": "SHARJAH",
+      "lat": 25.3372,
+      "lon": 55.4173,
+      "radius_m": 130,
+      "lanes": 3
+    },
+    {
+      "id": "rb_ad_al_ain_tawam",
+      "name": "Tawam Roundabout (Al Ain)",
+      "emirate": "ABU_DHABI",
+      "lat": 24.1972,
+      "lon": 55.6569,
+      "radius_m": 120,
+      "lanes": 3
+    }
+  ],
+  "school_zones": [
+    {
+      "id": "sz_dxb_oud_metha",
+      "name": "Oud Metha School Cluster (Dubai)",
+      "emirate": "DUBAI",
+      "lat": 25.2365,
+      "lon": 55.313,
+      "radius_m": 400,
+      "limit_kph": 30
+    },
+    {
+      "id": "sz_dxb_al_barsha",
+      "name": "Al Barsha South School Zone (Dubai)",
+      "emirate": "DUBAI",
+      "lat": 25.0955,
+      "lon": 55.206,
+      "radius_m": 450,
+      "limit_kph": 30
+    },
+    {
+      "id": "sz_dxb_jumeirah",
+      "name": "Jumeirah / Umm Suqeim School Zone (Dubai)",
+      "emirate": "DUBAI",
+      "lat": 25.158,
+      "lon": 55.217,
+      "radius_m": 350,
+      "limit_kph": 30
+    },
+    {
+      "id": "sz_ad_muroor",
+      "name": "Al Muroor School Zone (Abu Dhabi)",
+      "emirate": "ABU_DHABI",
+      "lat": 24.448,
+      "lon": 54.405,
+      "radius_m": 350,
+      "limit_kph": 40
+    }
+  ],
+  "no_lane_change_zones": [
+    {
+      "id": "nlc_szr_garhoud_merge",
+      "name": "SZR / Garhoud Solid-Line Merge",
+      "emirate": "DUBAI",
+      "lat": 25.228,
+      "lon": 55.332,
+      "radius_m": 180
+    }
+  ]
+}
