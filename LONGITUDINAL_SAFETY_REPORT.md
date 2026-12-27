@@ -176,7 +176,7 @@ Measured YOLOX-Nano CPU on this x86 VM: **~76 ms/frame**. comma four (`mici`) sh
 
 ### 1. Lead association was in-path only (`|d| < 1.6 m`)
 
-The controls simulator, like a late radar/vision lead latch, treated an actor as the controlling lead only after it occupied the ego lane. Urban pedestrians start at `|d| = 2.6 m` and OpenSCENARIO night pedestrians at `|d| = 3.65 m`. Cut-in cars start a full lane away (`|d| = 3.65 m`). By the time `|d|` dropped below 1.6 m, the remaining gap was often only a few metres.
+The controls simulator, like a late radar/vision lead latch, treated an actor as the controlling lead only after it occupied the ego lane. Urban pedestrians start at `|d| = 2.6 m` and OpenSCENARIO night pedestrians at `|d| = 3.65 m`. Cut-in cars start a full lane away (`|d| = 3.65 m`). By the time `|d|` dropped below 1.6 m, the remaining gap was often only a few meters.
 
 Example traces on `feature/lateral-buffer`:
 
@@ -194,7 +194,7 @@ Stock openpilot FCW (`mpc.crash_cnt > 2` and `leadOne.modelProb > 0.9`) is a war
 
 ### 3. MPC leadTwo was unused for cut-ins
 
-`LongitudinalMpc` always tracks `leadOne` and `leadTwo`, but a laterally closing secondary lead was not promoted until it became the primary in-path lead. That is the on-car analogue of the sim’s late `|d| < 1.6 m` gate.
+`LongitudinalMpc` always tracks `leadOne` and `leadTwo`, but a laterally closing secondary lead was not promoted until it became the primary in-path lead. That is the on-car analog of the sim’s late `|d| < 1.6 m` gate.
 
 ### 4. High-speed stalled gaps violate the Tesla stopping envelope
 
@@ -208,7 +208,7 @@ These three scenario pass criteria are **physically impossible** without exceedi
 
 ## Fixes
 
-All new on-car behaviour is gated by `HelioraLongitudinalSafety` (default `0`).
+All new on-car behavior is gated by `HelioraLongitudinalSafety` (default `0`).
 
 1. **`openpilot/selfdrive/controls/lib/heliora_longitudinal_safety.py`**
    - Stopping-distance and TTC checks using the Tesla floor
@@ -248,7 +248,7 @@ Panda safety (`TESLA_LONG_LIMITS` min_accel = 288 → -3.48 m/s²), `CarControll
 
 3. **Two compound edge cases** (`compound_edge_cases_0020`, `compound_edge_cases_0059`) still FAIL from lane departure at ~124 km/h with night / glare plus an adjacent truck. They were not in the longitudinal failure list. Candidate lateral max improved slightly (2.26 → 1.33 m and 2.40 → 1.43 m) but still exceeds the 0.50 m WARN gate and still departs the lane.
 
-4. **On-car default remains OFF.** Enabling the Param is required before the overlay changes stock openpilot behaviour. The simulator turns it on automatically when the module is present so this branch can be scored.
+4. **On-car default remains OFF.** Enabling the Param is required before the overlay changes stock openpilot behavior. The simulator turns it on automatically when the module is present so this branch can be scored.
 
 5. **Realistic pedestrian remainder.** Under realistic perception the candidate still has 21 urban pedestrian FAILs plus the night OpenSCENARIO pedestrian. First detection is often after emerge, inside the -3.48 m/s² stopping distance. Improving this needs better night/haze recall or earlier emerge, not weaker panda limits.
 

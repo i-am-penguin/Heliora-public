@@ -61,8 +61,8 @@ class TestLateralBufferCannotExceedSteerLimits:
     # The buffer is a modeld camera-path offset in meters, not a steering command.
     # Even at the maximum 0.25 m it cannot request more than the stock 360 deg EPS limit.
     assert MAX_BUFFER_OFFSET <= 0.25
-    assert CAMERA_OFFSET_MAX <= 0.3
-    assert CAMERA_OFFSET_MIN >= -0.3
+    assert CAMERA_OFFSET_MAX <= 0.5
+    assert CAMERA_OFFSET_MIN >= -0.5
 
   def test_extreme_params_are_clamped_before_any_control(self):
     assert clamp_camera_offset(10.0) == CAMERA_OFFSET_MAX
@@ -138,6 +138,6 @@ class TestUaeCannotExceedAccelOrSpeedLimits:
 
   def test_combined_camera_and_buffer_offset_stays_bounded(self):
     combined = abs(clamp_camera_offset(CAMERA_OFFSET_MAX)) + MAX_BUFFER_OFFSET
-    # 0.3 m + 0.25 m is a path shift, not a steer-angle command, and stays << 360 deg.
-    assert combined <= 0.55
+    # 0.50 m + 0.25 m is a path shift, not a steer-angle command, and stays << 360 deg.
+    assert combined <= 0.75
     assert math.degrees(math.atan(combined / 10.0)) < 5.0

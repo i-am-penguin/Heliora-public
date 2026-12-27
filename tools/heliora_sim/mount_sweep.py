@@ -24,7 +24,6 @@ before importing calibrationd (only used for message plumbing and saved Params).
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import math
 import os
@@ -153,7 +152,6 @@ def calibrate(mount_pitch, mount_yaw, mount_roll, seconds=45.0, bump=None):
 def warp_input_valid(branch_has_envelope, rpy_published, mount_rpy) -> tuple[bool, str]:
   """Check that the model inputs are fully sourced after applying the published calibration."""
   # residual rotation between true mount and published calibration
-  from openpilot.common.transformations.orientation import rot_from_euler, euler_from_rot
   # The warp is built from the published rpyCalib; it must fetch pixels that exist in the
   # physically mounted camera. With a converged calibration published == mount, so the
   # sampling geometry is that of the true mount angle.
@@ -289,7 +287,11 @@ def main():
 
   # named scenarios from the suite
   named = {}
-  named_cases = [] if (args.part.startswith("grid:") or args.part in ("axes", "extras")) else [(15, -6, 0, 0, "mount_tilt_extreme"), (6, 3, 0, 0, "mount_tilt_in_range"), (0, 0, 0, 0.25, "mount_lateral_offset")]
+  named_cases = [] if (args.part.startswith("grid:") or args.part in ("axes", "extras")) else [
+    (15, -6, 0, 0, "mount_tilt_extreme"),
+    (6, 3, 0, 0, "mount_tilt_in_range"),
+    (0, 0, 0, 0.25, "mount_lateral_offset"),
+  ]
   for pitch, yaw, roll, off, nm in named_cases:
     named[nm] = evaluate_point(stack, scenarios_mod, physics_mod, has_env, pitch, yaw, roll, off, cache)
   out["named"] = named
@@ -319,7 +321,7 @@ def main():
     vals = np.arange(-32, 32.01, 1.0)
     passing = []
     for v in vals:
-      kw = dict(pitch=0.0, yaw=0.0, roll=0.0, offset=0.0)
+      kw = {"pitch": 0.0, "yaw": 0.0, "roll": 0.0, "offset": 0.0}
       kw[axis] = float(v)
       r = evaluate_point(stack, scenarios_mod, physics_mod, has_env, kw["pitch"], kw["yaw"], kw["roll"], kw["offset"], cache)
       if r["status"] == "PASS":

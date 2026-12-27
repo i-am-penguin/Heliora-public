@@ -56,7 +56,7 @@ with X870/X838/X891.
 ### 1.4 Coax pinout
 
 Every exterior camera circuit in the SOP5/SOP7 reference is **one cavity**:
-function `Coax`, wire black **D302**, centre conductor = signal + PoC,
+function `Coax`, wire black **D302**, center conductor = signal + PoC,
 shield = ground. No separate power pin.
 
 | Confidence | **High** | Sources: X823, X824, X817, X838, X870, X896, X898 |

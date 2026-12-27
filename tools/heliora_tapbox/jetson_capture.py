@@ -38,13 +38,14 @@ V4L2_CONFIG_PATH = JETSON_DIR / "v4l2_argus.yaml"
 
 def gstreamer_pipeline(device: str, native_w: int, native_h: int, stream_w: int, stream_h: int) -> str:
   """Jetson NVMM pipeline: V4L2 -> nvvidconv scale -> BGR appsink."""
-  return (
-    f"v4l2src device={device} io-mode=2 ! "
-    f"video/x-raw,width={native_w},height={native_h} ! "
-    f"nvvidconv ! video/x-raw,width={stream_w},height={stream_h},format=BGRx ! "
-    f"videoconvert ! video/x-raw,format=BGR ! "
-    f"appsink drop=true sync=false"
-  )
+  parts = [
+    f"v4l2src device={device} io-mode=2",
+    f"video/x-raw,width={native_w},height={native_h}",
+    f"nvvidconv ! video/x-raw,width={stream_w},height={stream_h},format=BGRx",
+    "videoconvert ! video/x-raw,format=BGR",
+    "appsink drop=true sync=false",
+  ]
+  return " ! ".join(parts)
 
 
 def init_live_deserializer(

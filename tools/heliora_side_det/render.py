@@ -77,7 +77,7 @@ def _fill_poly(img: np.ndarray, pts: list[tuple[int, int]], color: tuple[int, in
         nodes.append(xint)
       j = i
     nodes.sort()
-    for a, b in zip(nodes[0::2], nodes[1::2]):
+    for a, b in zip(nodes[0::2], nodes[1::2], strict=False):
       xa, xb = max(minx, a), min(maxx, b)
       if xa <= xb:
         img[y, xa:xb + 1] = color
@@ -173,7 +173,7 @@ def render_camera(
       [4, 5, 6, 7],
     ]
     shade = [0.75, 0.90, 0.65, 0.85, 1.05]
-    for face, sh in zip(faces, shade):
+    for face, sh in zip(faces, shade, strict=True):
       pts = [(int(round(uvs[i][0])), int(round(uvs[i][1]))) for i in face]
       col = tuple(int(np.clip(ch * sh, 0, 255)) for ch in body)
       _fill_poly(img, pts, col)

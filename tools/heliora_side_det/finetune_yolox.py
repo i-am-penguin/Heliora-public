@@ -88,7 +88,7 @@ def main() -> int:
   p.add_argument("--out", default="/tmp/heliora_models/heliora_yolox_nano.pth")
   args = p.parse_args()
 
-  model, exp = load_yolox_nano(args.ckpt, args.yolox_root)
+  model, _exp = load_yolox_nano(args.ckpt, args.yolox_root)
   model.train()
   ds = CocoDetDataset(args.data, os.path.join(args.data, "train.json"))
   loader = DataLoader(ds, batch_size=args.batch, shuffle=True, num_workers=0, drop_last=True)
@@ -98,13 +98,13 @@ def main() -> int:
     losses = []
     for imgs, targets in loader:
       opt.zero_grad()
-      # YOLOX forward in train mode expects (imgs, targets, labels?) 
+      # YOLOX forward in train mode expects (imgs, targets, labels?)
       try:
         out = model(imgs, targets)
         loss = out["total_loss"] if isinstance(out, dict) else out
       except Exception:
         # Fallback: some YOLOX versions want targets as list
-        out = model(imgs, [t for t in targets])
+        out = model(imgs, list(targets))
         loss = out["total_loss"] if isinstance(out, dict) else out
       loss.backward()
       torch.nn.utils.clip_grad_norm_(model.parameters(), 10.0)

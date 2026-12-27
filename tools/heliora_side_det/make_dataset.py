@@ -68,7 +68,7 @@ def main() -> int:
       img_id += 1
 
   n_val = max(1, int(len(images) * args.val_frac))
-  val_ids = set(im["id"] for im in images[-n_val:])
+  val_ids = {im["id"] for im in images[-n_val:]}
   cats = [
     {"id": 1, "name": "person"},
     {"id": 3, "name": "car"},
@@ -80,7 +80,7 @@ def main() -> int:
     with open(os.path.join(args.out, f"{name}.json"), "w") as f:
       json.dump({"images": ims, "annotations": anns, "categories": cats}, f)
 
-  dump(set(im["id"] for im in images) - val_ids, "train")
+  dump({im["id"] for im in images} - val_ids, "train")
   dump(val_ids, "val")
   print(f"wrote {len(images)} images, {len(annotations)} boxes -> {args.out}")
   return 0

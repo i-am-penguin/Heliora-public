@@ -70,7 +70,6 @@ class LongitudinalPlanner:
       a_max=TESLA_ACCEL_MAX if tesla_limits else ACCEL_MAX,
     )
     try:
-      from openpilot.common.params import Params
       self._heliora_params = Params()
     except Exception:
       self._heliora_params = None

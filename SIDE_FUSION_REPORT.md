@@ -4,9 +4,9 @@ Branch: `cloud/side-fusion` (from `feature/multicam`)
 
 This change makes Tesla HW4 repeater, pillar, rear, and front-wide cameras produce tracks that planning can use. Detection stays on the tap-box. Comma consumes tracks, fuses them behind Params, and falls back to stock comma + Tesla CAN BSM whenever the feed is off, missing, or stale. Panda safety limits are unchanged.
 
-## Models and licences
+## Models and licenses
 
-| Artifact | Role | Licence |
+| Artifact | Role | License |
 |---|---|---|
 | YOLOX-Nano architecture + official `yolox_nano.onnx` / `.pth` (Megvii 0.1.1rc0) | Compact detector, 0.91 M params, 416×416, 1.08 GFLOPs | Apache-2.0 |
 | COCO 2017 pretrain (upstream YOLOX) | person / motorcycle / car / bus / truck | Annotations CC BY 4.0 |
@@ -14,7 +14,7 @@ This change makes Tesla HW4 repeater, pillar, rear, and front-wide cameras produ
 | Heliora tracker, calibration, fusion, renderer | Original fork code | MIT (openpilot / Heliora) |
 | Ultralytics YOLOv8/v11 | **Not used** | AGPL-3.0, excluded |
 
-Public multi-camera sets such as nuScenes and Waymo were not used: their licences are non-commercial or otherwise incompatible with vehicle deployment. comma2k19 (MIT) has no Tesla side-camera boxes. Fine-tuning therefore used the COCO-pretrained YOLOX-Nano head plus 1,000 labelled frames rendered from the production tap-box calibration (repeaters, pillars, rear). Front-wide is included at runtime for early cut-in, using the same detector.
+Public multi-camera sets such as nuScenes and Waymo were not used: their licenses are non-commercial or otherwise incompatible with vehicle deployment. comma2k19 (MIT) has no Tesla side-camera boxes. Fine-tuning therefore used the COCO-pretrained YOLOX-Nano head plus 1,000 labeled frames rendered from the production tap-box calibration (repeaters, pillars, rear). Front-wide is included at runtime for early cut-in, using the same detector.
 
 Kept COCO classes:
 
@@ -62,7 +62,7 @@ Fusion outputs:
 3. Early cut-in lead candidate; never replaces a closer stock lead
 4. Rear-cross awareness
 
-Fallback: disabled / missing / stale (>150 ms) → exact CAN BSM behaviour. Cut-in injection and rear-cross braking can only add caution. Panda torque/angle limits and safety configs were not modified.
+Fallback: disabled / missing / stale (>150 ms) → exact CAN BSM behavior. Cut-in injection and rear-cross braking can only add caution. Panda torque/angle limits and safety configs were not modified.
 
 IPC: tap-box HMP1 → `heliora_multicam` daemon → cereal `helioraMultiCamPerception` → `modeld` fusion → `helioraMultiCamState` → `plannerd`.
 

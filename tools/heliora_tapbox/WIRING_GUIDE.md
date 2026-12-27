@@ -49,7 +49,7 @@ Camera-side plugs are mixed FAKRA / Rosenberger / TE coax.
 
 ### Model Y SOP5 (`prog-201`) — typical Juniper baseline
 
-| ECU connector | Colour | Tesla PN | TE / AMP | Cavities |
+| ECU connector | Color | Tesla PN | TE / AMP | Cavities |
 |---|---|---|---|---|
 | **X870** Autopilot ECU | White | 1739637-01-A | 2-2357600-2 | 1: right repeater `+DAS83-A` → X824; 2: left repeater `+DAS82-A` → X823 |
 | **X838** Autopilot ECU | Black | 1739638-00-A | 2-2343139-1 | 1: left B-pillar `+DAS80-B` → X822M; 2: main `+DAS86-B` → X885M; 3: backup `+BUC01-B` → X866M; 4: right B-pillar `+DAS81-A` → X817 |
@@ -57,7 +57,7 @@ Camera-side plugs are mixed FAKRA / Rosenberger / TE coax.
 
 Camera-side examples (SOP5):
 
-| Connector | Camera | Colour | Tesla PN | Family |
+| Connector | Camera | Color | Tesla PN | Family |
 |---|---|---|---|---|
 | X823 / X824 | Repeaters | Blue | 1815179-02-A | TE FAKRA C-code, AMP 2307383-3, 0–6 GHz |
 | X816 | Left B-pillar | White | 1517951-01-A | Rosenberger 59Z143-000-B |

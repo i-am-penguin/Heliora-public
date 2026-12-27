@@ -15,7 +15,7 @@ and the kernel DT binding Documentation/devicetree/bindings/media/i2c/ti,ds90ub9
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Protocol
 
 
@@ -60,17 +60,17 @@ SER_ID_UB971 = 0x32 << 1   # DS90UB971-Q1 typical strap; confirm on the used cam
 SER_ID_MAX96717 = 0x40 << 1  # ADI GMSL2 serializer default; not expected on Tesla
 
 
-class DeserializerModel(str, Enum):
+class DeserializerModel(StrEnum):
   DS90UB960 = "ds90ub960"
   DS90UB9702 = "ds90ub9702"
 
 
-class LinkMode(str, Enum):
+class LinkMode(StrEnum):
   FPD_LINK_III = "fpd3"
   FPD_LINK_IV = "fpd4"
 
 
-class TapMode(str, Enum):
+class TapMode(StrEnum):
   IN_CAR_RX_ONLY = "in_car_rx_only"
   BENCH_HOST = "bench_host"
 

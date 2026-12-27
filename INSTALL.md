@@ -146,7 +146,7 @@ After the reboot:
 ssh comma@192.168.43.1 "bash /data/heliora_deploy/heliora_healthcheck.sh"
 ```
 
-- The car is recognised as a Tesla Model Y, not MOCK
+- The car is recognized as a Tesla Model Y, not MOCK
 - Driving settings show the adjacent-vehicle buffer toggle (off by default)
 - Speeds are in km/h
 
@@ -158,7 +158,7 @@ Useful params (optional, after you are happy with the install):
 # turn the adjacent-vehicle buffer on
 echo -n 1 > /data/params/d/HelioraLateralBuffer
 
-# camera mount offset in metres, between -0.3 and 0.3
+# camera mount offset in meters, between -0.3 and 0.3
 echo -n 0.05 > /data/params/d/CameraOffset
 ```
 

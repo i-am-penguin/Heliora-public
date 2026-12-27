@@ -32,7 +32,8 @@ CAM_TO_CAPNP = {"road": "road", "wideRoad": "wideRoad"}
 
 def _try_vision_client():
   try:
-    from openpilot.cereal.visionipc import VisionIpcClient, VisionStreamType
+    from msgq.visionipc import VisionIpcClient
+    from openpilot.cereal.visionipc import VisionStreamType
     return VisionIpcClient, VisionStreamType
   except Exception:
     return None, None
@@ -95,7 +96,7 @@ def main() -> None:
   clients = {}
   if VisionIpcClient is not None:
     try:
-      clients["road"] = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_ROAD, True)
+      clients["road"] = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
       clients["wideRoad"] = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_WIDE_ROAD, True)
     except Exception as exc:
       cloudlog.warning(f"heliora detectord VisionIPC unavailable: {exc}")

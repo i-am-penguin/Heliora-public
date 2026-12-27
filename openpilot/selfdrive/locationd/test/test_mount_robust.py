@@ -13,15 +13,15 @@ def _install_host_stubs():
     import msgq  # noqa: F401
   except Exception:
     m = types.ModuleType("msgq")
-    m.IpcError = type("IpcError", (Exception,), {})
-    m.MultiplePublishersError = type("MultiplePublishersError", (Exception,), {})
+    m.IpcError = type("IpcError", (Exception,), {})  # ty: ignore[missing-attribute]
+    m.MultiplePublishersError = type("MultiplePublishersError", (Exception,), {})  # ty: ignore[missing-attribute]
     for n in ("Poller", "SubSocket", "PubSocket", "SocketEventHandle", "Context"):
       setattr(m, n, type(n, (), {}))
     for n in ("fake_event_handle", "drain_sock_raw", "wait_for_one_event"):
       setattr(m, n, lambda *a, **k: [])
     for n in ("toggle_fake_events", "set_fake_prefix", "delete_fake_prefix"):
       setattr(m, n, lambda *a, **k: None)
-    m.get_fake_prefix = lambda *a, **k: ""
+    m.get_fake_prefix = lambda *a, **k: ""  # ty: ignore[missing-attribute]
     sys.modules["msgq"] = m
   try:
     import openpilot.common.params  # noqa: F401
@@ -43,17 +43,17 @@ def _install_host_stubs():
       def remove(self, k):
         Params._store.pop(k, None)
 
-    pm.Params = Params
+    pm.Params = Params  # ty: ignore[missing-attribute]
     sys.modules["openpilot.common.params"] = pm
 
 
 _install_host_stubs()
 
-from openpilot.cereal import log  # noqa: E402
-from openpilot.common.transformations.orientation import euler_from_rot, rot_from_euler  # noqa: E402
-from openpilot.selfdrive.locationd import calibrationd as cd  # noqa: E402
-from openpilot.selfdrive.locationd import mount_envelope as me  # noqa: E402
-from openpilot.selfdrive.modeld.lateral_offset import (  # noqa: E402
+from openpilot.cereal import log
+from openpilot.common.transformations.orientation import euler_from_rot, rot_from_euler
+from openpilot.selfdrive.locationd import calibrationd as cd
+from openpilot.selfdrive.locationd import mount_envelope as me
+from openpilot.selfdrive.modeld.lateral_offset import (
   CAMERA_OFFSET_MAX,
   CAMERA_OFFSET_MIN,
   apply_camera_offset,
@@ -87,10 +87,10 @@ def test_param_disables_extended_mount():
     def get(self, k, return_default=False):
       return self._val if k == "HelioraMountRobust" else None
 
-  assert not cd.heliora_mount_robust_enabled(_FakeParams(b"0"))
-  assert not cd.heliora_mount_robust_enabled(_FakeParams("0"))
-  assert cd.heliora_mount_robust_enabled(_FakeParams(b"1"))
-  assert cd.heliora_mount_robust_enabled(_FakeParams(None))
+  assert not cd.heliora_mount_robust_enabled(_FakeParams(b"0"))  # ty: ignore[invalid-argument-type]
+  assert not cd.heliora_mount_robust_enabled(_FakeParams("0"))  # ty: ignore[invalid-argument-type]
+  assert cd.heliora_mount_robust_enabled(_FakeParams(b"1"))  # ty: ignore[invalid-argument-type]
+  assert cd.heliora_mount_robust_enabled(_FakeParams(None))  # ty: ignore[invalid-argument-type]
 
   c = cd.Calibrator(param_put=False)
   c.extended_mount = False

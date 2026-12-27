@@ -27,7 +27,7 @@ unit is electrically the same generation as the car.
 
 - [ ] Photograph the housing label: part number, **16 V / 0.9 W** (HW4) vs
       **12 V / 2.2 W** (HW3).
-- [ ] Photograph the coax connector keying and colour.
+- [ ] Photograph the coax connector keying and color.
 - [ ] Open the camera module only if the seller unit is already a donor.
       Photograph every IC top marking.
 - [ ] Serializer candidates:
@@ -49,7 +49,7 @@ Use a bench supply, **not** the car.
       SNLA272 PoC guidelines.
 - [ ] Confirm the camera draws current and does not exceed the limit.
 - [ ] If current is ~0 or pegs the limit, stop and re-check polarity and
-      connector pinout (centre = signal+PoC, shield = ground).
+      connector pinout (center = signal+PoC, shield = ground).
 
 ## D. Deserializer lock (bench host)
 
@@ -87,7 +87,7 @@ if the marking is already known to be UB953.
 - In-car passive/directional tap lock while Tesla remains the PoC master.
 - MATE-AX tap fixture fit on **your** computer revision.
 - IMX00N vs IMX963 on a 2026 China-built Juniper.
-- UAE thermal behaviour.
+- UAE thermal behavior.
 
 Those stay open until a one-camera in-car trial with Tesla camera views
 still healthy.
