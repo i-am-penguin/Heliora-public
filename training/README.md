@@ -9,7 +9,7 @@ That's all. The script installs WSL2 + Ubuntu 24.04 if missing (if Windows asks 
 
 - Results are copied to `heliora_results\` next to the repo. Logs: `heliora_results\latest.log`.
 - Re-running after an interruption resumes where it stopped. Start over with `.\heliora_train.ps1 -Fresh`.
-- Options: `-Chunks 2` (only chunks 1–2), `-Smoke` (tiny CPU test), `-NoAlpamayo`, `-TeslaCamDir "E:\TeslaCam"` (TeslaCam hook; footage is inventoried now and ingested automatically once `training/teslacam` lands).
+- Options: `-Chunks 2` (only chunks 1–2), `-Smoke` (tiny CPU test), `-NoAlpamayo`, `-TeslaCamDir "E:\TeslaCam"` (TeslaCam hook; footage is ingested by `training/teslacam` and added to training).
 - Keep ~150 GB free disk for all 10 chunks. If "Run with PowerShell" is blocked by policy, run `powershell -ExecutionPolicy Bypass -File .\heliora_train.ps1`.
 - Estimated time on an RTX 3090: downloads 0.5–3 h (depends on internet), feature extraction ~2–4 h, Alpamayo labeling ~4–10 h (skipped automatically if unavailable), training < 1 h, eval + gate + compile check < 30 min. Roughly **8–18 h** end to end, mostly unattended.
 

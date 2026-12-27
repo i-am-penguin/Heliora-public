@@ -7,7 +7,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${HELIORA_WORK:-$HOME/heliora-data}"
 CHUNKS="${HELIORA_CHUNKS:-all}"          # all | 1..10
 SMOKE="${HELIORA_SMOKE:-0}"             # 1 = tiny CPU smoke run on the comma2k19 sample
-TESLACAM="${HELIORA_TESLACAM_DIR:-}"    # TODO path param: TeslaCam footage folder (used once training/teslacam lands)
+TESLACAM="${HELIORA_TESLACAM_DIR:-}"    # TeslaCam footage folder (ingested by training/teslacam)
 ALPAMAYO="${HELIORA_ALPAMAYO:-1}"       # 0 = skip Alpamayo teacher, use consensus teacher
 EPOCHS="${HELIORA_EPOCHS:-30}"
 BRANCH="${HELIORA_BRANCH:-training/pipeline}"

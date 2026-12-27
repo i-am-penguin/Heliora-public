@@ -2,7 +2,7 @@
 # Right-click this file -> "Run with PowerShell".
 # Optional (from a PowerShell window):
 #   .\heliora_train.ps1 -Chunks 2                 # use only comma2k19 chunks 1..2 (default: all 10)
-#   .\heliora_train.ps1 -TeslaCamDir "E:\TeslaCam" # TODO path param: TeslaCam footage (used once training/teslacam lands)
+#   .\heliora_train.ps1 -TeslaCamDir "E:\TeslaCam" # TeslaCam footage folder (ingested by training/teslacam)
 #   .\heliora_train.ps1 -Smoke                    # tiny CPU smoke test
 #   .\heliora_train.ps1 -Fresh                    # forget finished stages and start over
 param(
