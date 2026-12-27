@@ -9,6 +9,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import HelioraLongitudinalSafety, TESLA_ACCEL_MIN, TESLA_ACCEL_MAX
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
@@ -48,6 +49,17 @@ class LongitudinalPlanner:
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
+    tesla_limits = getattr(CP, "brand", "") == "tesla"
+    self.heliora_long_safety = HelioraLongitudinalSafety(
+      delay_s=float(getattr(CP, "longitudinalActuatorDelay", 0.15)),
+      a_min=TESLA_ACCEL_MIN if tesla_limits else ACCEL_MIN,
+      a_max=TESLA_ACCEL_MAX if tesla_limits else ACCEL_MAX,
+    )
+    try:
+      from openpilot.common.params import Params
+      self._heliora_params = Params()
+    except Exception:
+      self._heliora_params = None
 
   def update(self, sm):
     v_ego = sm['carState'].vEgo
@@ -73,6 +85,10 @@ class LongitudinalPlanner:
       self.a_cruise = self.output_a_target
       self.accel_boost.reset()
       self.curve_speed.reset()
+      self.heliora_long_safety.reset()
+
+    self.heliora_long_safety.refresh_param(self._heliora_params)
+    self.mpc.heliora_long_safety_enabled = self.heliora_long_safety.enabled
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -120,6 +136,14 @@ class LongitudinalPlanner:
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
+
+    safety = self.heliora_long_safety.apply_radar(v_ego, self.output_a_target, sm['radarState'])
+    if self.heliora_long_safety.enabled:
+      self.output_a_target = float(safety.a_target)
+      if safety.fcw and not sm['carState'].standstill:
+        self.fcw = True
+      if safety.emergency:
+        self.output_should_stop = self.output_should_stop or should_stop(v_ego, self.output_a_target)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
 

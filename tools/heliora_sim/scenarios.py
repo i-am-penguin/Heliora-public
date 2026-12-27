@@ -284,6 +284,9 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
   stack.desire_helper = type(stack.desire_helper)()
   if stack.lateral_buffer_obj is not None and hasattr(stack.lateral_buffer_obj, "reset"):
     stack.lateral_buffer_obj.reset()
+  if getattr(stack, "long_safety_obj", None) is not None and hasattr(stack.long_safety_obj, "reset"):
+    stack.long_safety_obj.reset()
+    stack.long_safety_obj.set_enabled(True)
 
   lp = stack.cereal_log.VehicleParameters.new_message()
   lp.stiffnessFactor = 1.0
@@ -325,7 +328,8 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
     for act in actors:
       act.step(DT_SIM, t, ego.s)
 
-    sig = compute_traffic_signals(ego, actors, road.lane_width_m)
+    sig = compute_traffic_signals(ego, actors, road.lane_width_m,
+                                  long_safety=bool(getattr(stack, "long_safety_supported", False)))
     if sig["min_any_gap"] is not None:
       if min_gap_m is None or sig["min_any_gap"] < min_gap_m:
         min_gap_m = sig["min_any_gap"]
@@ -404,6 +408,11 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
       m_v2 = _make_model_v2_msg(stack, ego.v, k_ahead)
       curve_offset = stack.curve_speed.update(m_v2, lp.roll)
       a_target = _compute_idm_accel(ego.v, v_cruise, sig["lead_dist"], sig["lead_v"], curve_offset)
+      if getattr(stack, "long_safety_obj", None) is not None:
+        decision = stack.long_safety_obj.apply_lead(
+          ego.v, a_target, sig["lead_dist"], sig["lead_v"], kind=sig.get("lead_kind", "car"),
+        )
+        a_target = decision.a_target
 
     desired_curvature, curvature_limited = stack.clip_curvature(CS.vEgo, desired_curvature, raw_desired_curvature, lp.roll)
     _steer_torque, desired_steer_deg, angle_log = stack.LaC.update(

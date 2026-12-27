@@ -99,6 +99,9 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack) -> di
     stack.car_controller.apply_accel_last = 0.0
   if stack.lateral_buffer_obj is not None and hasattr(stack.lateral_buffer_obj, "reset"):
     stack.lateral_buffer_obj.reset()
+  if getattr(stack, "long_safety_obj", None) is not None and hasattr(stack.long_safety_obj, "reset"):
+    stack.long_safety_obj.reset()
+    stack.long_safety_obj.set_enabled(True)
 
   v_cruise = spec.v_cruise_kph * KPH_TO_MS
   plant = TeslaModelYPlant(initial_v=v_cruise, initial_d=spec.initial_d)
@@ -144,7 +147,8 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack) -> di
     for a in actors:
       a.step(DT_SIM, t, ego.s)
 
-    sig = compute_traffic_signals(ego, actors, lane_width=lane_width)
+    sig = compute_traffic_signals(ego, actors, lane_width=lane_width,
+                                  long_safety=bool(getattr(stack, "long_safety_supported", False)))
     if sig["min_any_gap"] is not None:
       g = sig["min_any_gap"]
       if min_gap_m is None or g < min_gap_m:
@@ -197,6 +201,11 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack) -> di
       m_v2 = _make_model_v2_msg(stack, ego.v, k_ahead)
       curve_offset = stack.curve_speed.update(m_v2, lp.roll)
       a_target = _compute_idm_accel(ego.v, v_cruise, sig["lead_dist"], sig["lead_v"], curve_offset)
+      if getattr(stack, "long_safety_obj", None) is not None:
+        decision = stack.long_safety_obj.apply_lead(
+          ego.v, a_target, sig["lead_dist"], sig["lead_v"], kind=sig.get("lead_kind", "car"),
+        )
+        a_target = decision.a_target
 
     desired_curvature, curvature_limited = stack.clip_curvature(
       CS.vEgo, desired_curvature, raw_desired_curvature, lp.roll

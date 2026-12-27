@@ -33,6 +33,8 @@ class BranchStack:
   camera_offset_supported: bool = False
   camera_offset_helper_cls: Any = None
   uae_module: Any = None
+  long_safety_obj: Any = None
+  long_safety_supported: bool = False
 
 
 def _probe_lateral_offset() -> tuple[Any, Any, Any, bool, list[str]]:
@@ -133,6 +135,20 @@ def load_branch_stack() -> BranchStack:
 
   buf_obj, lane_geom_cls, cam_helper_cls, cam_offset_ok, lat_features = _probe_lateral_offset()
   uae_mod, uae_features = _probe_uae_module()
+  long_safety_obj = None
+  long_safety_supported = False
+  try:
+    from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import HelioraLongitudinalSafety
+    long_safety_obj = HelioraLongitudinalSafety(
+      delay_s=float(getattr(CP, "longitudinalActuatorDelay", 0.15)),
+    )
+    # Simulator evaluates the overlay enabled, matching HelioraLateralBuffer's
+    # sim path. On-car default remains Param OFF.
+    long_safety_obj.set_enabled(True)
+    long_safety_supported = True
+    lat_features = lat_features + ["openpilot.selfdrive.controls.lib.heliora_longitudinal_safety.HelioraLongitudinalSafety"]
+  except Exception:
+    long_safety_obj = None
 
   # Instantiate CurveSpeed with UAE conservative tuning if the branch supports it
   cs_sig = inspect.signature(CurveSpeed.__init__)
@@ -166,6 +182,8 @@ def load_branch_stack() -> BranchStack:
     camera_offset_supported=cam_offset_ok,
     camera_offset_helper_cls=cam_helper_cls,
     uae_module=uae_mod,
+    long_safety_obj=long_safety_obj,
+    long_safety_supported=long_safety_supported,
   )
 
 
