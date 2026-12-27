@@ -155,7 +155,7 @@ def detect_rear_cross(tracks: tuple[SideVehicleTrack, ...]) -> tuple[bool, float
     if not crossing:
       continue
     active = True
-    closing = max(closing, abs(vy), max(0.0, tr.closing_speed_mps))
+    closing = max(closing, abs(vy), 0.0, tr.closing_speed_mps)
     side = "left" if y >= 0.0 else "right"
   return active, float(closing), side
 

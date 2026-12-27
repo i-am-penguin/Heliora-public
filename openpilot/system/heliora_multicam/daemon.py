@@ -10,14 +10,15 @@ cereal with automatic stale-timeout detection.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 import selectors
 import socket
 import time
-from typing import Callable
+from typing import cast
 
-from tools.heliora_tapbox.cameras import MODEL_Y_JUNIPER_HW4_CAMERAS, TeslaCameraId
+from tools.heliora_tapbox.cameras import MODEL_Y_JUNIPER_HW4_CAMERAS
 from tools.heliora_tapbox.protocol import (
   FRAME_MAGIC,
   PERCEPTION_MAGIC,
@@ -33,7 +34,7 @@ DEFAULT_STALE_TIMEOUT_MS = 150.0
 DEFAULT_DEGRADED_LATENCY_MS = 100.0
 
 
-class CameraHealthStatus(str, Enum):
+class CameraHealthStatus(StrEnum):
   OFFLINE = "offline"
   ONLINE = "online"
   DEGRADED = "degraded"
@@ -94,7 +95,7 @@ class MultiCamReceiver:
     if self._vipc_server is not None:
       return
     try:
-      from msgq.visionipc import VisionIpcServer  # type: ignore
+      from msgq.visionipc import VisionIpcServer
       self._vipc_server = VisionIpcServer("heliora_multicam")
     except Exception:
       self._vipc_server = None
@@ -244,7 +245,7 @@ def run_tcp_daemon(bind_host: str = "0.0.0.0", port: int = 5810) -> None:
           conn.setblocking(False)
           sel.register(conn, selectors.EVENT_READ, data="client")
         else:
-          conn = key.fileobj
+          conn = cast(socket.socket, key.fileobj)
           try:
             chunk = conn.recv(65536)
           except OSError:

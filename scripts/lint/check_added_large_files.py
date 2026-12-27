@@ -20,11 +20,19 @@ def lfs_files(filenames: list[str]) -> set[str]:
   return {fields[i] for i in range(0, len(fields), 3) if fields[i + 2] == "lfs"}
 
 
+# Fork detector weights are stored as regular git objects because this fork's
+# LFS objects are not in comma's Hugging Face bucket.
+ALLOWED_LARGE_FILES = {
+  "openpilot/system/heliora_multicam/models/heliora_yolox_nano.onnx",
+  "openpilot/system/heliora_multicam/models/yolox_nano.onnx",
+}
+
+
 def check_added_large_files(filenames: list[str], max_kb: int) -> int:
   failed = False
   ignored = lfs_files(filenames)
   for filename in filenames:
-    if filename in ignored:
+    if filename in ignored or filename in ALLOWED_LARGE_FILES:
       continue
 
     size_kb = math.ceil(os.stat(filename).st_size / 1024)

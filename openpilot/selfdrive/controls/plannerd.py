@@ -20,13 +20,19 @@ def main():
   longitudinal_planner = LongitudinalPlanner(CP)
   pm = messaging.PubMaster(['longitudinalPlan', 'driverAssistance'])
   sm_socks = ['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState', 'vehicleParameters']
+  ignore_mc: list[str] = []
   try:
     from openpilot.cereal.services import SERVICE_LIST
     if 'helioraMultiCamState' in SERVICE_LIST:
       sm_socks.append('helioraMultiCamState')
+      # Optional on stock logs and process replay; age is checked before use.
+      ignore_mc.append('helioraMultiCamState')
   except Exception:
     SERVICE_LIST = {}
-  sm = messaging.SubMaster(sm_socks, poll='modelV2')
+  sm = messaging.SubMaster(
+    sm_socks, poll='modelV2',
+    ignore_alive=ignore_mc, ignore_avg_freq=ignore_mc, ignore_valid=ignore_mc,
+  )
 
   while True:
     sm.update()

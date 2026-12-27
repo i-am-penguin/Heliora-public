@@ -3,7 +3,7 @@ Multi-Camera Perception Fusion for Heliora (comma four + Jetson Tap-Box).
 
 Combines comma's front modelV2 lane/path estimates + Tesla CAN BSM with Jetson
 side/rear camera observations:
-  1. Lane-centre & mount-tilt fusion: inverse-variance fusion of comma lane lines with
+  1. Lane-center & mount-tilt fusion: inverse-variance fusion of comma lane lines with
      repeater wheel-level lane markings, with strict consistency gating and mount-tilt
      rescue when both repeaters confirm a valid lane width.
   2. Distance-scaled adjacent-vehicle buffer: replaces binary CAN BSM with measured
@@ -13,11 +13,11 @@ side/rear camera observations:
      approaching rapidly from behind in the target lane (TTC < 3.5 s).
   4. Full graceful fallback: whenever multi-cam data is disabled, missing, stale
      (>150 ms), low-confidence, or physically inconsistent, falls back cleanly to
-     stock comma + CAN BSM behaviour with zero steering/panda limit changes.
+     stock comma + CAN BSM behavior with zero steering/panda limit changes.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import numpy as np
 
@@ -69,7 +69,7 @@ class FusedMultiCamOutput:
   fallback_reason: str = ""
   left_occupied: bool = False
   right_occupied: bool = False
-  cut_in: CutInLead = CutInLead()
+  cut_in: CutInLead = field(default_factory=CutInLead)
   rear_cross_active: bool = False
   rear_cross_closing_mps: float = 0.0
   rear_cross_side: str = ""
@@ -199,8 +199,8 @@ class MultiCamFusionEngine:
     Openpilot sign convention:
       left_lane_y < 0, right_lane_y > 0.
       lane_center_y = 0.5 * (left_lane_y + right_lane_y).
-      If lane_center_y < 0, the true lane centre is to the LEFT of ego ->
-      positive CameraOffset shifts ego LEFT toward the lane centre:
+      If lane_center_y < 0, the true lane center is to the LEFT of ego ->
+      positive CameraOffset shifts ego LEFT toward the lane center:
         correction_m = -lane_center_y_bias.
     """
     sl_ok = (
@@ -276,7 +276,7 @@ class MultiCamFusionEngine:
       assert side_lanes.left_lane_y_m is not None and side_lanes.right_lane_y_m is not None
       comma_center_y = 0.5 * (comma_lanes.left_lane_y + comma_lanes.right_lane_y)
       side_center_y = 0.5 * (side_lanes.left_lane_y_m + side_lanes.right_lane_y_m)
-      # If side_center_y < comma_center_y, true lane centre is further LEFT than comma thinks
+      # If side_center_y < comma_center_y, true lane center is further LEFT than comma thinks
       # -> positive offset shifts ego LEFT
       raw_bias = comma_center_y - side_center_y
       correction_m = float(np.clip(raw_bias, -self.max_center_correction_m, self.max_center_correction_m))

@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 import time
-from typing import Iterable
+from collections.abc import Iterable
 
 import numpy as np
 

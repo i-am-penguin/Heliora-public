@@ -331,9 +331,12 @@ def main(demo=False):
   pm = PubMaster(pub_socks + (["helioraMultiCamState"] if "helioraMultiCamState" in SERVICE_LIST else []))
   sm_socks = ["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
               "carControl", "controlsState", "lateralDelay"]
+  ignore_mc: list[str] = []
   if "helioraMultiCamPerception" in SERVICE_LIST:
     sm_socks.append("helioraMultiCamPerception")
-  sm = SubMaster(sm_socks)
+    # Optional on stock logs; fusion falls back when the feed is missing or stale.
+    ignore_mc.append("helioraMultiCamPerception")
+  sm = SubMaster(sm_socks, ignore_alive=ignore_mc, ignore_avg_freq=ignore_mc, ignore_valid=ignore_mc)
 
   publish_state = PublishState()
   params = Params()
