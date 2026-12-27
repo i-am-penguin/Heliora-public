@@ -131,32 +131,69 @@ def over_speed_limit(v_ego_ms: float, limit_kph: float, margin_kph: float = 3.0)
   return v_ego_ms / KPH_TO_MS > limit_kph + margin_kph
 
 
-def lane_exists_to_right(lane_line_probs, lane_line_y0, road_edge_y0=None) -> bool:
+def lane_exists_to_right(lane_line_probs, lane_line_y0, road_edge_y0=None,
+                         road_edge_std=None, path_y0=0.0, adjacent_right_y=None) -> bool:
   """
   Heuristic: is there a lane to the right of the ego lane?
   lane_line_probs: modelV2.laneLineProbs (index 2 = right lane line, 3 = outer right line)
-  lane_line_y0: lateral offset y[0] of each lane line (openpilot frame: +y = left, so right is negative)
-  road_edge_y0: optional y[0] of the right road edge.
+  lane_line_y0: lateral offset y[0] of each lane line.
+
+  Note: modelV2 uses openpilot's y-right convention in some call sites and y-left in
+  others; this helper historically treated +y as left so a right-side y is negative.
+  When painted lines are weak, fall back to the fused corridor (road edge, outer
+  line, adjacent vehicle, model path) so keep-right still works on unmarked roads.
   """
   try:
-    if len(lane_line_probs) < 4 or len(lane_line_y0) < 3:
-      return False
-    right_prob = float(lane_line_probs[2])
-    outer_prob = float(lane_line_probs[3])
-    right_y = float(lane_line_y0[2])
-  except (TypeError, ValueError, IndexError):
+    probs = list(lane_line_probs) if lane_line_probs is not None else []
+    ys = list(lane_line_y0) if lane_line_y0 is not None else []
+  except TypeError:
     return False
-  if right_prob < LANE_PROB_THRESHOLD:
+
+  right_prob = float(probs[2]) if len(probs) >= 3 else 0.0
+  outer_prob = float(probs[3]) if len(probs) >= 4 else 0.0
+  right_y = float(ys[2]) if len(ys) >= 3 else None
+  outer_y = float(ys[3]) if len(ys) >= 4 else None
+  left_prob = float(probs[1]) if len(probs) >= 2 else 0.0
+  left_y = float(ys[1]) if len(ys) >= 2 else None
+
+  # Preserve the original painted-line test when the right line is confident.
+  if right_prob >= LANE_PROB_THRESHOLD and right_y is not None and _finite(right_y):
+    if outer_prob >= LANE_PROB_THRESHOLD and outer_y is not None and _finite(outer_y):
+      if right_y - outer_y >= ADJACENT_LANE_MIN_WIDTH_M:
+        return True
+    if road_edge_y0 is not None and _finite(road_edge_y0):
+      if right_y - float(road_edge_y0) >= ADJACENT_LANE_MIN_WIDTH_M + 0.6:
+        return outer_prob >= 0.3
     return False
-  if outer_prob >= LANE_PROB_THRESHOLD and len(lane_line_y0) >= 4:
-    outer_y = float(lane_line_y0[3])
-    if right_y - outer_y >= ADJACENT_LANE_MIN_WIDTH_M:
-      return True
-  if road_edge_y0 is not None and _finite(road_edge_y0):
-    # Wide gap between the right lane line and the right road edge => another lane (or a wide shoulder)
-    if right_y - float(road_edge_y0) >= ADJACENT_LANE_MIN_WIDTH_M + 0.6:
-      return outer_prob >= 0.3
-  return False
+
+  from openpilot.selfdrive.heliora.laneless import AdjacentVehicle, fuse_corridor
+  adj = None
+  if adjacent_right_y is not None and _finite(adjacent_right_y):
+    adj = AdjacentVehicle(y_m=float(adjacent_right_y), confidence=0.8)
+  edge_std = 0.3 if (road_edge_y0 is not None and _finite(road_edge_y0) and road_edge_std is None) else (
+    float(road_edge_std) if road_edge_std is not None and _finite(road_edge_std) else 1e6
+  )
+  # Convert historical +y-left inputs into openpilot +y-right for the fuser when
+  # the right line y is negative (the convention used by the overlay / unit tests).
+  flip = right_y is not None and right_y < 0.0
+  def _yr(v):
+    if v is None or not _finite(v):
+      return None
+    return -float(v) if flip else float(v)
+
+  corridor = fuse_corridor(
+    left_lane_y=_yr(left_y),
+    left_lane_prob=left_prob,
+    right_lane_y=_yr(right_y),
+    right_lane_prob=right_prob,
+    right_road_edge_y=_yr(road_edge_y0) if road_edge_y0 is not None else None,
+    right_road_edge_std=edge_std,
+    path_y=float(path_y0) if _finite(path_y0) else 0.0,
+    outer_right_y=_yr(outer_y),
+    outer_right_prob=outer_prob,
+    adjacent_right=adj,
+  )
+  return bool(corridor.lane_to_right)
 
 
 def keep_right_advisory(limit_kph: float, v_ego_ms: float, lane_to_right: bool,

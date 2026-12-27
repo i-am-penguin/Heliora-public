@@ -1,6 +1,7 @@
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.constants import CV
+from openpilot.selfdrive.heliora.laneless import fuse_corridor, ldw_from_corridor
 
 
 CAMERA_OFFSET = 0.04
@@ -22,17 +23,33 @@ class LaneDepartureWarning:
 
     desire_prediction = modelV2.meta.desirePrediction
     if len(desire_prediction) and ldw_allowed:
-      right_lane_visible = modelV2.laneLineProbs[2] > 0.5
-      left_lane_visible = modelV2.laneLineProbs[1] > 0.5
       l_lane_change_prob = desire_prediction[log.Desire.laneChangeLeft]
       r_lane_change_prob = desire_prediction[log.Desire.laneChangeRight]
 
       lane_lines = modelV2.laneLines
-      l_lane_close = left_lane_visible and (lane_lines[1].y[0] > -(1.08 + CAMERA_OFFSET))
-      r_lane_close = right_lane_visible and (lane_lines[2].y[0] < (1.08 - CAMERA_OFFSET))
-
-      self.left = bool(l_lane_change_prob > LANE_DEPARTURE_THRESHOLD and l_lane_close)
-      self.right = bool(r_lane_change_prob > LANE_DEPARTURE_THRESHOLD and r_lane_close)
+      left_y = float(lane_lines[1].y[0]) if len(lane_lines) > 2 and len(lane_lines[1].y) else None
+      right_y = float(lane_lines[2].y[0]) if len(lane_lines) > 2 and len(lane_lines[2].y) else None
+      left_prob = float(modelV2.laneLineProbs[1]) if len(modelV2.laneLineProbs) > 2 else 0.0
+      right_prob = float(modelV2.laneLineProbs[2]) if len(modelV2.laneLineProbs) > 2 else 0.0
+      left_edge = float(modelV2.roadEdges[0].y[0]) if len(modelV2.roadEdges) > 1 and len(modelV2.roadEdges[0].y) else None
+      right_edge = float(modelV2.roadEdges[1].y[0]) if len(modelV2.roadEdges) > 1 and len(modelV2.roadEdges[1].y) else None
+      left_std = float(modelV2.roadEdgeStds[0]) if len(modelV2.roadEdgeStds) > 1 else 1e6
+      right_std = float(modelV2.roadEdgeStds[1]) if len(modelV2.roadEdgeStds) > 1 else 1e6
+      path_y = float(modelV2.position.y[0]) if len(modelV2.position.y) else 0.0
+      corridor = fuse_corridor(
+        left_lane_y=left_y, left_lane_prob=left_prob,
+        right_lane_y=right_y, right_lane_prob=right_prob,
+        left_road_edge_y=left_edge, left_road_edge_std=left_std,
+        right_road_edge_y=right_edge, right_road_edge_std=right_std,
+        path_y=path_y,
+      )
+      self.left, self.right = ldw_from_corridor(
+        corridor=corridor,
+        left_lane_change_prob=float(l_lane_change_prob),
+        right_lane_change_prob=float(r_lane_change_prob),
+        camera_offset=CAMERA_OFFSET,
+        desire_threshold=LANE_DEPARTURE_THRESHOLD,
+      )
     else:
       self.left, self.right = False, False
 

@@ -1,1 +1,1 @@
-"""Heliora-specific helpers (UAE localisation)."""
+"""Heliora-specific helpers (UAE localisation, laneless corridor fusion)."""

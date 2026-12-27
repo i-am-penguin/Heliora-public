@@ -103,8 +103,12 @@ class TestLaneAndAdvisory:
   def test_no_lane_to_right(self):
     assert not lane_exists_to_right([0.1, 0.9, 0.9, 0.1], [5.4, 1.8, -1.8, -5.0], road_edge_y0=-2.6)
 
-  def test_right_line_not_visible(self):
-    assert not lane_exists_to_right([0.1, 0.9, 0.2, 0.8], [5.4, 1.8, -1.8, -5.4])
+  def test_right_line_not_visible_but_outer_line_visible(self):
+    # Faded inner line, confident outer line: a lane to the right still exists.
+    assert lane_exists_to_right([0.1, 0.9, 0.2, 0.8], [5.4, 1.8, -1.8, -5.4])
+
+  def test_unmarked_narrow_road_has_no_right_lane(self):
+    assert not lane_exists_to_right([0.05, 0.05, 0.05, 0.05], [0.0, 0.0, 0.0, 0.0], road_edge_y0=-2.2)
 
   def test_short_inputs(self):
     assert not lane_exists_to_right([], [])

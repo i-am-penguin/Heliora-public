@@ -20,6 +20,10 @@ class CarState(CarStateBase):
 
     # Heliora UAE: Tesla speed limit decoded from DAS_status (km/h, 0 = unknown). Read by card.
     self.speed_limit_kph = 0.0
+    # Heliora laneless CAN cues (DAS_status / DAS_status2 / DAS_road). Python-only; not on CarState capnp.
+    self.das_lane_departure = 0
+    self.das_pp_offset_m = float("nan")
+    self.das_stop_line_dist_m = float("nan")
 
   def update_autopark_state(self, autopark_state: str, cruise_enabled: bool):
     autopark_now = autopark_state in ("ACTIVE", "COMPLETE", "SELFPARK_STARTED")
@@ -116,6 +120,20 @@ class CarState(CarStateBase):
     # Blindspot
     ret.leftBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearLeft"] != 0
     ret.rightBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearRight"] != 0
+
+    # Laneless cues: LDW, path-planner offset, DAS_road (0x25D) stop line / lights.
+    try:
+      self.das_lane_departure = int(cp_ap_party.vl["DAS_status"]["DAS_laneDepartureWarning"])
+    except (KeyError, TypeError, ValueError):
+      self.das_lane_departure = 0
+    try:
+      self.das_pp_offset_m = float(cp_ap_party.vl["DAS_status2"]["DAS_ppOffsetDesiredRamp"])
+    except (KeyError, TypeError, ValueError):
+      self.das_pp_offset_m = float("nan")
+    try:
+      self.das_stop_line_dist_m = float(cp_ap_party.vl["DAS_road"]["DAS_stopLineDist"])
+    except (KeyError, TypeError, ValueError):
+      self.das_stop_line_dist_m = float("nan")
 
     # AEB
     ret.stockAeb = cp_ap_party.vl["DAS_control"]["DAS_aebEvent"] == 1

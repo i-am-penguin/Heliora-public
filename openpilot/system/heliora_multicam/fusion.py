@@ -147,6 +147,17 @@ class MultiCamFusionEngine:
     self.correction_smooth_alpha = float(correction_smooth_alpha)
     self._smoothed_correction_m: float = 0.0
 
+  @staticmethod
+  def _corridor_confidence(lanes: LaneGeometry) -> float:
+    line = 0.5 * (float(lanes.left_lane_prob) + float(lanes.right_lane_prob))
+    edge = 0.0
+    if lanes.left_road_edge_std < 1.0:
+      edge += 0.35
+    if lanes.right_road_edge_std < 1.0:
+      edge += 0.35
+    # Path is always available, so confidence never collapses to "no lateral".
+    return float(min(1.0, max(line, edge, 0.40)))
+
   def reset(self) -> None:
     self._smoothed_correction_m = 0.0
 
@@ -164,7 +175,7 @@ class MultiCamFusionEngine:
     return FusedMultiCamOutput(
       lanes=comma_lanes,
       lane_center_correction_m=self._smoothed_correction_m,
-      lane_confidence=0.5 * (comma_lanes.left_lane_prob + comma_lanes.right_lane_prob),
+      lane_confidence=self._corridor_confidence(comma_lanes),
       left_threat_scale=1.0 if can_left_bsm else 0.0,
       right_threat_scale=1.0 if can_right_bsm else 0.0,
       left_gap_m=None,
@@ -203,6 +214,8 @@ class MultiCamFusionEngine:
     )
 
     if not sl_ok and not sr_ok:
+      # Repeaters see no markings (unmarked / night / sand). Keep comma geometry;
+      # lane-center correction stays off so steering remains on the model path.
       return comma_lanes, 0.0
 
     # Check if both repeaters see a physically valid lane width (mount-tilt invariant!)
@@ -260,13 +273,21 @@ class MultiCamFusionEngine:
     # Compute lane-center correction when both repeaters confirm true lane center
     # relative to comma's perceived lane center (rescues severe comma mount tilt/yaw!)
     correction_m = 0.0
-    if both_repeaters_valid and comma_lanes.left_lane_y is not None and comma_lanes.right_lane_y is not None:
+    comma_lines_ok = (
+      comma_lanes.left_lane_y is not None and comma_lanes.right_lane_y is not None
+      and comma_lanes.left_lane_prob >= 0.35 and comma_lanes.right_lane_prob >= 0.35
+    )
+    if both_repeaters_valid:
       assert side_lanes.left_lane_y_m is not None and side_lanes.right_lane_y_m is not None
-      comma_center_y = 0.5 * (comma_lanes.left_lane_y + comma_lanes.right_lane_y)
       side_center_y = 0.5 * (side_lanes.left_lane_y_m + side_lanes.right_lane_y_m)
-      # If side_center_y < comma_center_y, true lane centre is further LEFT than comma thinks
-      # -> positive offset shifts ego LEFT
-      raw_bias = comma_center_y - side_center_y
+      if comma_lines_ok:
+        comma_center_y = 0.5 * (comma_lanes.left_lane_y + comma_lanes.right_lane_y)
+        # If side_center_y < comma_center_y, true lane centre is further LEFT than comma thinks
+        # -> positive offset shifts ego LEFT
+        raw_bias = comma_center_y - side_center_y
+      else:
+        # Painted lines missing: treat the model path (y=0) as the reference centre.
+        raw_bias = 0.0 - side_center_y
       correction_m = float(np.clip(raw_bias, -self.max_center_correction_m, self.max_center_correction_m))
 
     return fused, correction_m
@@ -312,7 +333,7 @@ class MultiCamFusionEngine:
     return FusedMultiCamOutput(
       lanes=fused_lanes,
       lane_center_correction_m=float(self._smoothed_correction_m),
-      lane_confidence=0.5 * (fused_lanes.left_lane_prob + fused_lanes.right_lane_prob),
+      lane_confidence=self._corridor_confidence(fused_lanes),
       left_threat_scale=float(left_threat),
       right_threat_scale=float(right_threat),
       left_gap_m=left_gap,

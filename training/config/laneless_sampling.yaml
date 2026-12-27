@@ -1,0 +1,67 @@
+# Heliora laneless / faded-line sampling config for the Scarab fine-tune pipeline.
+# Hand-off only: do not launch a full training run from this file.
+# Apply on branch cloud/training-run by merging these weights into the sampler.
+#
+# Policy: fine-tune public pretrained Scarab / driving_supercombo weights only.
+# Never train from scratch.
+
+base_config: training/config/default.yaml
+fine_tune_from: openpilot/selfdrive/modeld/models/driving_supercombo.onnx
+never_random_init: true
+
+sampling:
+  # Relative weights; the trainer normalises them to 1.0.
+  default_weight: 1.0
+  laneless_weight: 3.5
+  faded_weight: 2.8
+  night_unmarked_weight: 3.0
+  construction_conflict_weight: 2.5
+  sand_covered_weight: 2.6
+
+sources:
+  comma2k19:
+    enabled: true
+    path: /home/ubuntu/heliora-data/comma2k19
+    # Up-weight segments whose median lane-line probability is below 0.45
+    # or whose road-edge std is the primary corridor cue.
+    laneless_if_median_lane_prob_lt: 0.45
+    faded_if_median_lane_prob_lt: 0.70
+  opendv_youtube:
+    enabled: true
+    path: /home/ubuntu/heliora-data/opendv
+    laneless_if_median_lane_prob_lt: 0.45
+  drivingdojo:
+    enabled: true
+    path: /home/ubuntu/heliora-data/drivingdojo
+    laneless_if_median_lane_prob_lt: 0.45
+  nvidia_physicalai_av:
+    enabled: true
+    path: /home/ubuntu/heliora-data/physicalai_av
+    gated: true
+    laneless_if_median_lane_prob_lt: 0.45
+  bdd100k:
+    enabled: true
+    path: /home/ubuntu/heliora-data/bdd100k
+    # BDD attributes: lane markings poor / night / construction
+    upweight_attributes: ["lane_poor", "night", "construction", "sand"]
+
+augmentation:
+  synthetic_line_fade:
+    enabled: true
+    # Blend painted pixels toward asphalt / sand. Probability is remaining visibility.
+    visibility: [0.90, 0.60, 0.30, 0.0]
+    sand_rgb: [175, 158, 132]
+    apply_prob: 0.45
+  night_unmarked:
+    enabled: true
+    lux_scale: [0.05, 0.18]
+    apply_prob: 0.20
+  construction_old_paint:
+    enabled: true
+    lateral_shift_m: [0.3, 0.8]
+    apply_prob: 0.10
+
+notes:
+  - Steering target remains the driven path / model plan, not lane-line centre.
+  - Keep a stock-anchor loss so clear-line highway performance does not regress.
+  - Do not require new cameras or cables; comma road cameras + Tesla CAN only.

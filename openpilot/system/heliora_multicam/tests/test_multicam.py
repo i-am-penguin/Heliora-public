@@ -369,3 +369,23 @@ def test_fusion_lane_change_rear_ttc_gating():
   )
   out_slow = eng.fuse(enabled=True, comma_lanes=lanes, can_left_bsm=False, can_right_bsm=False, perception=slow_rear, perception_age_ms=20.0)
   assert out_slow.left_lane_change_blocked is False
+
+
+def test_fusion_unmarked_repeaters_do_not_zero_lane_confidence():
+  eng = MultiCamFusionEngine(correction_smooth_alpha=1.0)
+  unmarked = LaneGeometry(
+    left_lane_y=None, left_lane_prob=0.05,
+    right_lane_y=None, right_lane_prob=0.04,
+    left_road_edge_y=-3.6, left_road_edge_std=0.25,
+    right_road_edge_y=3.6, right_road_edge_std=0.25,
+  )
+  pkt = PerceptionPacket(
+    seq_id=1,
+    capture_ts_ns=100,
+    lanes=SideLaneObservation(left_lane_y_m=None, left_lane_conf=0.0, right_lane_y_m=None, right_lane_conf=0.0),
+    vehicles=(SideVehicleTrack(1, "left", 1.1, 0.0, 0.0, 0.0, 0.9, int(TeslaCameraId.PILLAR_LEFT)),),
+  )
+  out = eng.fuse(enabled=True, comma_lanes=unmarked, can_left_bsm=True, can_right_bsm=False, perception=pkt, perception_age_ms=15.0)
+  assert out.lane_center_correction_m == pytest.approx(0.0)
+  assert out.lane_confidence >= 0.40
+  assert out.left_threat_scale > 0.0

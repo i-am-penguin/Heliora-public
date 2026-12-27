@@ -59,7 +59,15 @@ class UAEOverlay:
         probs = list(model.laneLineProbs)
         ys = [float(ll.y[0]) if len(ll.y) else 0.0 for ll in model.laneLines]
         edge = float(model.roadEdges[1].y[0]) if len(model.roadEdges) > 1 and len(model.roadEdges[1].y) else None
-        lane_right = lane_exists_to_right(probs, ys, edge)
+        edge_std = float(model.roadEdgeStds[1]) if len(model.roadEdgeStds) > 1 else None
+        path_y = float(model.position.y[0]) if len(model.position.y) else 0.0
+        adj_y = None
+        if len(model.leadsV3) and model.leadsV3[0].prob > 0.5 and len(model.leadsV3[0].y):
+          # Lead slightly to the right of the path can indicate a right-hand lane on unmarked roads.
+          lead_y = float(model.leadsV3[0].y[0])
+          if lead_y > 1.2:
+            adj_y = lead_y
+        lane_right = lane_exists_to_right(probs, ys, edge, road_edge_std=edge_std, path_y0=path_y, adjacent_right_y=adj_y)
         raw = keep_right_advisory(float(self.limit_kph), float(cs.vEgo), lane_right, bool(cs.leftBlinker), bool(cs.rightBlinker))
     except Exception:
       raw = False

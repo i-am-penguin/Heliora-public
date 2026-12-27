@@ -15,6 +15,13 @@ import math
 from dataclasses import dataclass
 import numpy as np
 
+from openpilot.selfdrive.heliora.laneless import (
+  AdjacentVehicle,
+  CanLanelessCues,
+  fuse_corridor,
+  opposite_clearance_m,
+)
+
 # Camera lateral offset (mount off-centre compensation)
 CAMERA_OFFSET_MIN = -0.3  # metres
 CAMERA_OFFSET_MAX = 0.3   # metres
@@ -26,7 +33,7 @@ CAMERA_OFFSET_SMOOTH_ALPHA = 0.1  # matches sunnypilot's 0.9/0.1 filter
 MAX_BUFFER_OFFSET = 0.25  # metres max shift away from adjacent vehicle
 MAX_OFFSET_RATE = 0.10    # metres/second max ramp-in and ramp-out rate
 MIN_SPEED_MS = 40.0 / 3.6  # ~11.111 m/s (40 km/h)
-MIN_LANE_PROB = 0.5        # minimum opposite lane-line confidence
+MIN_LANE_PROB = 0.5        # painted-line confidence; below this the fused corridor is used
 MAX_ROAD_EDGE_STD = 1.0    # road-edge std threshold to treat as confident
 MIN_OPPOSITE_LANE_CLEARANCE = 1.35       # m from car centre to opposite lane line
 MIN_OPPOSITE_ROAD_EDGE_CLEARANCE = 1.45  # m from car centre to opposite road edge
@@ -115,6 +122,9 @@ class LaneGeometry:
   left_road_edge_std: float = 1e6
   right_road_edge_y: float | None = None
   right_road_edge_std: float = 1e6
+  adjacent_left: AdjacentVehicle | None = None
+  adjacent_right: AdjacentVehicle | None = None
+  can_cues: CanLanelessCues | None = None
 
 
 class LateralBufferController:
@@ -204,15 +214,34 @@ class LateralBufferController:
       opp_lane_dist = -opp_lane_y if opp_lane_y is not None else -1.0
       opp_edge_dist = -opp_edge_y if opp_edge_y is not None else -1.0
 
-    # Require confident opposite lane line so we never shift across an unseen lane line
-    if opp_lane_y is None or not math.isfinite(opp_lane_dist) or opp_lane_prob < self.min_lane_prob:
-      return 0.0
-
-    # Note: because modeld's laneLines are in the currently-sheared frame,
-    # opp_lane_dist equals the distance from the un-buffered lane centre (minus any
-    # tracking error) to the opposite lane line, so subtracting min_lane_clearance
-    # gives the exact maximum safe offset magnitude without feedback oscillation.
-    max_mag = max(0.0, opp_lane_dist - self.min_lane_clearance)
+    # Painted opposite line still preferred when confident. When it is missing or
+    # faded, fuse road edges, adjacent-vehicle tracks and the model path so the
+    # buffer keeps working. Lateral control itself is never gated on lines.
+    painted_ok = (
+      opp_lane_y is not None and math.isfinite(opp_lane_dist) and opp_lane_prob >= self.min_lane_prob
+    )
+    if painted_ok:
+      max_mag = max(0.0, opp_lane_dist - self.min_lane_clearance)
+    else:
+      corridor = fuse_corridor(
+        left_lane_y=lanes.left_lane_y,
+        left_lane_prob=lanes.left_lane_prob,
+        right_lane_y=lanes.right_lane_y,
+        right_lane_prob=lanes.right_lane_prob,
+        left_road_edge_y=lanes.left_road_edge_y,
+        left_road_edge_std=lanes.left_road_edge_std,
+        right_road_edge_y=lanes.right_road_edge_y,
+        right_road_edge_std=lanes.right_road_edge_std,
+        path_y=0.0,
+        adjacent_left=lanes.adjacent_left,
+        adjacent_right=lanes.adjacent_right,
+        can=lanes.can_cues,
+      )
+      fused_dist, fused_conf = opposite_clearance_m(corridor, shift_right=(desired_sign < 0.0))
+      if not math.isfinite(fused_dist) or fused_conf < 0.25:
+        # Last resort: default half-width around the model path.
+        fused_dist = 1.825
+      max_mag = max(0.0, fused_dist - self.min_lane_clearance)
 
     # Also guard against a confident opposite road edge / barrier
     if opp_edge_y is not None and math.isfinite(opp_edge_dist) and opp_edge_std < self.max_road_edge_std:
