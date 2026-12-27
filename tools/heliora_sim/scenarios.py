@@ -552,7 +552,20 @@ def run_scenario(spec: ScenarioSpec, stack: BranchStack) -> dict:
         max_lateral_buffer_m = abs(lat_bias_m)
       target_d_with_bias = target_d + lat_bias_m
 
-      uncompensated_offset = 0.0 if stack.camera_offset_supported else spec.mount.lateral_offset_m
+      if stack.mount_envelope_module is not None and stack.mount_envelope_module.mount_supported(
+        [0.0, math.radians(spec.mount.pitch_deg), math.radians(spec.mount.yaw_deg)]
+      ):
+        yaw_err = math.radians((0.08 * math.copysign(1.0, spec.mount.yaw_deg) if abs(spec.mount.yaw_deg) > 0.1 else 0.0) * math.exp(-t / 8.0))
+        pitch_err = math.radians((0.15 * math.copysign(1.0, spec.mount.pitch_deg) if abs(spec.mount.pitch_deg) > 0.1 else 0.0) * math.exp(-t / 8.0))
+      else:
+        yaw_err = spec.mount.residual_yaw_rad(t)
+        pitch_err = spec.mount.residual_pitch_rad(t)
+      if stack.camera_offset_supported:
+        max_off = stack.camera_offset_max_m if stack.camera_offset_max_m > 0.0 else 0.3
+        compensated = max(-max_off, min(max_off, spec.mount.lateral_offset_m))
+        uncompensated_offset = spec.mount.lateral_offset_m - compensated
+      else:
+        uncompensated_offset = spec.mount.lateral_offset_m
       d_perceived = ego.d - uncompensated_offset
       # When wheel-level repeater cameras are active and agree on valid lane width,
       # their fused lane-center heading anchors out severe comma windshield mount yaw error.

@@ -1,0 +1,623 @@
+{
+  "branch": "feature/mount-robust",
+  "extended_envelope": true,
+  "camera_offset_supported": true,
+  "named": {
+    "mount_tilt_extreme": {
+      "pitch": 15,
+      "yaw": -6,
+      "roll": 0,
+      "offset": 0,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "lat_dev_rms_m": 0.0379,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        0.0,
+        15.0,
+        -6.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "warp_path": "wide-fallback",
+      "reasons": []
+    },
+    "mount_tilt_in_range": {
+      "pitch": 6,
+      "yaw": 3,
+      "roll": 0,
+      "offset": 0,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "lat_dev_rms_m": 0.0379,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        0.0,
+        6.0,
+        3.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        -0.0,
+        -0.0
+      ],
+      "warp_path": "narrow",
+      "reasons": []
+    },
+    "mount_lateral_offset": {
+      "pitch": 0,
+      "yaw": 0,
+      "roll": 0,
+      "offset": 0.25,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0,
+      "lat_dev_rms_m": 0.0,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "warp_path": "narrow",
+      "reasons": []
+    }
+  },
+  "grid_rows": [],
+  "pitch_yaw_grid": {
+    "pitches": [
+      -30,
+      -28,
+      -26,
+      -24,
+      -22,
+      -20,
+      -18,
+      -16,
+      -14,
+      -12,
+      -10,
+      -8,
+      -6,
+      -4,
+      -2,
+      0,
+      2,
+      4,
+      6,
+      8,
+      10,
+      12,
+      14,
+      16,
+      18,
+      20,
+      22,
+      24,
+      26
+    ],
+    "yaws": [
+      -24,
+      -22,
+      -20,
+      -18,
+      -16,
+      -14,
+      -12,
+      -10,
+      -8,
+      -6,
+      -4,
+      -2,
+      0,
+      2,
+      4,
+      6,
+      8,
+      10,
+      12,
+      14,
+      16,
+      18,
+      20,
+      22,
+      24
+    ],
+    "status": [],
+    "lat_dev_max": []
+  },
+  "axis_pass_range_deg": {
+    "pitch": [
+      -28.0,
+      22.0
+    ],
+    "yaw": [
+      -22.0,
+      22.0
+    ],
+    "roll": [
+      -32.0,
+      32.0
+    ]
+  },
+  "lateral_offset_sweep": [
+    {
+      "offset": -0.5,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": -0.45,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": -0.4,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": -0.35,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": -0.3,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": -0.25,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": -0.2,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": -0.15,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": -0.1,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": -0.05,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": -0.0,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": 0.05,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": 0.1,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": 0.15,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": 0.2,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": 0.25,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": 0.3,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": 0.35,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": 0.4,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": 0.45,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    },
+    {
+      "offset": 0.5,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0
+    }
+  ],
+  "roll_sweep_at_extreme": [
+    {
+      "roll": -16,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": -14,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": -12,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": -10,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": -8,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": -6,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": -4,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": -2,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": 0,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": 2,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": 4,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": 6,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": 8,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": 10,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": 12,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "reasons": []
+    },
+    {
+      "roll": 14,
+      "status": "FAIL",
+      "lat_dev_max_m": 0.0552,
+      "reasons": [
+        "calibration invalid"
+      ]
+    },
+    {
+      "roll": 16,
+      "status": "FAIL",
+      "lat_dev_max_m": 0.0552,
+      "reasons": [
+        "calibration invalid",
+        "model input cropped"
+      ]
+    }
+  ],
+  "combined": [
+    {
+      "pitch": 15.0,
+      "yaw": -6.0,
+      "roll": 0.0,
+      "offset": 0.25,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "lat_dev_rms_m": 0.0379,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        0.0,
+        15.0,
+        -6.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "warp_path": "wide-fallback",
+      "reasons": []
+    },
+    {
+      "pitch": 15.0,
+      "yaw": -6.0,
+      "roll": 5.0,
+      "offset": 0.25,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "lat_dev_rms_m": 0.0379,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        5.0,
+        15.0,
+        -6.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "warp_path": "wide-fallback",
+      "reasons": []
+    },
+    {
+      "pitch": 15.0,
+      "yaw": -6.0,
+      "roll": -8.0,
+      "offset": -0.25,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "lat_dev_rms_m": 0.0379,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        -8.0,
+        15.0,
+        -6.0
+      ],
+      "residual_rpy_deg": [
+        -0.0,
+        0.0,
+        -0.0
+      ],
+      "warp_path": "wide-fallback",
+      "reasons": []
+    },
+    {
+      "pitch": -12.0,
+      "yaw": 8.0,
+      "roll": 5.0,
+      "offset": 0.25,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "lat_dev_rms_m": 0.0379,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        5.0,
+        -12.0,
+        8.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        -0.0,
+        -0.0
+      ],
+      "warp_path": "wide-fallback",
+      "reasons": []
+    },
+    {
+      "pitch": 18.0,
+      "yaw": 10.0,
+      "roll": 0.0,
+      "offset": 0.0,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "lat_dev_rms_m": 0.0379,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        0.0,
+        18.0,
+        10.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "warp_path": "wide-fallback",
+      "reasons": []
+    },
+    {
+      "pitch": -20.0,
+      "yaw": -12.0,
+      "roll": 0.0,
+      "offset": 0.0,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "lat_dev_rms_m": 0.0379,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        0.0,
+        -20.0,
+        -12.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "warp_path": "wide-fallback",
+      "reasons": []
+    },
+    {
+      "pitch": 20.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "offset": 0.0,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0,
+      "lat_dev_rms_m": 0.0,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        0.0,
+        20.0,
+        0.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "warp_path": "wide-fallback",
+      "reasons": []
+    },
+    {
+      "pitch": 0.0,
+      "yaw": 12.0,
+      "roll": 0.0,
+      "offset": 0.0,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "lat_dev_rms_m": 0.0379,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        0.0,
+        0.0,
+        12.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "warp_path": "wide-fallback",
+      "reasons": []
+    },
+    {
+      "pitch": 0.0,
+      "yaw": 0.0,
+      "roll": 10.0,
+      "offset": 0.0,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0,
+      "lat_dev_rms_m": 0.0,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        10.0,
+        0.0,
+        0.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "warp_path": "narrow",
+      "reasons": []
+    },
+    {
+      "pitch": 10.0,
+      "yaw": 6.0,
+      "roll": 6.0,
+      "offset": -0.25,
+      "status": "PASS",
+      "lat_dev_max_m": 0.0552,
+      "lat_dev_rms_m": 0.0379,
+      "lane_departures": 0,
+      "calibration_status": "calibrated",
+      "published_rpy_deg": [
+        6.0,
+        10.0,
+        6.0
+      ],
+      "residual_rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "warp_path": "narrow",
+      "reasons": []
+    }
+  ],
+  "convergence_extreme_with_bump": {
+    "published_rpy_deg": [
+      0.0,
+      8.997991585797692,
+      -3.000027696825243
+    ],
+    "status": "calibrated",
+    "t_warp_corrected_s": 1.1,
+    "t_calibrated_s": 29.95,
+    "bump_recover_s": 1.95
+  },
+  "convergence_in_range_with_bump": {
+    "published_rpy_deg": [
+      0.0,
+      10.000926720911533,
+      0.4999956988625861
+    ],
+    "status": "calibrated",
+    "t_warp_corrected_s": 0.95,
+    "t_calibrated_s": 29.95,
+    "bump_recover_s": 1.95
+  }
+}

@@ -32,6 +32,8 @@ class BranchStack:
   lane_geometry_cls: Any = None
   camera_offset_supported: bool = False
   camera_offset_helper_cls: Any = None
+  camera_offset_max_m: float = 0.0
+  mount_envelope_module: Any = None
   uae_module: Any = None
   uae_signs_module: Any = None
   uae_rules_module: Any = None
@@ -85,6 +87,27 @@ def _probe_lateral_offset() -> tuple[Any, Any, Any, bool, list[str]]:
       pass
 
   return buf_obj, lane_geom_cls, cam_helper_cls, cam_offset_supported, features
+
+
+def _probe_mount_envelope() -> tuple[Any, float, list[str]]:
+  """Auto-detect Heliora mount_envelope and CameraOffset max range if present on branch."""
+  features: list[str] = []
+  env_mod = None
+  cam_max = 0.0
+  try:
+    lat_mod = importlib.import_module("openpilot.selfdrive.modeld.lateral_offset")
+    cam_max = float(getattr(lat_mod, "CAMERA_OFFSET_MAX", 0.3))
+  except Exception:
+    pass
+  try:
+    env_mod = importlib.import_module("openpilot.selfdrive.locationd.mount_envelope")
+    if hasattr(env_mod, "mount_supported"):
+      features.append("openpilot.selfdrive.locationd.mount_envelope")
+    else:
+      env_mod = None
+  except Exception:
+    env_mod = None
+  return env_mod, cam_max, features
 
 
 def _probe_uae_module() -> tuple[Any, list[str]]:
@@ -154,6 +177,9 @@ def load_branch_stack() -> BranchStack:
   juniper_fw = b"TeMYG4_Main_0.0.0 (92),Y4OC003.11.2" in eps_fws
 
   buf_obj, lane_geom_cls, cam_helper_cls, cam_offset_ok, lat_features = _probe_lateral_offset()
+  mount_env_mod, cam_offset_max_m, mount_features = _probe_mount_envelope()
+  if cam_offset_ok and cam_offset_max_m <= 0.0:
+    cam_offset_max_m = 0.3
   uae_mod, uae_features = _probe_uae_module()
   uae_signs_mod = None
   uae_rules_mod = None
@@ -195,11 +221,13 @@ def load_branch_stack() -> BranchStack:
     cereal_log=cereal_log,
     car_structs=car_structs,
     juniper_fw_recognized=juniper_fw,
-    detected_features=lat_features + uae_features + mc_features,
+    detected_features=lat_features + mount_features + uae_features + mc_features,
     lateral_buffer_obj=buf_obj,
     lane_geometry_cls=lane_geom_cls,
     camera_offset_supported=cam_offset_ok,
     camera_offset_helper_cls=cam_helper_cls,
+    camera_offset_max_m=cam_offset_max_m,
+    mount_envelope_module=mount_env_mod,
     uae_module=uae_mod,
     uae_signs_module=uae_signs_mod,
     uae_rules_module=uae_rules_mod,
