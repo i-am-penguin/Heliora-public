@@ -1,1 +1,1 @@
-"""Heliora helpers for UAE localisation, Tesla CAN vision, and road rules."""
+"""Heliora helpers for UAE localization, Tesla CAN vision, and road rules."""

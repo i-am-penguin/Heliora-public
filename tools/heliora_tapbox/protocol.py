@@ -72,6 +72,11 @@ class SideVehicleTrack:
   lateral_closing_mps: float  # Positive = moving closer to ego laterally
   confidence: float           # [0, 1]
   source_cam_id: int
+  cls_name: str = "vehicle"
+  x_m: float = 0.0
+  y_m: float = 0.0
+  vx_mps: float = 0.0
+  vy_mps: float = 0.0
 
 
 @dataclass(frozen=True)
