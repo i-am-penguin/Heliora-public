@@ -10,7 +10,23 @@ $Cxx.namespace("cereal");
 # DO rename the structs
 # DON'T change the identifier (e.g. @0x81c2f05a394cf4af)
 
-struct CustomReserved0 @0x81c2f05a394cf4af {
+# NOTE: Requires scons cereal rebuild on device / ARM CI before C++ consumers read this struct.
+struct HelioraMultiCamState @0x81c2f05a394cf4af {
+  active @0 :Bool;
+  tapboxLatencyMs @1 :Float32;
+  onlineCameraMask @2 :UInt16;
+  leftLaneY @3 :Float32;
+  leftLaneConf @4 :Float32;
+  rightLaneY @5 :Float32;
+  rightLaneConf @6 :Float32;
+  laneCenterCorrectionM @7 :Float32;
+  leftGapM @8 :Float32;
+  rightGapM @9 :Float32;
+  leftThreatScale @10 :Float32;
+  rightThreatScale @11 :Float32;
+  leftLaneChangeBlocked @12 :Bool;
+  rightLaneChangeBlocked @13 :Bool;
+  fallbackReason @14 :Text;
 }
 
 struct CustomReserved1 @0xaedffd8f31e7b55d {
