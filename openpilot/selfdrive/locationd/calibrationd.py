@@ -6,6 +6,7 @@ While the roll calibration is a real value that can be estimated, here we assume
 and the image input into the neural network is not corrected for roll.
 '''
 
+import math
 import os
 import capnp
 import numpy as np
@@ -20,6 +21,12 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process
 from openpilot.common.transformations.orientation import rot_from_euler, euler_from_rot
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.locationd.mount_envelope import (
+  SANITY_PITCH_RAD,
+  SANITY_ROLL_RAD,
+  SANITY_YAW_RAD,
+  mount_supported,
+)
 
 MIN_SPEED_FILTER = 15 * CV.MPH_TO_MS
 MAX_VEL_ANGLE_STD = np.radians(0.25)
@@ -46,14 +53,42 @@ else:
 YAW_LIMITS = np.array([-0.06912048084718224, 0.06912048084718235])
 DEBUG = os.getenv("DEBUG") is not None
 
+# Heliora mount robustness (comma four / mici, and pc for offline simulation and tests).
+# Stock limits stay in force on tici/tizi, whose narrow-camera crop is different.
+HELIORA_EXTENDED_MOUNT = HARDWARE.get_device_type() in ('mici', 'pc')
+
+# Faster convergence: while still uncalibrated, follow the running average of the current
+# block instead of waiting for whole 5 s blocks, so the warp is corrected within ~1 s.
+EARLY_MIN_SAMPLES = 10
+EARLY_BLEND = 0.25
+# Recalibration finishes early once this many fresh blocks agree closely.
+RECAL_MIN_BLOCKS = 2
+RECAL_AGREE_RAD = np.radians(0.5)
+# Bump / remount detection on the running block average.
+BUMP_MIN_SAMPLES = 30
+BUMP_PITCH_RAD = np.radians(2.0)
+BUMP_YAW_RAD = np.radians(1.5)
+# Mount roll from deviceMotion orientation (device frame relative to NED).
+ROLL_FILTER_ALPHA = 0.02
+ROLL_MAX_RATE = np.radians(0.5)  # per deviceMotion sample
+
 
 def is_calibration_valid(rpy: np.ndarray) -> bool:
+  if HELIORA_EXTENDED_MOUNT:
+    # Valid whenever the comma four narrow camera, or the wide camera as fallback,
+    # can supply every model-input pixel (see mount_envelope.py for the warp analysis).
+    return mount_supported(rpy)
   return (PITCH_LIMITS[0] < rpy[1] < PITCH_LIMITS[1]) and (YAW_LIMITS[0] < rpy[2] < YAW_LIMITS[1])
 
 
 def sanity_clip(rpy: np.ndarray) -> np.ndarray:
   if np.isnan(rpy).any():
     rpy = RPY_INIT
+  if HELIORA_EXTENDED_MOUNT:
+    # Do not clip to the stock box: clipping is what left large mount tilts uncorrected.
+    return np.array([np.clip(rpy[0], -SANITY_ROLL_RAD, SANITY_ROLL_RAD),
+                     np.clip(rpy[1], -SANITY_PITCH_RAD, SANITY_PITCH_RAD),
+                     np.clip(rpy[2], -SANITY_YAW_RAD, SANITY_YAW_RAD)])
   return np.array([rpy[0],
                    np.clip(rpy[1], PITCH_LIMITS[0] - .005, PITCH_LIMITS[1] + .005),
                    np.clip(rpy[2], YAW_LIMITS[0] - .005, YAW_LIMITS[1] + .005)])
@@ -88,6 +123,8 @@ class Calibrator:
 
     self.reset(rpy_init, valid_blocks, wide_from_device_euler, height)
     self.seeded = self.valid_blocks > 0
+    self.roll_est = float(self.rpy[0]) if HELIORA_EXTENDED_MOUNT and np.isfinite(self.rpy[0]) else 0.0
+    self.recal_fresh_blocks = 0
     self.update_status()
 
   def reset(self, rpy_init: np.ndarray = RPY_INIT,
@@ -122,6 +159,7 @@ class Calibrator:
     self.idx = 0
     self.block_idx = 0
     self.v_ego = 0.0
+    self.recal_fresh_blocks = 0
 
     if smooth_from is None:
       self.old_rpy = RPY_INIT
@@ -149,7 +187,19 @@ class Calibrator:
     else:
       self.calib_spread = np.zeros(3)
 
-    if self.valid_blocks < INPUTS_NEEDED:
+    if HELIORA_EXTENDED_MOUNT:
+      self.rpy[0] = self.roll_est
+
+    blocks_needed = INPUTS_NEEDED
+    if (HELIORA_EXTENDED_MOUNT and self.cal_status == log.ExtrinsicsCalibration.Status.recalibrating
+        and self.recal_fresh_blocks >= RECAL_MIN_BLOCKS and valid_idxs):
+      fresh = self.rpys[valid_idxs][:, 1:]
+      if np.all(np.max(fresh, axis=0) - np.min(fresh, axis=0) < RECAL_AGREE_RAD):
+        blocks_needed = 0  # fresh blocks agree: finish recalibration early
+        # keep the calibrated state on later cycles (valid_blocks stays < INPUTS_NEEDED otherwise)
+        self.valid_blocks = max(self.valid_blocks, INPUTS_NEEDED)
+
+    if self.valid_blocks < blocks_needed:
       if self.cal_status == log.ExtrinsicsCalibration.Status.recalibrating:
         self.cal_status = log.ExtrinsicsCalibration.Status.recalibrating
       else:
@@ -233,9 +283,52 @@ class Calibrator:
       self.valid_blocks = max(self.block_idx, self.valid_blocks)
       self.block_idx = self.block_idx % INPUTS_WANTED
 
+    if HELIORA_EXTENDED_MOUNT:
+      self._heliora_track(new_rpy)
+
     self.update_status()
 
     return new_rpy
+
+  def _heliora_track(self, new_rpy: np.ndarray) -> None:
+    """Early warp correction while uncalibrated, and fast bump / remount detection."""
+    if self.idx == 0:
+      if self.cal_status == log.ExtrinsicsCalibration.Status.recalibrating:
+        self.recal_fresh_blocks += 1
+      return
+
+    running = self.rpys[self.block_idx]
+    if not self.seeded and self.valid_blocks == 0 and self.idx >= EARLY_MIN_SAMPLES:
+      # follow the running average of the first block (pitch, yaw only)
+      self.rpy[1:] = (1.0 - EARLY_BLEND) * self.rpy[1:] + EARLY_BLEND * running[1:]
+      return
+
+    if self.seeded and self.idx >= BUMP_MIN_SAMPLES and self.cal_status in (
+        log.ExtrinsicsCalibration.Status.calibrated, log.ExtrinsicsCalibration.Status.invalid):
+      ref = self.get_smooth_rpy()
+      if abs(running[1] - ref[1]) > BUMP_PITCH_RAD or abs(running[2] - ref[2]) > BUMP_YAW_RAD:
+        # mount moved (bump, knock, remount): restart from the recent observations and
+        # glide the warp from the old value to the new one.
+        recent = running.copy()
+        self.reset(recent, smooth_from=self.rpy.copy())
+        self.seeded = True
+        self.rpy = recent.copy()
+        self.cal_status = log.ExtrinsicsCalibration.Status.recalibrating
+
+  def handle_device_motion(self, orientation_ned, sensors_ok: bool = True) -> None:
+    """Estimate mount roll from the device orientation relative to NED (x = roll)."""
+    if not HELIORA_EXTENDED_MOUNT or not sensors_ok:
+      return
+    try:
+      roll = float(orientation_ned[0])
+    except Exception:
+      return
+    if not math.isfinite(roll):
+      return
+    roll = float(np.clip(roll, -SANITY_ROLL_RAD, SANITY_ROLL_RAD))
+    delta = float(np.clip(ROLL_FILTER_ALPHA * (roll - self.roll_est), -ROLL_MAX_RATE, ROLL_MAX_RATE))
+    self.roll_est += delta
+    self.rpy[0] = self.roll_est
 
   def get_msg(self, valid: bool) -> capnp.lib.capnp._DynamicStructBuilder:
     smooth_rpy = self.get_smooth_rpy()
@@ -269,7 +362,7 @@ def main() -> NoReturn:
   config_realtime_process([0, 1, 2, 3], 5)
 
   pm = messaging.PubMaster(['extrinsicsCalibration'])
-  sm = messaging.SubMaster(['cameraOdometry', 'carState'], poll='cameraOdometry')
+  sm = messaging.SubMaster(['cameraOdometry', 'carState', 'deviceMotion'], poll='cameraOdometry')
 
   params_reader = Params()
   CP = messaging.log_from_bytes(params_reader.get("CarParams", block=True), car.CarParams)
@@ -286,6 +379,10 @@ def main() -> NoReturn:
   while 1:
     timeout = 0 if sm.frame == -1 else 100
     sm.update(timeout)
+
+    if sm.updated['deviceMotion']:
+      dm = sm['deviceMotion']
+      calibrator.handle_device_motion((dm.orientationNED.x, dm.orientationNED.y, dm.orientationNED.z), dm.sensorsOK)
 
     if sm.updated['cameraOdometry']:
       calibrator.handle_v_ego(sm['carState'].vEgo)

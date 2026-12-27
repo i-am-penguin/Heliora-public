@@ -35,6 +35,7 @@ from openpilot.common.hardware.usb import cable_connected, usb_host_connected
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
+from openpilot.selfdrive.locationd.mount_envelope import select_main_camera
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
@@ -340,6 +341,11 @@ def main(demo=False):
   last_vipc_frame_id = 0
   run_count = 0
 
+  # Heliora wide-camera fallback: when the calibrated mount is tilted so far that the
+  # narrow-camera warp of the main model input would run off the sensor, feed the main
+  # input from the wide road camera instead (same 1344x760 size on the comma four).
+  main_from_wide = False
+
   base_transform_main = np.zeros((3, 3), dtype=np.float32)
   base_transform_extra = np.zeros((3, 3), dtype=np.float32)
   model_transform_main = np.zeros((3, 3), dtype=np.float32)
@@ -416,7 +422,11 @@ def main(demo=False):
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
-      main_intrinsics = dc.wide_road.intrinsics if main_wide_camera else dc.narrow_road.intrinsics
+      if use_extra_client and not main_wide_camera and dc.wide_road.size == dc.narrow_road.size \
+          and str(sm['deviceState'].deviceType) in ('mici', 'pc'):
+        main_from_wide = select_main_camera(device_from_calib_euler, camera_height, main_from_wide) == 'wide'
+      main_intrinsics = dc.wide_road.intrinsics if (main_wide_camera or main_from_wide) else dc.narrow_road.intrinsics
+      # stock modeld warps the wide camera with rpyCalib directly (extra input), so do the same here
       base_transform_main = get_warp_matrix(device_from_calib_euler, main_intrinsics, False).astype(np.float32)
       has_wide_camera = use_extra_client or main_wide_camera
       extra_intrinsics = dc.wide_road.intrinsics if has_wide_camera else dc.narrow_road.intrinsics
@@ -465,7 +475,7 @@ def main(demo=False):
 
     frame_drop_ratio = frames_dropped / (1 + frames_dropped)
 
-    bufs = {name: buf_extra if 'big' in name else buf_main for name in model.vision_input_names}
+    bufs = {name: buf_extra if ('big' in name or main_from_wide) else buf_main for name in model.vision_input_names}
     transforms = {name: model_transform_extra if 'big' in name else model_transform_main for name in model.vision_input_names}
     frame_delay = DT_MDL # compensate for time passed since the frame was captured: current_time - timestamp_eof is 50ms on average
     action_delay = DT_MDL / 2 # middle of the interval between model output (current state) and next frame (expected state)
