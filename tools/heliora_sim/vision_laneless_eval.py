@@ -26,6 +26,7 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
   sys.path.insert(0, str(REPO))
 
+from openpilot.selfdrive.heliora.night_path import NightPathStabilizer, is_night_frame
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.modeld.helpers import load_model
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
@@ -42,6 +43,7 @@ CONDITIONS = (
   "sand",
   "night",
 )
+ACTIVE_CONDITIONS = CONDITIONS
 
 
 def rgb_to_6ch(rgb: np.ndarray) -> np.ndarray:
@@ -136,6 +138,26 @@ def gt_lateral_at_distances(positions, orientations, times, frame_idx: int) -> d
       return None
     out[d] = float(np.interp(d, xs, ys))
   return out
+
+
+def stabilize_night_plan(parsed: dict, rgb: np.ndarray, stab: NightPathStabilizer) -> np.ndarray:
+  plan = np.array(parsed["plan"][0], copy=True)
+  night = is_night_frame(rgb)
+  lead_y = None
+  lead_prob = 0.0
+  if "lead" in parsed and "lead_prob" in parsed:
+    lead_prob = float(parsed["lead_prob"][0][0])
+    lead_y = float(np.array(parsed["lead"][0])[0, 0, 1])
+  edges = parsed["road_edges"][0]
+  plan[:, 1] = stab.stabilize_plan(
+    plan[:, 0], plan[:, 1],
+    night=night,
+    road_left_y=edges[0, :, 0],
+    road_right_y=edges[1, :, 0],
+    lead_y=lead_y,
+    lead_prob=lead_prob,
+  )
+  return plan
 
 
 def path_lateral_at_distances(plan: np.ndarray) -> dict[float, float] | None:
@@ -243,17 +265,18 @@ def eval_comma2k19(model: DrivingOnnx, seg_dir: Path, stride: int, max_frames: i
   n = min(len(frames), len(times), len(positions), len(orientations))
   rows = []
   # Precompute clear predictions so degraded runs can also be scored vs GT.
-  for cond in CONDITIONS:
+  for cond in ACTIVE_CONDITIONS:
     model.reset()
+    stab = NightPathStabilizer()
     for i in range(n):
       rgb = degrade_rgb(frames[i], cond)
       parsed = model.step(rgb_to_6ch(rgb))
+      plan = stabilize_night_plan(parsed, rgb, stab) if cond == "night" else parsed["plan"][0]
       if i < 8 or (i % stride) != 0:
         continue
       gt = gt_lateral_at_distances(positions, orientations, times, i)
       if gt is None:
         continue
-      plan = parsed["plan"][0]
       pred = path_lateral_at_distances(plan)
       # Align sign: comma local y may be opposite of model y. Choose the sign
       # that matches clear-frame correlation later; store both raw values.
@@ -291,14 +314,15 @@ def eval_stills(model: DrivingOnnx, image_paths: list[Path]) -> list[dict]:
   for path in image_paths:
     rgb0 = np.asarray(Image.open(path).convert("RGB"))
     clear_pred = None
-    for cond in CONDITIONS:
+    for cond in ACTIVE_CONDITIONS:
       model.reset()
+      stab = NightPathStabilizer()
       rgb = degrade_rgb(rgb0, cond)
       parsed = None
       # Warm temporal state with the same still.
       for _ in range(6):
         parsed = model.step(rgb_to_6ch(rgb))
-      plan = parsed["plan"][0]
+      plan = stabilize_night_plan(parsed, rgb, stab) if cond == "night" else parsed["plan"][0]
       pred = path_lateral_at_distances(plan)
       if cond == "clear":
         clear_pred = pred
@@ -331,7 +355,11 @@ def main() -> int:
   ap.add_argument("--stride", type=int, default=10)
   ap.add_argument("--max-frames", type=int, default=1000)
   ap.add_argument("--out", type=Path, default=REPO / "sim_reports" / "vision_laneless_report.json")
+  ap.add_argument("--conditions", default="", help="Comma-separated subset of CONDITIONS")
   args = ap.parse_args()
+  global ACTIVE_CONDITIONS
+  if args.conditions.strip():
+    ACTIVE_CONDITIONS = tuple(c.strip() for c in args.conditions.split(",") if c.strip())
 
   t0 = time.perf_counter()
   model = DrivingOnnx(REPO / "openpilot/selfdrive/modeld/models/driving_supercombo.onnx")

@@ -1,0 +1,94 @@
+{
+  "meta": {
+    "model": "driving_supercombo.onnx",
+    "runtime": "onnxruntime CPU",
+    "runtime_s": 103.59,
+    "comma_segment": "/tmp/heliora-vision-data/comma2k19/Example_1/b0c9d2329ad1606b|2018-08-02--08-34-47/40",
+    "bdd_stills": 16,
+    "notes": [
+      "Mapillary Vistas requires a login; no frames were available on this VM.",
+      "OpenDV-YouTube clips were not downloaded (YouTube ToS / no local clips).",
+      "DrivingDojo was not present locally and was not downloaded.",
+      "BDD100K stills have no future GNSS; error is vs the model's own clear-frame path."
+    ]
+  },
+  "comma2k19": {
+    "clear_mean_err_m": {
+      "10.0": 0.0889,
+      "20.0": 0.1791,
+      "40.0": 0.3499
+    },
+    "by_condition": {
+      "clear": {
+        "n": 29,
+        "mean_err_m": {
+          "10.0": 0.0889,
+          "20.0": 0.1791,
+          "40.0": 0.3499
+        },
+        "ratio_vs_clear": {
+          "10.0": 1.0,
+          "20.0": 1.0,
+          "40.0": 1.0
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": true
+      },
+      "night": {
+        "n": 29,
+        "mean_err_m": {
+          "10.0": 0.1278,
+          "20.0": 0.246,
+          "40.0": 0.4916
+        },
+        "ratio_vs_clear": {
+          "10.0": 1.437,
+          "20.0": 1.374,
+          "40.0": 1.405
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": true
+      }
+    }
+  },
+  "bdd100k": {
+    "clear_mean_err_m": {
+      "10.0": 0.0,
+      "20.0": 0.0,
+      "40.0": 0.0
+    },
+    "by_condition": {
+      "clear": {
+        "n": 16,
+        "mean_err_m": {
+          "10.0": 0.0,
+          "20.0": 0.0,
+          "40.0": 0.0
+        },
+        "ratio_vs_clear": {
+          "10.0": 0.0,
+          "20.0": 0.0,
+          "40.0": 0.0
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": false
+      },
+      "night": {
+        "n": 16,
+        "mean_err_m": {
+          "10.0": 0.0328,
+          "20.0": 0.0545,
+          "40.0": 0.2022
+        },
+        "ratio_vs_clear": {
+          "10.0": 0.656,
+          "20.0": 1.089,
+          "40.0": 4.044
+        },
+        "road_departure_rate": 0.0,
+        "gt_available": false
+      }
+    }
+  },
+  "n_rows": 90
+}
