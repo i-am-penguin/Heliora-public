@@ -4,6 +4,7 @@ from __future__ import annotations
 import unittest
 
 import math
+import pytest
 import numpy as np
 
 from openpilot.selfdrive.modeld.lateral_offset import LaneGeometry, LateralBufferController
