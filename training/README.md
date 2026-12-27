@@ -105,6 +105,10 @@ Instead of training from scratch, Heliora uses **Teacher → Student Distillatio
 
 ---
 
+## 3b. Multi-source public data
+
+`training/data/sources.yaml` plus `training/data/adapters/` load comma, NVIDIA, Waymo, nuScenes/nuPlan, Argoverse 2, Lyft, ONCE, BDD100K, KITTI/KITTI-360, Cityscapes, Mapillary, OpenDV-YouTube, and CARLA/MetaDrive into one frame/trajectory format. Default sampling keeps only `deploy_ok` sources for shipped weights, up-weights safety-critical and Middle-East/RHT highway clips, and streams/subsamples to fit a 3090. Smoke test: `python -m training.data.smoke_sources`. See `training/data/SOURCES.md`.
+
 ## 4. Pipeline Layout
 
 ```
