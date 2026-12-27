@@ -6,9 +6,15 @@ set -euo pipefail
 #   ./sim_full.sh --compare <base.json> <cand.json> [--compare-out <out.md>]
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VENV_PY="${HELIORA_SIM_PYTHON:-/workspace/heliora-sim-venv/bin/python}"
-if [ ! -x "$VENV_PY" ]; then
-  VENV_PY="$(command -v python3)"
+VENV_PY="${HELIORA_SIM_PYTHON:-}"
+if [ -z "$VENV_PY" ] || [ ! -x "$VENV_PY" ]; then
+  if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+    VENV_PY="$REPO_ROOT/.venv/bin/python"
+  elif [ -x /workspace/heliora-sim-venv/bin/python ]; then
+    VENV_PY="/workspace/heliora-sim-venv/bin/python"
+  else
+    VENV_PY="$(command -v python3)"
+  fi
 fi
 
 if [ "${1:-}" = "--compare" ]; then
