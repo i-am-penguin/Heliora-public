@@ -171,4 +171,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // Heliora Tesla HW4 multi-camera (default OFF)
     {"HelioraMultiCam", {PERSISTENT, BOOL, "0"}},
     {"HelioraMultiCamTapboxAddr", {PERSISTENT, STRING, "192.168.77.2:5810"}},
+    {"HelioraSideDetector", {PERSISTENT, BOOL, "0"}},
+    {"HelioraCutInLead", {PERSISTENT, BOOL, "0"}},
+    {"HelioraRearCross", {PERSISTENT, BOOL, "0"}},
 };

@@ -215,15 +215,30 @@ def main() -> int:
   parser.add_argument("--fps", type=float, default=20.0)
   parser.add_argument("--ticks", type=int, default=None, help="Stop after N ticks (for testing)")
   parser.add_argument("--no-frames", action="store_true", help="Send only perception sidecar packets")
+  parser.add_argument("--detect", action="store_true", help="Run YOLOX-Nano side/rear detector on captured frames")
+  parser.add_argument("--onnx", default=None, help="Optional detector ONNX path")
   args = parser.parse_args()
 
   sources = build_sources(args.mode)
+  perception_fn = None
+  if args.detect:
+    from openpilot.system.heliora_multicam.detector import YoloxNanoDetector
+    from openpilot.system.heliora_multicam.runtime import SidePerceptionRuntime, frame_to_bgr
+    runtime = SidePerceptionRuntime(YoloxNanoDetector(args.onnx) if args.onnx else YoloxNanoDetector())
+
+    def perception_fn(frames):
+      images = {}
+      for cid, fr in frames.items():
+        images[int(cid)] = frame_to_bgr(fr.data, fr.width, fr.height, int(fr.pixel_format))
+      return runtime.process_images(images)
+
   svc = TapBoxService(
     sources=sources,
     target_host=args.target_ip,
     target_port=args.port,
     fps=args.fps,
     send_frames=not args.no_frames,
+    perception_fn=perception_fn,
   )
   svc.run(max_ticks=args.ticks)
   return 0

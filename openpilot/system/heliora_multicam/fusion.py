@@ -3,7 +3,7 @@ Multi-Camera Perception Fusion for Heliora (comma four + Jetson Tap-Box).
 
 Combines comma's front modelV2 lane/path estimates + Tesla CAN BSM with Jetson
 side/rear camera observations:
-  1. Lane-centre & mount-tilt fusion: inverse-variance fusion of comma lane lines with
+  1. Lane-center & mount-tilt fusion: inverse-variance fusion of comma lane lines with
      repeater wheel-level lane markings, with strict consistency gating and mount-tilt
      rescue when both repeaters confirm a valid lane width.
   2. Distance-scaled adjacent-vehicle buffer: replaces binary CAN BSM with measured
@@ -13,15 +13,19 @@ side/rear camera observations:
      approaching rapidly from behind in the target lane (TTC < 3.5 s).
   4. Full graceful fallback: whenever multi-cam data is disabled, missing, stale
      (>150 ms), low-confidence, or physically inconsistent, falls back cleanly to
-     stock comma + CAN BSM behaviour with zero steering/panda limit changes.
+     stock comma + CAN BSM behavior with zero steering/panda limit changes.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import numpy as np
 
 from openpilot.selfdrive.modeld.lateral_offset import LaneGeometry
+from openpilot.system.heliora_multicam.planning import (
+  CutInLead,
+  compute_planning_cues,
+)
 from tools.heliora_tapbox.protocol import (
   PerceptionPacket,
   SideLaneObservation,
@@ -63,6 +67,12 @@ class FusedMultiCamOutput:
   right_lane_change_blocked: bool
   multicam_active: bool
   fallback_reason: str = ""
+  left_occupied: bool = False
+  right_occupied: bool = False
+  cut_in: CutInLead = field(default_factory=CutInLead)
+  rear_cross_active: bool = False
+  rear_cross_closing_mps: float = 0.0
+  rear_cross_side: str = ""
 
 
 def _compute_side_threat(tracks: tuple[SideVehicleTrack, ...], side: str) -> tuple[float, float | None]:
@@ -173,6 +183,8 @@ class MultiCamFusionEngine:
       right_lane_change_blocked=bool(can_right_bsm),
       multicam_active=False,
       fallback_reason=reason,
+      left_occupied=bool(can_left_bsm),
+      right_occupied=bool(can_right_bsm),
     )
 
   def _fuse_lanes(
@@ -187,8 +199,8 @@ class MultiCamFusionEngine:
     Openpilot sign convention:
       left_lane_y < 0, right_lane_y > 0.
       lane_center_y = 0.5 * (left_lane_y + right_lane_y).
-      If lane_center_y < 0, the true lane centre is to the LEFT of ego ->
-      positive CameraOffset shifts ego LEFT toward the lane centre:
+      If lane_center_y < 0, the true lane center is to the LEFT of ego ->
+      positive CameraOffset shifts ego LEFT toward the lane center:
         correction_m = -lane_center_y_bias.
     """
     sl_ok = (
@@ -264,7 +276,7 @@ class MultiCamFusionEngine:
       assert side_lanes.left_lane_y_m is not None and side_lanes.right_lane_y_m is not None
       comma_center_y = 0.5 * (comma_lanes.left_lane_y + comma_lanes.right_lane_y)
       side_center_y = 0.5 * (side_lanes.left_lane_y_m + side_lanes.right_lane_y_m)
-      # If side_center_y < comma_center_y, true lane centre is further LEFT than comma thinks
+      # If side_center_y < comma_center_y, true lane center is further LEFT than comma thinks
       # -> positive offset shifts ego LEFT
       raw_bias = comma_center_y - side_center_y
       correction_m = float(np.clip(raw_bias, -self.max_center_correction_m, self.max_center_correction_m))
@@ -280,6 +292,7 @@ class MultiCamFusionEngine:
     can_right_bsm: bool,
     perception: PerceptionPacket | None,
     perception_age_ms: float,
+    v_ego_mps: float = 0.0,
   ) -> FusedMultiCamOutput:
     if not enabled:
       return self._fallback(comma_lanes, can_left_bsm, can_right_bsm, reason="disabled")
@@ -309,6 +322,14 @@ class MultiCamFusionEngine:
     lc_left_blocked = bool(can_left_bsm) or _is_side_blocked_for_lane_change(perception.vehicles, "left")
     lc_right_blocked = bool(can_right_bsm) or _is_side_blocked_for_lane_change(perception.vehicles, "right")
 
+    cues = compute_planning_cues(perception.vehicles, v_ego_mps=v_ego_mps)
+    # Occupancy is reported for planning; lateral threat stays distance-scaled
+    # so a far adjacent car (gap >= 2.0 m) still produces 0.0 buffer shift.
+    if cues.left_occupied and left_gap is None:
+      left_gap = cues.left_gap_m
+    if cues.right_occupied and right_gap is None:
+      right_gap = cues.right_gap_m
+
     return FusedMultiCamOutput(
       lanes=fused_lanes,
       lane_center_correction_m=float(self._smoothed_correction_m),
@@ -321,4 +342,10 @@ class MultiCamFusionEngine:
       right_lane_change_blocked=lc_right_blocked,
       multicam_active=True,
       fallback_reason="",
+      left_occupied=bool(cues.left_occupied or can_left_bsm),
+      right_occupied=bool(cues.right_occupied or can_right_bsm),
+      cut_in=cues.cut_in,
+      rear_cross_active=bool(cues.rear_cross_active),
+      rear_cross_closing_mps=float(cues.rear_cross_closing_mps),
+      rear_cross_side=cues.rear_cross_side,
     )

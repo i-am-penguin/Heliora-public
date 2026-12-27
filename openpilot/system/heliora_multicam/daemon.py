@@ -10,14 +10,15 @@ cereal with automatic stale-timeout detection.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 import selectors
 import socket
 import time
-from typing import Callable
+from typing import cast
 
-from tools.heliora_tapbox.cameras import MODEL_Y_JUNIPER_HW4_CAMERAS, TeslaCameraId
+from tools.heliora_tapbox.cameras import MODEL_Y_JUNIPER_HW4_CAMERAS
 from tools.heliora_tapbox.protocol import (
   FRAME_MAGIC,
   PERCEPTION_MAGIC,
@@ -33,7 +34,7 @@ DEFAULT_STALE_TIMEOUT_MS = 150.0
 DEFAULT_DEGRADED_LATENCY_MS = 100.0
 
 
-class CameraHealthStatus(str, Enum):
+class CameraHealthStatus(StrEnum):
   OFFLINE = "offline"
   ONLINE = "online"
   DEGRADED = "degraded"
@@ -88,12 +89,13 @@ class MultiCamReceiver:
     self.latest_perception_rx_ns: int = 0
     self.protocol_errors: int = 0
     self._vipc_server = None
+    self._pm = None
 
   def _init_vipc_if_available(self) -> None:
     if self._vipc_server is not None:
       return
     try:
-      from msgq.visionipc import VisionIpcServer  # type: ignore
+      from msgq.visionipc import VisionIpcServer
       self._vipc_server = VisionIpcServer("heliora_multicam")
     except Exception:
       self._vipc_server = None
@@ -139,6 +141,7 @@ class MultiCamReceiver:
           self.latest_perception = pkt
           self.latest_perception_rx_ns = now_ns
           percs.append(pkt)
+          self._publish_perception(raw_pkt)
           if self.on_perception is not None:
             self.on_perception(pkt)
       except ProtocolError:
@@ -188,6 +191,24 @@ class MultiCamReceiver:
       out[cid] = st.status
     return out
 
+  def _publish_perception(self, raw_pkt: bytes) -> None:
+    try:
+      if self._pm is None:
+        import openpilot.cereal.messaging as messaging
+        from openpilot.cereal.services import SERVICE_LIST
+        socks = []
+        if "helioraMultiCamPerception" in SERVICE_LIST:
+          socks.append("helioraMultiCamPerception")
+        if socks:
+          self._pm = messaging.PubMaster(socks)
+      if self._pm is not None:
+        import openpilot.cereal.messaging as messaging
+        msg = messaging.new_message("helioraMultiCamPerception")
+        msg.helioraMultiCamPerception = raw_pkt
+        self._pm.send("helioraMultiCamPerception", msg)
+    except Exception:
+      self._pm = None
+
   def get_fresh_perception(self, now_ns: int | None = None) -> tuple[PerceptionPacket | None, float]:
     """
     Return (latest_perception, age_ms) if fresh within stale_timeout_ms, else (None, age_ms).
@@ -224,7 +245,7 @@ def run_tcp_daemon(bind_host: str = "0.0.0.0", port: int = 5810) -> None:
           conn.setblocking(False)
           sel.register(conn, selectors.EVENT_READ, data="client")
         else:
-          conn = key.fileobj
+          conn = cast(socket.socket, key.fileobj)
           try:
             chunk = conn.recv(65536)
           except OSError:
