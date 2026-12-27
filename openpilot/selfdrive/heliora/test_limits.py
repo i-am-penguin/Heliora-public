@@ -58,7 +58,7 @@ class TestStockLimitConstantsUnchanged:
 
 class TestLateralBufferCannotExceedSteerLimits:
   def test_buffer_offset_is_centimetre_scale_not_steer_command(self):
-    # The buffer is a modeld camera-path offset in metres, not a steering command.
+    # The buffer is a modeld camera-path offset in meters, not a steering command.
     # Even at the maximum 0.25 m it cannot request more than the stock 360 deg EPS limit.
     assert MAX_BUFFER_OFFSET <= 0.25
     assert CAMERA_OFFSET_MAX <= 0.3
