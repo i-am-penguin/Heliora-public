@@ -353,7 +353,7 @@ class FSDRuntime:
       ctx = self.map_index.query(lat, lon)
       inp.toll_gantry = bool(ctx.near_toll_gate)
       inp.no_lane_change_zone = bool(ctx.in_no_lane_change_zone)
-      # Mapped roundabouts slow the car whether or not they are a route manoeuvre (as in v5).
+      # Mapped roundabouts slow the car whether or not they are a route maneuver (as in v5).
       inp.roundabout = bool(ctx.near_roundabout)
       if ctx.near_roundabout:
         # Left blind spot only. A lead ahead near a roundabout is not traffic from the left.
@@ -464,7 +464,7 @@ class FSDRuntime:
     advice = self.roundabout.update(time.monotonic(), inp.v_ego, distance_m, actors, posted_kph=inp.posted_limit_kph)
     inp.roundabout_advisory = advice.advisory
     # Always on while HelioraUAE is on. The shipped libparams still carries HelioraUAERoundaboutYield default "0",
-    # so reading that key would leave mapped roundabouts that are not route manoeuvres with no monitor braking.
+    # so reading that key would leave mapped roundabouts that are not route maneuvers with no monitor braking.
     if self.params is not None and _pbool(self.params, "HelioraUAE", True):
       inp.roundabout_a_max, inp.roundabout_should_stop = advice.a_max, advice.should_stop
 

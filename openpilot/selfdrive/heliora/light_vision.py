@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -45,12 +46,12 @@ IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 _LIGHT_RANK = {TL_NONE: 0, TL_GREEN: 1, TL_YELLOW: 2, TL_RED: 3}
 
 CHRONOS_DROP_IN = False
-CHRONOS_REASON = (
-  "Chronos and Chronos 1.1 are sunnypilot modeld_v2 tinygrad pickles "
-  "(driving_models_v27.json, Hugging Face sunnypilot/sunnypilot_models_v1, MIT). "
-  "Heliora modeld loads comma driving_supercombo tinygrad safetensors, so Chronos "
-  "is not a drop-in driving model. HelioraChronosDrivingModel stays OFF."
-)
+CHRONOS_REASON = " ".join((
+  "Chronos and Chronos 1.1 are sunnypilot modeld_v2 tinygrad pickles",
+  "(driving_models_v27.json, Hugging Face sunnypilot/sunnypilot_models_v1, MIT).",
+  "Heliora modeld loads comma driving_supercombo tinygrad safetensors, so Chronos",
+  "is not a drop-in driving model. HelioraChronosDrivingModel stays OFF.",
+))
 
 
 @dataclass
@@ -124,8 +125,8 @@ def _resize_rgb(img: np.ndarray, width: int, height: int) -> np.ndarray:
 class LightVision:
   def __init__(self) -> None:
     self.ready = False
-    self._cutter = None
-    self._classifier = None
+    self._cutter: Any = None
+    self._classifier: Any = None
     self._classes: list[str] = []
     self._finetuned = False
     try:
@@ -159,7 +160,7 @@ class LightVision:
     inp = np.transpose(band, (2, 0, 1))[None, ...]
     out = self._cutter.run(None, {self._cutter.get_inputs()[0].name: inp})[0][0]
     heat, log_w, log_h, off_x, off_y = out
-    boxes: list[tuple[float, int, int, int, int]] = []
+    boxes: list[tuple[float, float, float, float, float]] = []
     for y in range(1, heat.shape[0] - 1):
       for x in range(1, heat.shape[1] - 1):
         score = float(heat[y, x])
@@ -175,7 +176,7 @@ class LightVision:
     boxes.sort(reverse=True)
     best = VisionLights()
     frame_scale = frame_w / float(BAND_W)
-    for score, cx, cy, bw, bh in boxes[:MAX_BOXES]:
+    for _score, cx, cy, bw, bh in boxes[:MAX_BOXES]:
       x0 = int(max(0, (cx - bw / 2.0) * frame_scale))
       y0 = int(max(0, (cy - bh / 2.0) * frame_scale))
       x1 = int(min(frame_w, (cx + bw / 2.0) * frame_scale))

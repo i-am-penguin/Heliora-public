@@ -29,6 +29,23 @@ ALLOWED_LARGE_FILES = {
   "openpilot/system/heliora_multicam/models/yolox_nano.onnx",
 }
 
+# Build outputs for the car, tracked because the device runs this tree without building it.
+ALLOWED_LARGE_FILES |= {
+  "openpilot/common/libparams_c.so",
+  "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/acados_ocp_solver_pyx.so",
+  "openpilot/selfdrive/modeld/models/dm_warp_1344x760_tinygrad.safetensors",
+  "openpilot/selfdrive/modeld/models/dm_warp_1928x1208_tinygrad.safetensors",
+  "openpilot/selfdrive/modeld/models/dmonitoring_model_tinygrad.safetensors",
+  "openpilot/selfdrive/modeld/models/driving_tinygrad.safetensors",
+  "openpilot/selfdrive/modeld/models/driving_warp_1344x760_tinygrad.safetensors",
+  "openpilot/selfdrive/modeld/models/driving_warp_1928x1208_tinygrad.safetensors",
+  "openpilot/selfdrive/pandad/pandad",
+  "openpilot/system/camerad/camerad",
+  "openpilot/system/loggerd/bootlog",
+  "openpilot/system/loggerd/encoderd",
+  "openpilot/system/loggerd/loggerd",
+}
+
 
 def check_added_large_files(filenames: list[str], max_kb: int) -> int:
   failed = False
