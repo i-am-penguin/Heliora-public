@@ -208,6 +208,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraVisionStopSign", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"HelioraVisionGiveWay", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"HelioraVisionLightConf", {CLEAR_ON_MANAGER_START, FLOAT, "0.0"}},
+    {"HelioraSpeedBumps", {PERSISTENT, BOOL, "0"}},  // OFF until a trained bump model passes tools/heliora_bump_det/README.md
     {"HelioraChronosDrivingModel", {PERSISTENT, BOOL, "0"}},  // Chronos is not a Heliora modeld drop-in
     {"HelioraWipersActive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"HelioraFSDAdvisory", {CLEAR_ON_MANAGER_START, STRING, ""}},
