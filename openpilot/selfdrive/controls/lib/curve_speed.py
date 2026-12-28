@@ -51,11 +51,11 @@ class CurveSpeed:
   @staticmethod
   def _missing_decel(t, v, lat_accel, too_fast, max_lat_accel):
     """Braking needed on top of the model's own plan to enter every curve ahead at a safe speed."""
-    # One noisy point must not brake the car, so a curve has to cover two neighbouring points
-    neighbour = np.zeros_like(too_fast)
-    neighbour[1:] |= too_fast[:-1]
-    neighbour[:-1] |= too_fast[1:]
-    curve = too_fast & neighbour
+    # One noisy point must not brake the car, so a curve has to cover two neighboring points
+    neighbor = np.zeros_like(too_fast)
+    neighbor[1:] |= too_fast[:-1]
+    neighbor[:-1] |= too_fast[1:]
+    curve = too_fast & neighbor
     if not curve.any():
       return 0.0
     distance = np.concatenate(([0.0], np.cumsum(np.diff(t) * (v[1:] + v[:-1]) / 2)))
