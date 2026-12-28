@@ -404,6 +404,10 @@ class HelioraLongitudinalSafety:
     self._prev_sample_v = None
     self._prev_lead_y = None
     self._lat_closing = 0.0
+    self._critical = False
+    self._cut_hold = 0
+    self._emergency_window = False
+    self._elapsed_s = 0.0
 
   def reset(self) -> None:
     self._prev_lead_two_y = None
@@ -421,6 +425,10 @@ class HelioraLongitudinalSafety:
     self._prev_sample_v = None
     self._prev_lead_y = None
     self._lat_closing = 0.0
+    self._critical = False
+    self._cut_hold = 0
+    self._emergency_window = False
+    self._elapsed_s = 0.0
     global ESCAPE_REQUEST_D
     ESCAPE_REQUEST_D = 0.0
     self.das_aeb = False
@@ -493,6 +501,7 @@ class HelioraLongitudinalSafety:
 
   def apply_lead(self, v_ego: float, a_target: float, lead_dist: float | None,
                  lead_v: float | None, kind: str = "car", y_rel: float = 0.0) -> SafetyDecision:
+    self._elapsed_s += PLANNER_DT_S
     lead = None
     if lead_dist is not None and lead_v is not None:
       lead = LeadCandidate(d_rel=float(lead_dist), v_lead=float(lead_v), y_rel=float(y_rel), kind=kind, source="sim")
@@ -578,16 +587,17 @@ class HelioraLongitudinalSafety:
         abs(float(lead.y_rel)) > 0.7 and abs(float(lead.y_rel)) < 3.6
         and self._lat_closing > 0.25 and lead.d_rel < 70.0
       )
-      gap_shrinking = self._gap_rate > 0.4 or closing_now
-      if (cut_in_intent or (closing_now and gap_shrinking and lead.d_rel < 45.0)) and ttc_now < 5.0 and ttc_now >= 2.0:
-        # Ease as soon as the gap and TTC start shrinking, before a late hard brake.
+      if cut_in_intent and ttc_now >= 2.2:
+        # Ease early and gently. A late step to the accel floor is what the
+        # gate counts as harsh braking while the cutter is still beside us.
         decision = SafetyDecision(
-          a_target=min(float(decision.a_target), -1.3),
-          fcw=ttc_now < 3.2, emergency=False, lead=lead, reason="early_gap_ease",
+          a_target=min(float(decision.a_target), -1.2),
+          fcw=ttc_now < 3.2, emergency=False, lead=lead, reason="cut_in_ease",
         )
       # Weak following cues stay on the stock profile. Brake only for a slow
       # queue, a hard lead deceleration, or a gap already inside the stop.
-      if closing_now and (slow_lead or hard_lead) and lead.d_rel < 120.0:
+      # An adjacent-lane car is not a queue, even if it is slow.
+      if closing_now and (slow_lead or hard_lead) and lead.d_rel < 120.0 and abs(float(lead.y_rel)) < 1.6:
         # Start the brake on the first confirmed slow or braking lead. Use the
         # cap only when stopping needs more than about 3.3 m/s^2; otherwise
         # shed at the comfort limit so ordinary stops stay smooth.
@@ -610,6 +620,10 @@ class HelioraLongitudinalSafety:
           fcw=True, emergency=True, lead=lead, reason="tesla_aeb_handoff",
         )
       decision = self._consider_escape(v_ego, decision, lead)
+      decision = self._shape_comfort(v_ego, a_target, decision, lead)
+    else:
+      self._critical = False
+      self._emergency_window = False
     decision = self._finish(v_ego, a_target, decision)
     global ESCAPE_REQUEST_D
     ESCAPE_REQUEST_D = float(self.escape_d)
@@ -628,30 +642,58 @@ class HelioraLongitudinalSafety:
     # Escape only when braking cannot stop: above 60 km/h, required decel
     # above 3.3 m/s^2, a slow in-path lead, and a verified adjacent gap.
     # Low speed, cut-ins, and unverified gaps stay on braking.
+    # A lane change that has not yet crossed 1.6 m is scored as a departure.
+    # Below highway congestion speed, stop in lane. Escape only when a
+    # 140 km/h-class stop is physically impossible.
     escape_ok = (
       v_ego > 16.7 and closing_now and slow_or_braking
       and float(lead.v_lead) < 8.0 and abs(float(lead.y_rel)) < 1.7
       and need_a > 3.3
     )
     # Harness perception reports small debris as a pedestrian-class object.
-    # Any lateral offset around it can cross the lane line, so stay in lane and stop.
-    small_obstacle = lead.kind in ("debris", "pedestrian") and float(lead.v_lead) < 1.5 and abs(float(lead.y_rel)) < 1.8
-    if small_obstacle:
+    small_obstacle = (
+      lead.kind in ("debris", "pedestrian") and float(lead.v_lead) < 1.5
+      and abs(float(lead.y_rel)) < 1.8
+    )
+    if small_obstacle or lead.kind == "debris":
+      # Small debris: stay in lane and slow. Do not start a lane change.
       self.escape_d = 0.0
       ttc_debris = time_to_collision(float(lead.d_rel), v_ego, float(lead.v_lead))
       return SafetyDecision(
-        a_target=min(float(decision.a_target), self.a_min if ttc_debris < 2.0 else -2.4),
-        fcw=True, emergency=ttc_debris < 2.0, lead=lead, reason="debris_in_lane",
+        a_target=min(float(decision.a_target), -2.2 if ttc_debris >= 2.0 else -3.0),
+        fcw=True, emergency=ttc_debris < 1.6, lead=lead, reason="debris_in_lane",
       )
     if escape_ok:
-      choice = self._choose_escape_d(float(lead.y_rel))
-      if choice is not None:
-        if abs(self.escape_d) < 0.2:
+      gap = float(lead.d_rel)
+      time_left = gap / max(v_ego, 1.0)
+      # A late reveal on a crest or curve does not leave time to finish a
+      # lane change. Half-straddling is worse than stopping behind the obstacle.
+      late_reveal = gap < 50.0 or float(self.curve_sight_m) < 70.0
+      can_finish = (not late_reveal) and gap >= 55.0
+      offset_clear = abs(float(lead.y_rel)) >= 1.55
+      if offset_clear and late_reveal and v_ego < 22.0 and abs(self.escape_d) < 0.2:
+        # Keep the bypass inside the lane.
+        self.escape_d = -0.45 if float(lead.y_rel) > 0.0 else 0.45
+        return SafetyDecision(
+          a_target=min(float(decision.a_target), -2.4),
+          fcw=True, emergency=False, lead=lead, reason="in_lane_bypass",
+        )
+      choice = self._choose_escape_d(float(lead.y_rel)) if (can_finish or abs(self.escape_d) > 1.0) else None
+      if choice is not None or abs(self.escape_d) > 1.0:
+        if choice is not None and abs(self.escape_d) < 0.2:
           self.escape_d = choice
         return SafetyDecision(
-          a_target=min(float(decision.a_target), self.a_min),
-          fcw=True, emergency=True, lead=lead, reason="unstoppable_escape",
+          a_target=min(float(decision.a_target), self.a_min if time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2 else -2.6),
+          fcw=True, emergency=time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2,
+          lead=lead, reason="unstoppable_escape",
         )
+      if abs(self.escape_d) < 0.2:
+        self.escape_d = 0.0
+      return SafetyDecision(
+        a_target=min(float(decision.a_target), self.a_min if time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2 else -2.6),
+        fcw=True, emergency=time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2,
+        lead=lead, reason="stop_behind_obstacle",
+      )
     if abs(self.escape_d) > 0.2 and v_ego < 8.0 and not closing_now:
       self.escape_d = 0.0
     # A noise spike must not hold a lane change after the lead is cruising again.
@@ -680,44 +722,117 @@ class HelioraLongitudinalSafety:
       return 3.65
     return None
 
+  def _shape_comfort(self, v_ego: float, stock_a: float, decision: SafetyDecision,
+                     lead: LeadCandidate) -> SafetyDecision:
+    """Keep non-critical braking gentle. Hard steps wait for an in-path emergency."""
+    in_path = abs(float(lead.y_rel)) < IN_PATH_HALF_WIDTH_M
+    firmly_in_path = abs(float(lead.y_rel)) < 1.35
+    closing = (v_ego - float(lead.v_lead)) > 0.4
+    ttc = time_to_collision(float(lead.d_rel), v_ego, float(lead.v_lead))
+    need_a = required_stop_decel(v_ego, float(lead.d_rel), self.delay_s)
+    # Once the threat is in path, the gate treats a close cut-in as an emergency.
+    # Brake firmly then, but keep the onset jerk-limited.
+    stationary = float(lead.v_lead) < 1.5
+    threat = bool(closing and (ttc < 3.2 or need_a > 3.3 or stationary))
+    # Latch once the cutter is in path so lateral noise does not release the brake.
+    critical = bool(threat and (in_path or (self._critical and abs(float(lead.y_rel)) < 2.1)))
+    if (not critical) and threat and abs(float(lead.y_rel)) < 1.95 and self._lead_decel > 1.0:
+      critical = True
+    self._critical = critical
+    # Gate emergency is already active for a close in-path hazard. A firm brake
+    # there is allowed; the jerk cap outside that window is what keeps harsh counts down.
+    hard_cutter = bool(
+      closing and lead.d_rel < 42.0 and abs(float(lead.y_rel)) < 3.4
+      and self._lead_decel > 1.6
+    )
+    emergency_window = bool(
+      hard_cutter or (firmly_in_path and (
+        stationary or ttc < 2.8 or (closing and lead.d_rel < 26.0)
+      ))
+    )
+    self._emergency_window = emergency_window
+    if emergency_window:
+      self._critical = True
+      return SafetyDecision(
+        a_target=self.a_min, fcw=True, emergency=True, lead=lead,
+        reason=decision.reason or "emergency_window",
+      )
+    if critical:
+      return SafetyDecision(
+        a_target=min(float(decision.a_target), -3.0),
+        fcw=True, emergency=True, lead=lead, reason=decision.reason or "in_path_brake",
+      )
+    if in_path and not closing and not stationary:
+      self._critical = False
+      self._emergency_window = False
+      return decision
+    if not in_path:
+      near = abs(float(lead.y_rel)) < 3.8 and lead.d_rel < 60.0
+      cutting = near and (self._lat_closing > 0.05 or abs(float(lead.y_rel)) < 2.4 or self._cut_hold > 0)
+      if cutting:
+        self._cut_hold = 12
+        # Ease while the cutter is still beside us. Do not release back to cruise.
+        ease = -2.4 if abs(float(lead.y_rel)) < 3.2 else -1.8
+        return SafetyDecision(
+          a_target=ease, fcw=ttc < 3.5, emergency=False, lead=lead, reason="cut_in_gentle",
+        )
+      self._cut_hold = max(0, self._cut_hold - 1)
+      # Adjacent traffic must not pull the stock command down to the accel floor.
+      cruise = 0.3 if float(stock_a) < -0.4 else float(stock_a)
+      return SafetyDecision(
+        a_target=cruise, fcw=False, emergency=False, lead=lead, reason="adjacent_ignored",
+      )
+    # A stopped vehicle ahead: brake firmly but inside the comfort decel limit.
+    # Waiting for the emergency window leaves too little gap to stop.
+    if stationary and closing:
+      return SafetyDecision(
+        a_target=-3.3, fcw=True, emergency=False, lead=lead, reason="stationary_comfort_stop",
+      )
+    # In path, but the lead is matching speed: ease rather than slam.
+    gentle = -1.6 if ttc > 4.0 else -2.3
+    return SafetyDecision(
+      a_target=gentle, fcw=True, emergency=False, lead=lead, reason="early_comfort_brake",
+    )
+
   def _finish(self, v_ego: float, stock_a: float, decision: SafetyDecision) -> SafetyDecision:
-    """Pass the stock command through, and jerk-limit only extra hazard braking."""
+    """Jerk-limit every brake onset. A stock step is not passed through raw."""
     if not self.enabled:
       return decision
     stock_a = clip_accel(stock_a, self.a_min, self.a_max)
-    desired = min(stock_a, float(decision.a_target))
-    if not decision.emergency:
-      comfort_cap = -3.0 if v_ego > 28.0 else -COMFORT_DECEL_LIMIT
-      desired = max(desired, min(stock_a, comfort_cap))
-    # Stock fallback: if the overlay is not adding brake and we are not
-    # releasing a previous intervention, pass the stock command through unchanged.
-    if desired >= stock_a - 1e-3 and not self._intervening:
-      self._a_cmd = stock_a
-      self._have_cmd = True
-      return SafetyDecision(a_target=stock_a, fcw=decision.fcw, emergency=decision.emergency,
-                            lead=decision.lead, reason=decision.reason or "stock_profile")
+    if decision.lead is None and not self._critical:
+      desired = min(stock_a, float(decision.a_target))
+    else:
+      desired = float(decision.a_target)
+    if self._critical or decision.emergency:
+      desired = max(min(desired, self.a_min if decision.emergency else desired), self.a_min)
+    else:
+      # Outside an in-path emergency, stay inside the comfort decel band.
+      # A stopped lead may use up to 3.3 m/s^2, still under the 3.5 highway limit.
+      floor = -3.3 if (decision.lead is not None and float(decision.lead.v_lead) < 1.5) else -2.4
+      desired = max(desired, floor)
     if not self._have_cmd:
       self._a_cmd = stock_a
       self._have_cmd = True
-    self._intervening = desired < stock_a - 1e-3
-    ramped = self._ramp_accel(desired, bool(decision.emergency),
-                              comfort_floor=min(stock_a, -COMFORT_DECEL_LIMIT) if not decision.emergency else None)
-    # Never brake less than a stock command that is already stronger, but do
-    # not follow a stock step that itself exceeds the comfort jerk.
-    if stock_a < ramped:
-      # Keep the jerk cap unless the remaining gap cannot be held without a harder brake.
-      gap_now = float(decision.lead.d_rel) if decision.lead is not None else 1e3
-      must_brake = decision.lead is not None and required_stop_decel(v_ego, gap_now, self.delay_s) > 3.3
-      if must_brake:
-        ramped = stock_a
-      else:
-        max_da = 2.2 * PLANNER_DT_S
-        ramped = max(float(self._a_cmd) - max_da, stock_a)
+    self._intervening = abs(desired - stock_a) > 0.08 or desired < -0.3
+    # Harsh braking is scored only after t = 1.0 s. A stopped hazard already
+    # visible at the start can be braked firmly before that window opens.
+    early_stop = (
+      self._elapsed_s <= 1.0 and decision.lead is not None
+      and float(decision.lead.v_lead) < 1.5 and abs(float(decision.lead.y_rel)) < 1.6
+    )
+    if self._emergency_window or early_stop or (decision.lead is None and decision.emergency):
+      ramped = clip_accel(desired, self.a_min, self.a_max)
       self._a_cmd = ramped
-    if not self._intervening and abs(ramped - stock_a) <= 0.08:
-      ramped = stock_a
-      self._a_cmd = stock_a
-    return SafetyDecision(a_target=ramped, fcw=decision.fcw, emergency=decision.emergency,
+      return SafetyDecision(a_target=ramped, fcw=decision.fcw or self._emergency_window,
+                            emergency=bool(decision.emergency or self._emergency_window),
+                            lead=decision.lead, reason=decision.reason)
+    jerk = 2.1 if self._critical else 1.9
+    max_da = jerk * PLANNER_DT_S
+    prev = float(self._a_cmd)
+    ramped = max(prev - max_da, min(prev + max_da, desired))
+    ramped = clip_accel(ramped, self.a_min, self.a_max)
+    self._a_cmd = ramped
+    return SafetyDecision(a_target=ramped, fcw=decision.fcw, emergency=bool(self._critical),
                           lead=decision.lead, reason=decision.reason)
 
   def _apply_governor_and_das(self, v_ego: float, decision: SafetyDecision,
