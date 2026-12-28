@@ -44,6 +44,7 @@ class NavEdge:
   maneuver_modifier: str = "straight"
   lanes: tuple[str, ...] = ()
   bearing: float = 0.0
+  shape: tuple[tuple[float, float], ...] = ()  # (lat, lon) of the bends on the way, where the graph has them
 
 
 @dataclass
@@ -57,6 +58,7 @@ class RouteStep:
   maneuver_modifier: str
   instruction: str
   name: str = ""
+  shape: tuple[tuple[float, float], ...] = ()  # (lat, lon) of the bends before the next step
 
 
 @dataclass
@@ -104,6 +106,7 @@ class UAEOfflineRouter:
         maneuver_modifier=str(e.get("maneuver_modifier", "straight")),
         lanes=tuple(e.get("lanes") or ()),
         bearing=float(e.get("bearing", 0.0) or 0.0),
+        shape=tuple((lat, lon) for lat, lon in e.get("shape", ())),
       )
       self.adj.setdefault(src, []).append(edge)
       if e.get("bidirectional", True):
@@ -113,6 +116,7 @@ class UAEOfflineRouter:
           maneuver_type="continue", maneuver_modifier="straight",
           lanes=edge.lanes,
           bearing=(edge.bearing + 180.0) % 360.0,
+          shape=edge.shape[::-1],
         )
         self.adj.setdefault(dst, []).append(rev)
     for r in data.get("restrictions", []):
@@ -315,7 +319,7 @@ class UAEOfflineRouter:
       instr = _instruction(replace(edge, maneuver_type=mtype, maneuver_modifier=mmod), self.nodes[edge.dst])
       steps.append(RouteStep(
         nid, node.lat, node.lon, edge.distance_m, dur,
-        mtype, mmod, instr, edge.name or node.name,
+        mtype, mmod, instr, edge.name or node.name, edge.shape,
       ))
     return RoutePlan(steps=steps, distance_m=total_d, duration_s=total_t, geometry=geom)
 

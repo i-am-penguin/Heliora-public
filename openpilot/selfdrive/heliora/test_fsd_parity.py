@@ -1,6 +1,7 @@
 """Unit tests for Heliora FSD-parity overlays and offline UAE routing."""
 from __future__ import annotations
 
+import itertools
 import math
 import threading
 import unittest
@@ -29,6 +30,7 @@ from openpilot.selfdrive.heliora.fsd_parity import (
 )
 from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime
 from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter, mapbox_steps_to_desire
+from openpilot.selfdrive.heliora.uae_osm import haversine_m
 
 
 class TestSafetyClamps(unittest.TestCase):
@@ -327,6 +329,27 @@ class TestOfflineNav(unittest.TestCase):
 
   def test_full_graph_is_loaded(self):
     self.assertGreater(len(UAEOfflineRouter().nodes), 100_000)
+
+  def test_al_ain_has_its_local_streets(self):
+    r = UAEOfflineRouter()
+    city = {n.id for n in r.nodes.values() if 24.00 <= n.lat <= 24.45 and 55.45 <= n.lon <= 55.95}
+    self.assertGreater(len(city & r._main_component), 25_000)
+    # Al Buraimi, across the border in Oman, is not on the map
+    self.assertFalse([n for n in city if math.dist((r.nodes[n].lat, r.nodes[n].lon), (24.25, 55.79)) < 0.01])
+    # A house in Al Yahar, on a residential street
+    plan = r.route(24.2220, 55.7820, 24.2250, 55.5500)
+    self.assertLess(math.dist((plan.steps[-1].lat, plan.steps[-1].lon), (24.2250, 55.5500)), 0.01)
+    self.assertTrue(20_000 < plan.distance_m < 35_000, plan.distance_m)
+    # Twice this far when a piece of a roundabout is missing
+    self.assertLess(r.route(24.2220, 55.7820, 24.2990, 55.7700).distance_m, 15_000)
+
+  def test_route_follows_the_bends(self):
+    # Up Jebel Hafeet, where the junctions are far apart
+    plan = UAEOfflineRouter().route(24.1780, 55.7390, 24.0590, 55.7770)
+    for step, after in itertools.pairwise(plan.steps):
+      points = [(step.lat, step.lon), *step.shape, (after.lat, after.lon)]
+      drawn = sum(haversine_m(*a, *b) for a, b in itertools.pairwise(points))
+      self.assertAlmostEqual(drawn, step.distance_m, delta=5.0 + 0.03 * step.distance_m)
 
   def test_routing_does_not_block_the_planner(self):
     release = threading.Event()
