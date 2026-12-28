@@ -19,15 +19,17 @@ LOOKAHEAD_RANGE = (10.0, 25.0)  # m
 MAX_EDGE_STD = 0.3       # m
 MAX_EDGE_DISTANCE = 6.0  # m
 MIN_LEAD_PROB = 0.7
-MAX_LEAD_DISTANCE = 60.0 # m
+MAX_LEAD_DISTANCE = 80.0 # m
 MAX_LEAD_JUMP = 4.0      # m between model frames, a different car
-MAX_TRAIL_LENGTH = 100.0 # m
+MAX_TRAIL_LENGTH = 150.0 # m
 TRAIL_WINDOW = 4.0       # m
+NEAR_DISTANCE = 5.0      # m, where the car is now
 
 LEARN_TIME = 1.0         # s, while the lines are clear
 FOLLOW_TIME = 10.0       # s, once they are faded
 MAX_ERROR = 1.0          # m, the reference went somewhere else, e.g. a lay-by, a slip road or a lead changing lane
 REJECT_TIME = 3.0        # s
+MAX_LEAD_DEPARTURE = 1.1 # m sideways between its trail and the car itself, it is changing lane or turning off
 MAX_DISAGREEMENT = 0.6   # m between references
 
 DEADBAND = 0.15          # m
@@ -43,10 +45,18 @@ class Reference:
     self.offset: float | None = None
     self.rejected_for = 0.0
 
-  def error(self, position: float | None, path: float, lane_center: float | None, dt: float) -> float | None:
-    """How far the lane center lies to the right of the model's path, according to this reference."""
+  def reject(self) -> None:
+    self.offset = None
+    self.rejected_for = REJECT_TIME
+
+  def error(self, position: float | None, near: float | None, path: float, lane_center: float | None, dt: float) -> float | None:
+    """How far the lane center lies to the right, according to this reference.
+
+    The model's path and the car both have to be off to the same side. Otherwise the correction would carry the car past
+    the lane center while the model is already steering back.
+    """
     self.rejected_for = max(0.0, self.rejected_for - dt)
-    if position is None or self.rejected_for > 0.0:
+    if position is None or near is None or self.rejected_for > 0.0:
       self.offset = None
       return None
 
@@ -54,11 +64,12 @@ class Reference:
     if self.offset is None:
       self.offset = target
     elif abs(target - self.offset) > MAX_ERROR:
-      self.offset = None
-      self.rejected_for = REJECT_TIME
+      self.reject()
       return None
     self.offset += dt / (FOLLOW_TIME if lane_center is None else LEARN_TIME) * (target - self.offset)
-    return position - self.offset - path
+    path_error = position - self.offset - path
+    car_error = near - self.offset
+    return 0.0 if path_error * car_error <= 0.0 else min(path_error, car_error, key=abs)
 
 
 class LeadTrail:
@@ -128,16 +139,28 @@ class FadedLines:
     if not len(model.position.x) or model.position.x[-1] < distance or len(model.laneLines) != 4 or len(model.roadEdges) != 2:
       return 0.0
 
-    path = float(np.interp(distance, model.position.x, model.position.y))
-    left, right = (float(np.interp(distance, line.x, line.y)) for line in model.laneLines[1:3])
+    def path_at(x: float) -> float:
+      return float(np.interp(x, model.position.x, model.position.y))
+
+    path = path_at(distance)
+    left, right = (float(np.interp(distance, line.x, line.y)) for line in (model.laneLines[1], model.laneLines[2]))
     lines_clear = min(model.laneLineProbs[1], model.laneLineProbs[2]) >= CLEAR_LANE_PROB
     lane_center = 0.5 * (left + right) if lines_clear else None
 
-    errors = [self.lead.error(self.trail.position_at(distance), path, lane_center, dt)]
+    trail = self.trail.position_at(distance)
+    if trail is not None and self.trail.last is not None and self.trail.last[0] < model.position.x[-1]:
+      # A wander of the model moves its path away from the trail and the lead alike, a lane change of the lead does not
+      lead_x, lead_y = self.trail.last
+      if abs((lead_y - path_at(lead_x)) - (trail - path)) > MAX_LEAD_DEPARTURE:
+        self.trail.reset()
+        self.lead.reject()
+        trail = None
+
+    errors = [self.lead.error(trail, self.trail.position_at(NEAR_DISTANCE), path, lane_center, dt)]
     for reference, edge, std in zip(self.edges, model.roadEdges, model.roadEdgeStds, strict=True):
       position = float(np.interp(distance, edge.x, edge.y))
       seen = std < MAX_EDGE_STD and abs(position - path) < MAX_EDGE_DISTANCE
-      errors.append(reference.error(position if seen else None, path, lane_center, dt))
+      errors.append(reference.error(position if seen else None, float(np.interp(NEAR_DISTANCE, edge.x, edge.y)), path, lane_center, dt))
 
     # One clear line is enough for the model to hold its position
     if max(model.laneLineProbs[1], model.laneLineProbs[2]) >= CLEAR_LANE_PROB:
