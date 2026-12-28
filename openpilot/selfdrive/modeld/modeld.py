@@ -565,7 +565,6 @@ def main(demo=False):
       buf_offset = clamp_away_from_collision(buf_offset, last_das_vision)
       model_transform_main, model_transform_extra = camera_offset_helper.apply(
         base_transform_main, base_transform_extra,
-        main_intrinsics, extra_intrinsics,
         camera_height, extra_offset=buf_offset + fused_mc.lane_center_correction_m,
       )
 

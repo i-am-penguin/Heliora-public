@@ -2,6 +2,9 @@ import unittest
 
 import numpy as np
 
+from openpilot.common.transformations.camera import DEVICE_CAMERAS, view_frame_from_device_frame
+from openpilot.common.transformations.model import get_warp_matrix, medmodel_intrinsics, sbigmodel_intrinsics
+from openpilot.common.transformations.orientation import rot_from_euler
 from openpilot.selfdrive.modeld.lateral_offset import (
   CAMERA_OFFSET_MAX,
   CAMERA_OFFSET_MIN,
@@ -85,10 +88,27 @@ class TestCameraOffset(unittest.TestCase):
     assert helper.actual_offset == approx(0.10, abs_tol=1e-4)
 
     base = np.eye(3, dtype=np.float32)
-    m_main, m_extra = helper.apply(base, base, TEST_INTRINSICS, TEST_INTRINSICS, 1.22, extra_offset=-0.04)
-    expected = apply_camera_offset(base, TEST_INTRINSICS, 1.22, 0.06)
-    np.testing.assert_allclose(m_main, expected, atol=1e-5)
-    np.testing.assert_allclose(m_extra, expected, atol=1e-5)
+    m_main, m_extra = helper.apply(base, base, 1.22, extra_offset=-0.04)
+    np.testing.assert_allclose(m_main, apply_camera_offset(base, medmodel_intrinsics, 1.22, 0.06), atol=1e-5)
+    np.testing.assert_allclose(m_extra, apply_camera_offset(base, sbigmodel_intrinsics, 1.22, 0.06), atol=1e-5)
+
+  def test_offset_is_a_pure_sideways_shift_on_a_tilted_mount(self):
+    """A camera offset_m to the right sees every point on the road offset_m further left, at any distance."""
+    camera = DEVICE_CAMERAS[("mici", "os04c10")]
+    height, offset = 1.3, 0.4
+    points = [(10.0, 0.0), (10.0, -1.8), (30.0, 1.8), (120.0, 0.0)]  # meters forward, right
+    helper = CameraOffsetHelper()
+    for pitch, yaw, roll in [(0, 0, 0), (-1.4, 1.4, 0), (1.4, 0, 0), (15, -6, 0), (-15, 8, 5)]:
+      rpy = np.radians([roll, pitch, yaw])
+      cameras = [(camera.narrow_road.intrinsics, medmodel_intrinsics), (camera.wide_road.intrinsics, sbigmodel_intrinsics)]
+      bases = [get_warp_matrix(rpy, cam_k, i == 1) for i, (cam_k, _) in enumerate(cameras)]
+      warps = helper.apply(bases[0], bases[1], height, extra_offset=offset)
+      for warp, (cam_k, model_k) in zip(warps, cameras, strict=True):
+        for x, y in points:
+          pixel = cam_k @ view_frame_from_device_frame @ rot_from_euler(rpy) @ [x, y, height]
+          seen = np.linalg.solve(warp.astype(float), pixel)
+          expected = model_k @ view_frame_from_device_frame @ [x, y - offset, height]
+          np.testing.assert_allclose(seen[:2] / seen[2], expected[:2] / expected[2], atol=0.05)
 
 
 class TestLateralBufferController(unittest.TestCase):

@@ -15,6 +15,7 @@ import math
 from dataclasses import dataclass
 import numpy as np
 
+from openpilot.common.transformations.model import medmodel_intrinsics, sbigmodel_intrinsics
 from openpilot.selfdrive.heliora.laneless import fuse_corridor, opposite_clearance_m
 
 # Camera lateral offset (mount off-center compensation)
@@ -48,27 +49,25 @@ def clamp_camera_offset(offset: float | None) -> float:
   return float(np.clip(val, CAMERA_OFFSET_MIN, CAMERA_OFFSET_MAX))
 
 
-def apply_camera_offset(model_transform: np.ndarray, intrinsics: np.ndarray,
+def apply_camera_offset(model_transform: np.ndarray, model_intrinsics: np.ndarray,
                         height: float, offset_m: float) -> np.ndarray:
   """
-  Apply a horizontal ground-plane shear to a model warp matrix.
+  Render the model input from a camera offset_m to the right, so the model steers offset_m to the left.
 
-  Sign convention (matching sunnypilot PR #1614):
-    - offset_m > 0: shears image right -> model shifts vehicle LEFT (toward left lane line)
-    - offset_m < 0: shears image left  -> model shifts vehicle RIGHT (toward right lane line)
-    - offset_m == 0: exact identity (returns transform unchanged)
+  The shear is applied in the model frame, where the horizon is always on row cy. In the camera frame the
+  horizon moves with the mount pitch, and a shear around the wrong row also looks like a yaw error.
   """
   if not math.isfinite(offset_m) or offset_m == 0.0:
     return model_transform.astype(np.float32, copy=False)
 
   h = float(height) if (height is not None and math.isfinite(height)) else DEFAULT_CAMERA_HEIGHT
   h = max(h, MIN_CAMERA_HEIGHT)
-  cy = float(intrinsics[1, 2])
+  cy = float(model_intrinsics[1, 2])
 
   shear = np.eye(3, dtype=np.float32)
   shear[0, 1] = np.float32(offset_m / h)
   shear[0, 2] = np.float32(-(offset_m / h) * cy)
-  return (shear @ model_transform).astype(np.float32)
+  return (model_transform @ shear).astype(np.float32)
 
 
 class CameraOffsetHelper:
@@ -93,13 +92,12 @@ class CameraOffsetHelper:
     return self.actual_offset
 
   def apply(self, base_transform_main: np.ndarray, base_transform_extra: np.ndarray,
-            intrinsics_main: np.ndarray, intrinsics_extra: np.ndarray,
             height: float, extra_offset: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
     total_offset = self.actual_offset + (extra_offset if math.isfinite(extra_offset) else 0.0)
     if total_offset == 0.0:
       return base_transform_main, base_transform_extra
-    tfm_main = apply_camera_offset(base_transform_main, intrinsics_main, height, total_offset)
-    tfm_extra = apply_camera_offset(base_transform_extra, intrinsics_extra, height, total_offset)
+    tfm_main = apply_camera_offset(base_transform_main, medmodel_intrinsics, height, total_offset)
+    tfm_extra = apply_camera_offset(base_transform_extra, sbigmodel_intrinsics, height, total_offset)
     return tfm_main, tfm_extra
 
 
