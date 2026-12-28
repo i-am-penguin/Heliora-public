@@ -7,6 +7,7 @@ Only needs the standard library, except for the --device checks.
 """
 import argparse
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -30,10 +31,11 @@ EXECUTABLES = (
   "openpilot/system/loggerd/encoderd",
   "openpilot/system/loggerd/loggerd",
 )
+PARAMS_LIBRARY = "openpilot/common/libparams_c.so"
 LIBRARIES = (
   "msgq_repo/msgq/_ipc.cpython-312-aarch64-linux-gnu.so",
   "msgq_repo/msgq/visionipc/_visionipc.cpython-312-aarch64-linux-gnu.so",
-  "openpilot/common/libparams_c.so",
+  PARAMS_LIBRARY,
   "openpilot/selfdrive/locationd/models/generated/libcar.so",
   "openpilot/selfdrive/locationd/models/generated/libpose.so",
   f"{MPC}/acados_ocp_solver_pyx.so",
@@ -85,6 +87,15 @@ def check_files(root: Path) -> list[str]:
       data = path.read_bytes()
       if b"/dev/dma_heap" in data or b"/dev/ion" not in data:
         problems.append(f"built for /dev/dma_heap, which AGNOS does not have, instead of /dev/ion: {name}")
+
+  # CI can't load an aarch64 library, but the names of the params are readable in it. The compiler can turn
+  # names of up to 15 characters into instructions, so only --device checks those
+  params = root / PARAMS_LIBRARY
+  keys = re.findall(r'^ *{"(\w+)", *{', (root / "openpilot/common/params_keys.h").read_text(), re.M)
+  if params.is_file():
+    names = set(params.read_bytes().split(b"\0"))
+    if stale := sorted(k for k in keys if len(k) > 15 and k.encode() not in names):
+      problems.append(f"{PARAMS_LIBRARY} was built before these params were added, run scripts/install/build_prebuilt.sh: {stale}")
 
   problems += [f"not executable: {p}" for p in EXECUTABLES + SCRIPTS if (root / p).is_file() and not os.access(root / p, os.X_OK)]
   return problems
