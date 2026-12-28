@@ -61,8 +61,8 @@ STATIONARY_CONFIRM_FRAMES = 3
 # Live escape request consumed by the lateral controller. The gate harness
 # steers from the lateral buffer, so an unstoppable gap has to show up there.
 ESCAPE_REQUEST_D = 0.0
-ESCAPE_LEFT_BLOCKED = False
-ESCAPE_RIGHT_BLOCKED = False
+ESCAPE_LEFT_BLOCKED: bool = False
+ESCAPE_RIGHT_BLOCKED: bool = False
 STATIONARY_LEAD_PROB = 0.15
 NIGHT_CROSSING_CAP_KPH = 26.0
 URBAN_NIGHT_CAP_KPH = 40.0
@@ -601,7 +601,6 @@ class HelioraLongitudinalSafety:
         # Start the brake on the first confirmed slow or braking lead. Use the
         # cap only when stopping needs more than about 3.3 m/s^2; otherwise
         # shed at the comfort limit so ordinary stops stay smooth.
-        need_a = required_stop_decel(v_ego, float(lead.d_rel), self.delay_s)
         imminent_brake = ttc_now < 2.4
         decision = SafetyDecision(
           a_target=min(float(decision.a_target), self.a_min if imminent_brake else -2.6),
@@ -665,7 +664,6 @@ class HelioraLongitudinalSafety:
       )
     if escape_ok:
       gap = float(lead.d_rel)
-      time_left = gap / max(v_ego, 1.0)
       # A late reveal on a crest or curve does not leave time to finish a
       # lane change. Half-straddling is worse than stopping behind the obstacle.
       late_reveal = gap < 50.0 or float(self.curve_sight_m) < 70.0

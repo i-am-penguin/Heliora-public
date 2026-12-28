@@ -238,7 +238,8 @@ class RouteEngine:
       geoms = []
       for leg, maneuver in maneuver_legs(plan):
         # As in a Mapbox step, the banner is for the maneuver at the end of the leg.
-        geom = np.array([(p.lon, p.lat) for p in (*leg, maneuver)], dtype=np.float64)
+        points = [point for step in leg for point in ((step.lat, step.lon), *step.shape)]
+        geom = np.array([(lon, lat) for lat, lon in (*points, (maneuver.lat, maneuver.lon))], dtype=np.float64)
         distance = float(cumulative_distance(geom)[-1])  # as measured by along_path, so the step ends at its maneuver
         steps.append({
           "distance": distance,

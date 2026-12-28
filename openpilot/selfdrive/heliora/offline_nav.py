@@ -14,6 +14,7 @@ import itertools
 import json
 import math
 from dataclasses import dataclass, field, replace
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,7 @@ class NavEdge:
   maneuver_modifier: str = "straight"
   lanes: tuple[str, ...] = ()
   bearing: float = 0.0
+  shape: tuple[tuple[float, float], ...] = ()  # (lat, lon) of the bends on the way, where the graph has them
 
 
 @dataclass
@@ -57,6 +59,7 @@ class RouteStep:
   maneuver_modifier: str
   instruction: str
   name: str = ""
+  shape: tuple[tuple[float, float], ...] = ()  # (lat, lon) of the bends before the next step
 
 
 @dataclass
@@ -104,6 +107,7 @@ class UAEOfflineRouter:
         maneuver_modifier=str(e.get("maneuver_modifier", "straight")),
         lanes=tuple(e.get("lanes") or ()),
         bearing=float(e.get("bearing", 0.0) or 0.0),
+        shape=tuple((lat, lon) for lat, lon in e.get("shape", ())),
       )
       self.adj.setdefault(src, []).append(edge)
       if e.get("bidirectional", True):
@@ -113,6 +117,7 @@ class UAEOfflineRouter:
           maneuver_type="continue", maneuver_modifier="straight",
           lanes=edge.lanes,
           bearing=(edge.bearing + 180.0) % 360.0,
+          shape=edge.shape[::-1],
         )
         self.adj.setdefault(dst, []).append(rev)
     for r in data.get("restrictions", []):
@@ -216,6 +221,30 @@ class UAEOfflineRouter:
         best = n
     return best
 
+  def _search(self, start_id: str, goal_ids: set[str]) -> tuple[str | None, dict[str, tuple[str, NavEdge]]]:
+    """Dijkstra. Returns the first goal reached, if any, and the way back from every node visited."""
+    dist: dict[str, float] = {start_id: 0.0}
+    prev: dict[str, tuple[str, NavEdge]] = {}
+    pq: list[tuple[float, str]] = [(0.0, start_id)]
+    while pq:
+      d, u = heapq.heappop(pq)
+      if d > dist.get(u, float("inf")):
+        continue
+      # A start node can also appear in the goal candidate list on a compact
+      # graph. Arriving there with zero travel is not the destination.
+      if u in goal_ids and (d > 1.0 or u != start_id):
+        return u, prev
+      prev_node = prev[u][0] if u in prev else None
+      for edge in self.adj.get(u, []):
+        if prev_node is not None and (prev_node, u, edge.dst) in self._restrict_set:
+          continue
+        nd = d + edge.distance_m
+        if nd < dist.get(edge.dst, float("inf")):
+          dist[edge.dst] = nd
+          prev[edge.dst] = (u, edge)
+          heapq.heappush(pq, (nd, edge.dst))
+    return None, prev
+
   def route(self, start_lat: float, start_lon: float, dest_lat: float, dest_lon: float) -> RoutePlan:
     starts = self.nearest_candidates(start_lat, start_lon) or ([self.nearest(start_lat, start_lon)] if self.nearest(start_lat, start_lon) else [])
     goals = self.nearest_candidates(dest_lat, dest_lon) or ([self.nearest(dest_lat, dest_lon)] if self.nearest(dest_lat, dest_lon) else [])
@@ -229,38 +258,23 @@ class UAEOfflineRouter:
     if start.id == goal.id:
       step = RouteStep(start.id, start.lat, start.lon, 0.0, 0.0, "arrive", "straight", "Arrive", start.name)
       return RoutePlan(steps=[step], geometry=[(start.lon, start.lat)])
-    start_ids = {s.id for s in starts}
 
-    dist: dict[str, float] = {}
-    prev: dict[str, tuple[str, NavEdge]] = {}
-    pq: list[tuple[float, str]] = []
-    # Seed only the nearest start. Seeding every candidate marks nearby goal
+    # Seed one start at a time, nearest first. Seeding every candidate marks nearby goal
     # nodes as already reached when the compact graph's candidate sets overlap.
-    dist[start.id] = 0.0
-    heapq.heappush(pq, (0.0, start.id))
     reached_goal = None
-    while pq:
-      d, u = heapq.heappop(pq)
-      if d > dist.get(u, float("inf")):
+    dead_ends: set[str] = set()
+    for start in starts:
+      if start.id in dead_ends:
         continue
-      # A start node can also appear in the goal candidate list on a compact
-      # graph. Arriving there with zero travel is not the destination.
-      if u in goal_ids and (d > 1.0 or u != start.id):
-        reached_goal = u
-        goal = self.nodes[u]
+      reached_goal, prev = self._search(start.id, goal_ids)
+      if reached_goal is not None:
         break
-      prev_node = prev[u][0] if u in prev else None
-      for edge in self.adj.get(u, []):
-        if prev_node is not None and (prev_node, u, edge.dst) in self._restrict_set:
-          continue
-        nd = d + edge.distance_m
-        if nd < dist.get(edge.dst, float("inf")):
-          dist[edge.dst] = nd
-          prev[edge.dst] = (u, edge)
-          heapq.heappush(pq, (nd, edge.dst))
+      # The nearest node can be a service road or car park with no way out to the goal
+      dead_ends |= {start.id, *prev}
 
     if reached_goal is None:
       return RoutePlan()
+    goal = self.nodes[reached_goal]
 
     # reconstruct
     chain: list[tuple[str, NavEdge | None]] = []
@@ -306,7 +320,7 @@ class UAEOfflineRouter:
       instr = _instruction(replace(edge, maneuver_type=mtype, maneuver_modifier=mmod), self.nodes[edge.dst])
       steps.append(RouteStep(
         nid, node.lat, node.lon, edge.distance_m, dur,
-        mtype, mmod, instr, edge.name or node.name,
+        mtype, mmod, instr, edge.name or node.name, edge.shape,
       ))
     return RoutePlan(steps=steps, distance_m=total_d, duration_s=total_t, geometry=geom)
 
@@ -406,6 +420,12 @@ def load_graph(path: str | Path | None = None) -> dict[str, Any]:
     with DEFAULT_GRAPH_PATH.open("r", encoding="utf-8") as f:
       return json.load(f)
   return {"nodes": [], "edges": []}
+
+
+@cache
+def shared_router() -> UAEOfflineRouter:
+  """One router per process. The full graph takes seconds and hundreds of megabytes to load, and does not change."""
+  return UAEOfflineRouter()
 
 
 def mapbox_steps_to_desire(maneuver_type: str, modifier: str) -> str:

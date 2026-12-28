@@ -20,9 +20,11 @@ def lfs_files(filenames: list[str]) -> set[str]:
   return {fields[i] for i in range(0, len(fields), 3) if fields[i + 2] == "lfs"}
 
 
-# Fork detector weights are stored as regular git objects because this fork's
+# Fork detector weights and the UAE maps are stored as regular git objects because this fork's
 # LFS objects are not in comma's Hugging Face bucket.
 ALLOWED_LARGE_FILES = {
+  "openpilot/selfdrive/heliora/data/al_ain_map.pmtiles",
+  "openpilot/selfdrive/heliora/data/uae_nav_graph.json.gz",
   "openpilot/system/heliora_multicam/models/heliora_yolox_nano.onnx",
   "openpilot/system/heliora_multicam/models/yolox_nano.onnx",
 }
