@@ -20,8 +20,8 @@ from pathlib import Path
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(REPO_ROOT) not in sys.path:
-  sys.path.insert(0, str(REPO_ROOT))
+if sys.path[0] != str(REPO_ROOT):
+  sys.path.insert(0, str(REPO_ROOT))  # ahead of tools/, which has a scripts package too
 
 from scripts.holdout_metrics import emergency_from_lead, is_harsh_brake
 from tools.heliora_sim.physics import DT_SIM, MODEL_Y_LENGTH_M, TeslaModelYPlant, TrafficActor, make_straight_road
