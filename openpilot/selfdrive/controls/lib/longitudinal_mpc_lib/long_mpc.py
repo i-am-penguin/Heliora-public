@@ -288,7 +288,7 @@ class LongitudinalMpc:
     x_lead_traj = x_lead + np.cumsum(T_DIFFS * v_lead_traj)
     return np.column_stack((x_lead_traj, v_lead_traj))
 
-  def process_lead(self, model_lead, radar_lead):
+  def process_lead(self, model_lead, radar_lead, accel_too_high=0.0):
     v_ego = self.x0[1]
     if radar_lead is not None and radar_lead.present:
       x_lead = radar_lead.dRel
@@ -309,14 +309,14 @@ class LongitudinalMpc:
     min_x_lead = MIN_X_LEAD_FACTOR * (v_ego + v_lead) * (v_ego - v_lead) / (-ACCEL_MIN * 2)
     x_lead = np.clip(x_lead, min_x_lead, 1e8)
     v_lead = np.clip(v_lead, 0.0, 1e8)
-    a_lead = np.clip(a_lead, -10., 5.)
+    a_lead = np.clip(a_lead - accel_too_high, -10., 5.)
 
     # radar only lead traj estimate
     a_radar = a_lead * np.exp(-a_lead_tau * (T_IDXS**2) / 2.)
     radar_xv = self.integrate_lead(x_lead, v_lead, a_radar)
 
     if model_lead is not None and model_prob > 0.5:
-      a_model = np.interp(T_IDXS, ModelConstants.LEAD_T_IDXS, np.clip(model_lead.a, -10., CLIP_MODEL_LEAD_ACCEL))
+      a_model = np.interp(T_IDXS, ModelConstants.LEAD_T_IDXS, np.clip(np.asarray(model_lead.a) - accel_too_high, -10., CLIP_MODEL_LEAD_ACCEL))
       a_lead_traj = np.clip(a_model + (a_lead - a_model[0]) * RADAR_RESIDUAL_W, -10., np.maximum(a_radar, CLIP_MODEL_LEAD_ACCEL))
       lead_xv = self.integrate_lead(x_lead, v_lead, a_lead_traj)
 
@@ -333,11 +333,13 @@ class LongitudinalMpc:
 
     return radar_xv
 
-  def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard, extra_lead=None):
+  def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard, extra_lead=None,
+             leads_accel_too_high=(0.0, 0.0)):
     t_follow = get_T_FOLLOW(personality)
 
     lead_one = radarstate.leadOne
     lead_two = radarstate.leadTwo
+    too_high_one, too_high_two = leads_accel_too_high
     # When Heliora longitudinal safety is enabled, treat a laterally closing
     # secondary lead as the primary obstacle so cut-ins are braked earlier.
     if self.heliora_long_safety_enabled and lead_two is not None and getattr(lead_two, "present", False):
@@ -350,13 +352,13 @@ class LongitudinalMpc:
         lead_one_missing = lead_one is None or not getattr(lead_one, "present", False)
         closer_or_missing = lead_one_missing or float(lead_two.dRel) <= float(lead_one.dRel) + 4.0
         if closer_or_missing:
-          lead_one = lead_two
+          lead_one, too_high_one = lead_two, too_high_two
       self._prev_lead_two_y = float(getattr(lead_two, "yRel", 0.0))
     elif lead_two is not None and getattr(lead_two, "present", False):
       self._prev_lead_two_y = float(getattr(lead_two, "yRel", 0.0))
 
-    lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, lead_one)
-    lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, lead_two)
+    lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, lead_one, too_high_one)
+    lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, lead_two, too_high_two)
 
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance
