@@ -25,6 +25,7 @@ J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
 A_CRUISE_MIN = -0.5
 A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
+OBJECT_TRACKS_MAX_AGE_S = 0.5
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 
@@ -205,7 +206,10 @@ class LongitudinalPlanner:
     object_tracks = None
     try:
       if 'helioraObjectTracks' in sm.data and sm.seen.get('helioraObjectTracks', False):
-        object_tracks = sm['helioraObjectTracks']
+        # The detector may stop without an alert, and its last pedestrian would then stay in the road.
+        age_s = (sm.logMonoTime['modelV2'] - sm.logMonoTime['helioraObjectTracks']) * 1e-9
+        if age_s < OBJECT_TRACKS_MAX_AGE_S:
+          object_tracks = sm['helioraObjectTracks']
     except Exception:
       object_tracks = None
     cs = sm['carState']
@@ -215,7 +219,8 @@ class LongitudinalPlanner:
       v_ego, self.output_a_target, sm['radarState'], object_tracks=object_tracks,
     )
     if self.heliora_long_safety.enabled:
-      self.output_a_target = float(safety.a_target)
+      # The overlay may only add braking
+      self.output_a_target = min(float(self.output_a_target), float(safety.a_target))
       if safety.fcw and not sm['carState'].standstill:
         self.fcw = True
       if safety.emergency:
