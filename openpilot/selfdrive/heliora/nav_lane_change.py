@@ -122,7 +122,7 @@ class NavLanePlan:
   hold_other_changes: bool = False  # the route owns lane choice, so no overtakes
 
 
-def classify(maneuver_type: str, modifier: str, desire: str = "none") -> tuple[Kind, str]:
+def classify(maneuver_type: str | None, modifier: str | None, desire: str | None = "none") -> tuple[Kind, str]:
   """Return the maneuver kind and the side ("left", "right" or "none") it leaves on."""
   t = (maneuver_type or "").lower().strip()
   m = (modifier or "").lower().strip()

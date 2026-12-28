@@ -68,6 +68,7 @@ def apply_stock_baseline(stack: BranchStack) -> None:
   """Disable Heliora overlays so the same loop measures stock openpilot behaviour."""
   stack.lateral_buffer_obj = None
   stack.long_safety_obj = None
+  stack.car_planner = None
   stack.long_safety_supported = False
   stack.mount_envelope_module = None
   stack.camera_offset_supported = False
@@ -138,6 +139,11 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
   frames = None
   if spec.use_video and scene.video_path is not None:
     frames = decode_video_bgr(scene.video_path, max_frames=int(duration * scene.video_fps) + 2)
+
+  car_planner = getattr(stack, "car_planner", None)
+  plan_should_stop = False
+  if car_planner is not None:
+    car_planner.reset(plant.state.v, spec.weather, seed=1)
 
   n_steps = int(round(duration / DT_SIM))
   desired_curvature = 0.0
@@ -323,6 +329,8 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       if lat_preview > 2.4 and not spec.car_curve_speed:
         # IDM free-accel clips cruise gain at +1.5, which cancels a small curve trim.
         curve_offset = min(curve_offset, -min(2.8, 0.55 * (lat_preview - 2.0)))
+      if car_planner is not None:
+        perceived_dist = perceived_v = None  # the car's planner handles traffic below
       if spec.car_curve_speed:
         # The planner takes the lower of the cruise plan and the model's plan plus the curve offset.
         a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, 0.0)
@@ -353,7 +361,9 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
         if float(spec.exit_s) - 38.0 <= ego.s <= float(spec.exit_s) + 4.0 and ego.v > 1.5:
           right_signal = True
           CS.rightBlinker = True
-      if getattr(stack, "long_safety_obj", None) is not None:
+      if car_planner is not None:
+        a_target, plan_should_stop = car_planner.update(ego, actors, v_cruise, a_target)
+      elif getattr(stack, "long_safety_obj", None) is not None:
         from tools.heliora_sim.perception import RANGE_M, weather_bin
         stack.long_safety_obj.visibility_range_m = float(RANGE_M["vehicle"][weather_bin(spec.weather)])
         k_sight = abs(road.curvature_at(ego.s + 25.0))
@@ -400,7 +410,7 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       True, CS, stack.VM, lp, steer_limited_by_safety, desired_curvature, curvature_limited, 0.18
     )
     pid_accel_limits = stack.CI.get_pid_accel_limits(stack.CP, CS.vEgo, v_cruise)
-    should_stop = bool(ego.v < 0.3 and a_target < 0.1)
+    should_stop = plan_should_stop if car_planner is not None else bool(ego.v < 0.3 and a_target < 0.1)
     accel_cmd = float(stack.LoC.update(True, CS, a_target, should_stop, pid_accel_limits))
 
     CC = stack.car_structs.CarControl.new_message()

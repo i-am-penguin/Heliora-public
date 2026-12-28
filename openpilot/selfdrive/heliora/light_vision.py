@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -20,6 +21,17 @@ MODELS = Path(__file__).resolve().parent / "models"
 CUTTER_PATH = MODELS / "sunnypilot_sign_cutter.onnx"
 CLASSIFIER_PATH = MODELS / "sunnypilot_sign_classifier.onnx"
 CONTRACT_PATH = MODELS / "sunnypilot_sign_classifier.contract.json"
+# Fine-tuned light/stop classifier (heliora/v5-train): same 160x160 crop input, six outputs.
+FINETUNED_CLASSIFIER_PATH = MODELS / "heliora_traffic_lights.onnx"
+FINETUNED_CLASSES = ["red", "amber", "green", "off", "stop", "give_way"]
+FINETUNED_LABELS = {
+  "red": "traffic_light_red",
+  "amber": "traffic_light_amber",
+  "green": "traffic_light_green",
+  "off": "traffic_light_off",
+  "stop": "other_sign:stop",
+  "give_way": "other_sign:give_way",
+}
 
 DETECT_HZ = 5.0
 CUTTER_SCORE = 0.30
@@ -34,12 +46,12 @@ IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 _LIGHT_RANK = {TL_NONE: 0, TL_GREEN: 1, TL_YELLOW: 2, TL_RED: 3}
 
 CHRONOS_DROP_IN = False
-CHRONOS_REASON = (
-  "Chronos and Chronos 1.1 are sunnypilot modeld_v2 tinygrad pickles "
-  "(driving_models_v27.json, Hugging Face sunnypilot/sunnypilot_models_v1, MIT). "
-  "Heliora modeld loads comma driving_supercombo tinygrad safetensors, so Chronos "
-  "is not a drop-in driving model. HelioraChronosDrivingModel stays OFF."
-)
+CHRONOS_REASON = " ".join((
+  "Chronos and Chronos 1.1 are sunnypilot modeld_v2 tinygrad pickles",
+  "(driving_models_v27.json, Hugging Face sunnypilot/sunnypilot_models_v1, MIT).",
+  "Heliora modeld loads comma driving_supercombo tinygrad safetensors, so Chronos",
+  "is not a drop-in driving model. HelioraChronosDrivingModel stays OFF.",
+))
 
 
 @dataclass
@@ -113,9 +125,10 @@ def _resize_rgb(img: np.ndarray, width: int, height: int) -> np.ndarray:
 class LightVision:
   def __init__(self) -> None:
     self.ready = False
-    self._cutter = None
-    self._classifier = None
+    self._cutter: Any = None
+    self._classifier: Any = None
     self._classes: list[str] = []
+    self._finetuned = False
     try:
       import onnxruntime as ort  # type: ignore[import-not-found]
       if not CUTTER_PATH.exists() or not CLASSIFIER_PATH.exists():
@@ -125,9 +138,14 @@ class LightVision:
       opts.inter_op_num_threads = 1
       providers = ["CPUExecutionProvider"]
       self._cutter = ort.InferenceSession(str(CUTTER_PATH), sess_options=opts, providers=providers)
-      self._classifier = ort.InferenceSession(str(CLASSIFIER_PATH), sess_options=opts, providers=providers)
-      contract = json.loads(CONTRACT_PATH.read_text())
-      self._classes = list(contract["output"]["classes"])
+      if FINETUNED_CLASSIFIER_PATH.exists():
+        self._classifier = ort.InferenceSession(str(FINETUNED_CLASSIFIER_PATH), sess_options=opts, providers=providers)
+        self._classes = list(FINETUNED_CLASSES)
+        self._finetuned = True
+      else:
+        self._classifier = ort.InferenceSession(str(CLASSIFIER_PATH), sess_options=opts, providers=providers)
+        contract = json.loads(CONTRACT_PATH.read_text())
+        self._classes = list(contract["output"]["classes"])
       self.ready = True
     except Exception:
       self.ready = False
@@ -142,7 +160,7 @@ class LightVision:
     inp = np.transpose(band, (2, 0, 1))[None, ...]
     out = self._cutter.run(None, {self._cutter.get_inputs()[0].name: inp})[0][0]
     heat, log_w, log_h, off_x, off_y = out
-    boxes: list[tuple[float, int, int, int, int]] = []
+    boxes: list[tuple[float, float, float, float, float]] = []
     for y in range(1, heat.shape[0] - 1):
       for x in range(1, heat.shape[1] - 1):
         score = float(heat[y, x])
@@ -158,7 +176,7 @@ class LightVision:
     boxes.sort(reverse=True)
     best = VisionLights()
     frame_scale = frame_w / float(BAND_W)
-    for score, cx, cy, bw, bh in boxes[:MAX_BOXES]:
+    for _score, cx, cy, bw, bh in boxes[:MAX_BOXES]:
       x0 = int(max(0, (cx - bw / 2.0) * frame_scale))
       y0 = int(max(0, (cy - bh / 2.0) * frame_scale))
       x1 = int(min(frame_w, (cx + bw / 2.0) * frame_scale))
@@ -170,6 +188,8 @@ class LightVision:
       tensor = np.transpose(crop, (2, 0, 1))[None, ...].astype(np.float32)
       logits = self._classifier.run(None, {self._classifier.get_inputs()[0].name: tensor})[0]
       label, conf = _softmax_label(logits, self._classes)
+      if self._finetuned:
+        label = FINETUNED_LABELS.get(label, label)
       seen = label_to_lights(label, conf)
       if seen.traffic_light != TL_NONE and _LIGHT_RANK[seen.traffic_light] > _LIGHT_RANK[best.traffic_light]:
         best = seen
