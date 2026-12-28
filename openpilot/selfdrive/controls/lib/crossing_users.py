@@ -26,10 +26,13 @@ MAX_RANGE_T = 6.0  # s
 HISTORY_T = 1.0  # s
 MAX_GONE_T = 0.6  # s
 MIN_LOOKS = 2  # one may be a false detection
-SIDE_NOISE_M = 0.13  # m, of one look
-SIDE_NOISE_RATIO = 0.02  # of the distance to the side, because an error in range moves it too
-MAYBE_SIGMAS = 2.0  # sure enough of the movement to ease off
-SURE_SIGMAS = 2.5  # sure enough to brake as hard as it takes
+# Expected noise of one look. The real noise is measured while driving, and may be higher.
+SIDE_NOISE_M = 0.1  # m
+SIDE_NOISE_RATIO = 0.015  # of the distance to the side, because an error in range moves it too
+NOISE_PRIOR_LOOKS = 10  # how many looks the expected noise is worth
+NOISE_MEMORY = 0.98  # per look
+MAYBE_SIGMAS = 2.6  # sure enough of the movement to ease off
+SURE_SIGMAS = 3.3  # sure enough to brake as hard as it takes
 
 
 @dataclass
@@ -37,14 +40,16 @@ class _Crosser:
   looks: deque = field(default_factory=deque)  # time, position along the road, position left of our path
   raw: tuple[float, float] = (0.0, 0.0)
 
-  def speeds(self) -> tuple[float, float, float]:
-    """Along the road, across it, and the standard error of the latter."""
-    t, x, y = np.array(self.looks).T
-    if len(t) < 3 or t[-1] - t[0] < 0.3:
-      return 0.0, 0.0, math.inf
-    noise = SIDE_NOISE_M + SIDE_NOISE_RATIO * float(np.mean(np.abs(y)))
-    t = t - t.mean()
-    return float(t @ x / (t @ t)), float(t @ y / (t @ t)), noise / math.sqrt(t @ t)
+  def fit(self) -> tuple[np.ndarray, np.ndarray, float, float] | None:
+    """The line through all looks: its middle and slope in time, along the road and across it. Then the expected noise of
+    one look across the road, and of the slope."""
+    looks = np.array(self.looks)
+    if len(looks) < 3 or looks[-1, 0] - looks[0, 0] < 0.25:
+      return None
+    middle = looks.mean(axis=0)
+    t = looks[:, 0] - middle[0]
+    noise = SIDE_NOISE_M + SIDE_NOISE_RATIO * abs(float(middle[2]))
+    return middle, t @ (looks - middle) / (t @ t), noise, noise / math.sqrt(t @ t)
 
 
 def _in_way(y: float, vy: float, t_arrive: float) -> bool:
@@ -57,6 +62,7 @@ def _in_way(y: float, vy: float, t_arrive: float) -> bool:
 class CrossingUsers:
   def __init__(self, dt=DT_MDL):
     self.dt = dt
+    self.misses = self.looks = 0.0  # how far looks fall from where they are expected: squares, in terms of the expected noise
     self.reset()
 
   def reset(self):
@@ -64,6 +70,20 @@ class CrossingUsers:
     self.maybe: list[Lead] = []  # who seems to start crossing, but it may still be noise
     self.t = 0.0
     self.travelled = 0.0
+
+  def _measure_noise(self, c: _Crosser, y: float) -> None:
+    if (fit := c.fit()) is None:
+      return
+    middle, slope, noise, error = fit
+    ahead = self.t - middle[0]
+    spread = noise ** 2 * (1.0 + 1.0 / len(c.looks)) + (error * ahead) ** 2
+    miss = float(y - middle[2] - slope[2] * ahead) ** 2 / spread
+    self.misses = NOISE_MEMORY * self.misses + min(miss, 16.0)  # a bigger miss is somebody who turns
+    self.looks = NOISE_MEMORY * self.looks + 1.0
+
+  @property
+  def noise_scale(self) -> float:
+    return max(1.0, math.sqrt((NOISE_PRIOR_LOOKS + self.misses) / (NOISE_PRIOR_LOOKS + self.looks)))
 
   def update(self, object_tracks, v_ego: float, path_x, path_y) -> list[Lead]:
     """Everyone who will be in our way, as leads."""
@@ -80,6 +100,7 @@ class CrossingUsers:
       c.raw = raw
       # yRel is positive to the left, the model's path to the right
       y = tr.yRel + (float(np.interp(tr.dRel, path_x, path_y)) if len(path_x) and len(path_x) == len(path_y) else 0.0)
+      self._measure_noise(c, y)
       c.looks.append((self.t, self.travelled + tr.dRel - RADAR_TO_CAMERA, y))
 
     out: list[Lead] = []
@@ -94,7 +115,10 @@ class CrossingUsers:
     return out
 
   def _judge(self, cls: str, c: _Crosser, v_ego: float, out: list[Lead]) -> None:
-    vx, vy, error = c.speeds()
+    vx, vy, error = 0.0, 0.0, math.inf
+    if (fit := c.fit()) is not None:
+      _, (_, vx, vy), _, error = fit
+      error *= self.noise_scale
     if cls != "pedestrian" and (abs(vy) < vx or abs(vy) < MIN_LAT_V[cls]):
       return  # moves along the road, so the driving model has it as a lead
     if abs(vy) < max(MIN_LAT_V[cls], MAYBE_SIGMAS * error):

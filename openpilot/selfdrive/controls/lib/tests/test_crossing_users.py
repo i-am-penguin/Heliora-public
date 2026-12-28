@@ -23,15 +23,15 @@ def drive(v_ego, d, y, vy, seconds=1.0, **kw):
   return out
 
 
-def noisy_drive(v_ego, d, y, vy, seed, seconds=3.0):
+def noisy_drive(v_ego, d, y, vy, seed, seconds=3.0, noise=1.0, users=None):
   """With the noise of a real detector, and new positions only when the road camera had its turn."""
-  users, rng, out, msg = CrossingUsers(), np.random.default_rng(seed), [], None
+  users, rng, out, msg = users or CrossingUsers(), np.random.default_rng(seed), [], None
   for i in range(int(seconds / DT_MDL)):
     d -= v_ego * DT_MDL
     y += vy * DT_MDL
     if i % 2 == 0 and not wide_camera_turn(i // 2, v_ego) and d > 1.0:
-      scale = 1.0 + 0.02 * rng.normal()
-      msg = tracks(d * scale, y * scale + 0.1 * rng.normal())
+      scale = 1.0 + 0.02 * noise * rng.normal()
+      msg = tracks(d * scale, y * scale + 0.1 * noise * rng.normal())
     out.append((users.update(msg, v_ego, (), ()), users.maybe))
   return out
 
@@ -70,6 +70,18 @@ class TestCrossingUsers(unittest.TestCase):
       out = noisy_drive(14.0, 45.0, -4.5, 1.4, seed)
       late += not any(s for s, _ in out[:int(1.0 / DT_MDL)])
     self.assertLess(late, 15)
+
+  def test_learns_how_noisy_the_detector_is(self):
+    fooled = {}
+    for learns in (False, True):
+      users, fooled[learns] = CrossingUsers(), 0
+      for seed in range(200):
+        users.reset()  # keeps what it learned
+        if not learns:
+          users = CrossingUsers()
+        fooled[learns] += any(s for s, _ in noisy_drive(14.0, 52.0, -3.2, 0.0, seed, noise=3.0, users=users))
+    self.assertGreater(fooled[False], 50)
+    self.assertLess(fooled[True], fooled[False] / 2)
 
   def test_one_look_is_not_enough(self):
     users = CrossingUsers()
