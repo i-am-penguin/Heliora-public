@@ -202,6 +202,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraDASStopLineM", {CLEAR_ON_MANAGER_START, FLOAT, "0.0"}},
     {"HelioraDASStopSign", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"HelioraDASTrafficLightAhead", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"HelioraVisionLights", {PERSISTENT, BOOL, "1"}},  // ON: 55/55 traffic suite including vision-only
+    {"HelioraVisionTrafficLight", {CLEAR_ON_MANAGER_START, INT, "0"}},
+    {"HelioraVisionStopSign", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"HelioraVisionGiveWay", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"HelioraVisionLightConf", {CLEAR_ON_MANAGER_START, FLOAT, "0.0"}},
+    {"HelioraChronosDrivingModel", {PERSISTENT, BOOL, "0"}},  // Chronos is not a Heliora modeld drop-in
     {"HelioraWipersActive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"HelioraFSDAdvisory", {CLEAR_ON_MANAGER_START, STRING, ""}},
     {"HelioraFSDDesire", {CLEAR_ON_MANAGER_START, STRING, "none"}},

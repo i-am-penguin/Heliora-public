@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from openpilot.selfdrive.heliora.light_vision import fuse_traffic_sources
 from openpilot.selfdrive.heliora.fsd_parity import (
   FSDInputs,
   FSDPlanner,
@@ -61,6 +62,10 @@ class SceneState:
   occluded: bool = False
   lead: Lead | None = None
   hold_s: float = 0.0
+  can_light: int | None = None
+  vision_light: int = TL_NONE
+  vision_stop: bool = False
+  vision_give_way: bool = False
 
 
 @dataclass
@@ -221,6 +226,37 @@ def build_scenes() -> list[TrafficScene]:
       st.lead = Lead(s=st.stop_line_s + 8.0, v=0.4)
   scenes.append(TrafficScene("unprotected_left_conflict", "junction", 18.0, 38, 38, 74, _unprot_conflict, must_stop=True, tags=["junction", "unprotected"]))
 
+  # Vision-only: Tesla DAS shows no light; the road-camera classifier does.
+  def _vision_red(st: SceneState) -> None:
+    st.can_light = TL_NONE
+    st.light = TL_NONE
+    st.vision_light = TL_RED if (st.t < 12.0 or (st.v > 0.45 and st.s < st.stop_line_s + 1.0)) else TL_GREEN
+  def _vision_yellow(st: SceneState) -> None:
+    st.can_light = TL_NONE
+    st.light = TL_NONE
+    st.vision_light = TL_YELLOW
+  def _vision_green(st: SceneState) -> None:
+    st.can_light = TL_NONE
+    st.light = TL_NONE
+    st.vision_light = TL_GREEN
+  def _vision_stop(st: SceneState) -> None:
+    st.can_light = TL_NONE
+    st.light = TL_NONE
+    st.stop_sign = False
+    st.vision_stop = True
+  def _conflict_can_green_vision_red(st: SceneState) -> None:
+    st.can_light = TL_GREEN
+    st.light = TL_GREEN
+    st.vision_light = TL_RED if (st.t < 12.0 or (st.v > 0.45 and st.s < st.stop_line_s + 1.0)) else TL_GREEN
+  scenes.append(TrafficScene("vision_only_red_40", "vision", 20.0, 40, 40, 70, _vision_red, must_stop=True, must_go=True, tags=["vision", "red"]))
+  scenes.append(TrafficScene("vision_only_red_50", "vision", 22.0, 50, 50, 88, _vision_red, must_stop=True, must_go=True, tags=["vision", "red"]))
+  scenes.append(TrafficScene("vision_only_red_night", "vision", 20.0, 35, 35, 64, _vision_red, must_stop=True, weather="night", tags=["vision", "night"]))
+  scenes.append(TrafficScene("vision_only_yellow", "vision", 18.0, 40, 40, 72, _vision_yellow, must_stop=True, tags=["vision", "yellow"]))
+  scenes.append(TrafficScene("vision_only_green", "vision", 10.0, 45, 45, 70, _vision_green, must_go=True, tags=["vision", "green"]))
+  scenes.append(TrafficScene("vision_only_stop_sign", "vision", 18.0, 32, 32, 52, _vision_stop, must_stop=True, tags=["vision", "stop_sign"]))
+  scenes.append(TrafficScene("vision_only_stop_rain", "vision", 18.0, 30, 30, 50, _vision_stop, must_stop=True, weather="rain", tags=["vision", "stop_sign"]))
+  scenes.append(TrafficScene("conflict_can_green_vision_red", "vision", 20.0, 40, 40, 70, _conflict_can_green_vision_red, must_stop=True, tags=["vision", "conflict"]))
+
   assert len(scenes) >= 40, len(scenes)
   return scenes
 
@@ -286,12 +322,16 @@ def run_scene(scene: TrafficScene) -> dict:
         collisions = 1
 
     remain = scene.stop_line_s - ego.s
+    can_light = st.light if st.can_light is None else st.can_light
+    fused_light, fused_stop, _fused_give = fuse_traffic_sources(
+      can_light, st.vision_light, st.stop_sign, st.vision_stop, st.give_way, st.vision_give_way,
+    )
     if (not crossed) and remain <= 0.0:
       crossed = True
-      if (st.light == TL_RED or scene.must_stop and scene.family in ("red", "night", "rain", "uae", "lead_run", "occluded")) and ego.v > 1.0:
+      if (fused_light == TL_RED or scene.must_stop and scene.family in ("red", "night", "rain", "uae", "lead_run", "occluded", "vision")) and ego.v > 1.0:
         crossed_on_red = True
         red_light_runs = 1
-      if st.stop_sign and ego.v > 1.2 and not planner._stop_sign_done:
+      if fused_stop and ego.v > 1.2 and not planner._stop_sign_done:
         stop_sign_crossed_moving = True
         stop_sign_runs = 1
 
@@ -303,11 +343,11 @@ def run_scene(scene: TrafficScene) -> dict:
         long_active=True,
         lat_active=True,
         gear_drive=True,
-        traffic_light=st.light,
+        traffic_light=fused_light,
         stop_line_m=max(0.0, remain) if remain < 120.0 else float("inf"),
-        stop_sign=st.stop_sign,
-        give_way=st.give_way,
-        model_should_stop=st.model_should_stop or (st.light == TL_RED),
+        stop_sign=fused_stop,
+        give_way=st.give_way or st.vision_give_way,
+        model_should_stop=st.model_should_stop or (fused_light == TL_RED),
         model_desired_accel=st.model_desired_accel if st.model_should_stop else 0.0,
         nav_desire=st.nav_desire,
         nav_maneuver_m=st.nav_maneuver_m,
@@ -321,7 +361,7 @@ def run_scene(scene: TrafficScene) -> dict:
         lead_stationary=bool(st.lead is not None and st.lead.v < 0.6),
       )
       # Night / occlusion: delay the first DAS colour slightly.
-      if night_delay and t < night_delay and st.light == TL_RED:
+      if night_delay and t < night_delay and fused_light == TL_RED and scene.family != "vision":
         inp.traffic_light = TL_NONE
         inp.model_should_stop = True
       out = planner.update(inp)

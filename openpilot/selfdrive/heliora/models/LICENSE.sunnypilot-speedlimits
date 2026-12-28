@@ -1,0 +1,16 @@
+Sunnypilot speed-limit / traffic-light networks
+Source: https://huggingface.co/cristianku/sunnypilot-speedlimits-models
+Files: cutter.onnx, classifier.onnx (speedlimits-20261114-2144)
+Licence: CC BY-NC-SA 4.0
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+These weights are used only as a non-commercial vision aid. The driver remains
+responsible. Attribution: cristianku / sunnypilot speed-limit networks; trained
+in part from the Mapillary Traffic Sign Dataset (CC BY-NC-SA 4.0).
+
+Chronos / Chronos 1.1 driving-model pickles are published separately at
+https://huggingface.co/datasets/sunnypilot/sunnypilot_models_v1 (dataset card
+licence: MIT) and listed in
+https://github.com/sunnypilot/sunnypilot-models docs/driving_models_v27.json.
+They are not vendored here: Heliora modeld loads comma supercombo safetensors,
+while Chronos is a sunnypilot modeld_v2 tinygrad pickle.
