@@ -1,4 +1,4 @@
-"""The stock braking manoeuvres with HelioraLongitudinalSafety on, through the function the car uses."""
+"""The stock braking maneuvers with HelioraLongitudinalSafety on, through the function the car uses."""
 from openpilot.common.parameterized import parameterized
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
@@ -21,8 +21,8 @@ class TestLongitudinalSafety(OpenpilotTestCase):
     stock, overlay = drive_with(False), drive_with(True)
     assert overlay.x <= stock.x + 0.01
 
-  # The stock manoeuvres, on the function the car uses
+  # The stock maneuvers, on the function the car uses
   @parameterized.expand(create_adv_maneuvers({"personality": 1}), ids=lambda m: m.title)
-  def test_stock_manoeuvres(self, maneuver):
+  def test_stock_maneuvers(self, maneuver):
     valid, _ = maneuver.evaluate()
     assert valid
