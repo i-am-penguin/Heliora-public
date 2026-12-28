@@ -27,3 +27,16 @@ End-to-end simulation & validation framework for **2026 Tesla Model Y Juniper AW
 - Full 1,000+ scenario run: `./sim_full.sh feature/lateral-buffer --count 1000 --workers 4 --resume`
 - Compare two branches: `./sim_full.sh --compare sim_reports_full/master_report.json sim_reports_full/feature__lateral-buffer_report.json --compare-out sim_reports_full/compare.md`
 - Original 17-scenario quick validation: `./sim_suite.sh feature/lateral-buffer`
+
+## Brake with the car's planner
+
+By default these suites brake with an IDM follower plus `HelioraLongitudinalSafety.apply_lead`. The car
+runs neither: it brakes with `LongitudinalPlanner.update`. To test the code the car runs, set
+`HELIORA_SIM_PLANNER=car` for any suite, or `car+safety` to also turn the `HelioraLongitudinalSafety` option on:
+
+- `HELIORA_SIM_PLANNER=car python tools/heliora_sim/realworld/run_congestion.py --specs <dir>`
+- Braking smoothness only (105 runs, about 30 s): `python tools/heliora_sim/braking_scenarios.py`
+
+In this mode there is no lane-change escape around stopped cars, because the car has none. Pedestrians, cyclists
+and debris are not detected, because the driving model reports vehicles only as leads. Collisions with them in this
+mode say nothing about the car's end-to-end model.
