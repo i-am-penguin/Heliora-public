@@ -1,6 +1,8 @@
 """Checks what the car is told to do for a given sensor input, across the daemons."""
 import math
 
+import numpy as np
+
 from opendbc.can import CANPacker
 from opendbc.car import Bus
 from opendbc.car.structs import car
@@ -92,7 +94,8 @@ class TestControls(OpenpilotTestCase):
 
   @parameterized.expand([(math.nan,), (math.inf,), (-math.inf,)])
   def test_bad_numbers_never_reach_the_car(self, bad):
-    CC = self.state_control(accel=bad, curvature=bad)
+    with np.errstate(invalid="ignore"):  # numpy warns about inf * 0 before the check removes it
+      CC = self.state_control(accel=bad, curvature=bad)
     for field in ("accel", "curvature", "steeringAngleDeg", "torque"):
       assert math.isfinite(getattr(CC.actuators, field)), field
 
