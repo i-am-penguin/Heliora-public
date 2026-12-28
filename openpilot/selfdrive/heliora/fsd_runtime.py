@@ -77,6 +77,7 @@ class FSDRuntime:
   def __init__(self, params=None):
     self.params = params
     self.planner = FSDPlanner()
+    self._engaged = False
     self.router = shared_router()
     self.map_index = UAEMapIndex.load()
     self.roundabout = RoundaboutMonitor()
@@ -477,6 +478,13 @@ class FSDRuntime:
     finally:
       self._fusion_busy = False
 
+  @staticmethod
+  def _is_engaged(sm) -> bool:
+    try:
+      return bool(sm["selfdriveState"].enabled)
+    except (KeyError, AttributeError):
+      return False
+
   def _start_route(self, key: tuple[float, float], lat: float, lon: float, dest_lat: float, dest_lon: float) -> None:
     """A route across the full graph can take seconds, and this runs in the planner loop, so work it out on the side."""
     self._route = None
@@ -494,6 +502,10 @@ class FSDRuntime:
     if not self.enabled:
       self.last_outputs = FSDOutputs()
       return self.last_outputs
+    engaged = self._is_engaged(sm)
+    if self._engaged and not engaged:
+      self.planner.on_disengage()
+    self._engaged = engaged
     self.last_outputs = self.planner.update(self.build_inputs(sm))
     if self.params is not None:
       try:
