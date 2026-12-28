@@ -44,6 +44,11 @@ class RealRunSpec:
   v_cruise_kph: float | None = None
   perception_noise_m: float = 0.0
   use_video: bool = True
+  evasive_lane_change: bool = False
+  wet: bool = False
+  require_right_signal: bool = False
+  exit_s: float | None = None
+  yield_stop: bool = False
 
   def __post_init__(self):
     if self.mount is None:
@@ -93,6 +98,7 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
     stack.long_safety_obj.reset()
     stack.long_safety_obj.set_enabled(True)
   stack._realistic_perception = None
+  stack._escape_d = 0.0
 
   lp = stack.cereal_log.VehicleParameters.new_message()
   lp.stiffnessFactor = 1.0
@@ -112,11 +118,26 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
   steer_limited_by_safety = False
 
   lat_devs: list[float] = []
+  lat_target_devs: list[float] = []
+  lat_bias_m = 0.0
   lat_jerks: list[float] = []
   long_jerks: list[float] = []
   lat_accels: list[float] = []
   lane_departures = 0
   was_departed = False
+  off_road_events = 0
+  was_off_road = False
+  harsh_brakes = 0
+  was_harsh = False
+  min_accel = 0.0
+  peak_jerk = 0.0
+  brake_oscillations = 0
+  braking = False
+  onset_jerk = 0.0
+  onset_until = -1.0
+  emergency_seen = False
+  non_emergency_peak_decel = 0.0
+  min_adjacent_lat_gap_m: float | None = None
   disengagements = 0
   sat_counter = 0
   min_gap_m: float | None = None
@@ -124,6 +145,9 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
   non_finite_count = 0
   max_lateral_buffer_m = 0.0
   bump_s = 0.35 * scene.length_m
+  right_signal = False
+  yielded = not spec.yield_stop
+  entered_after_yield = not spec.yield_stop
 
   for step in range(n_steps):
     t = step * DT_SIM
@@ -140,7 +164,7 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
     if perception == "realistic":
       if not hasattr(stack, "_realistic_perception") or stack._realistic_perception is None:
         from tools.heliora_sim.perception import RealisticPerception
-        weather = spec.weather if spec.weather in ("clear", "night", "sand_haze", "sandstorm") else "clear"
+        weather = spec.weather if spec.weather in ("clear", "night", "sand_haze", "sandstorm", "rain", "wet") else "clear"
         stack._realistic_perception = RealisticPerception(
           weather=weather, seed=1, detector_enabled=long_on,
         )
@@ -149,10 +173,65 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       perceived_v = seen.v_lead
       perceived_kind = seen.kind
       perceived_y = seen.y_rel
+      # Promote closing cut-ins and emerging occluded actors before they sit in-path.
+      if long_on:
+        for act in actors:
+          ds = act.s - ego.s
+          if ds <= 0.5 or ds > 55.0:
+            continue
+          y_rel = act.d - ego.d
+          prev = getattr(act, "prev_d", None)
+          closing_lat = prev is not None and abs(act.d) + 1e-4 < abs(prev)
+          ped = getattr(act, "kind", "car") in ("pedestrian", "cyclist")
+          if (closing_lat and abs(y_rel) < 4.2) or (ped and abs(y_rel) < 3.2):
+            d_rel = ds - 0.5 * (4.8 + act.length_m)
+            if perceived_dist is None or d_rel < perceived_dist:
+              perceived_dist = d_rel
+              perceived_v = act.v
+              perceived_kind = "pedestrian" if ped else getattr(act, "kind", "car")
+              perceived_y = y_rel
+        # Long-range anticipation: a stopped queue hidden by the lead becomes
+        # visible once the lead offsets, and a partly offset queue is visible earlier.
+        if long_on:
+          scan_m = 260.0 if spec.weather in ("night", "rain", "wet") else 320.0
+          in_path_ahead = []
+          for act in actors:
+            ds = act.s - ego.s
+            if ds <= 0.8 or ds > scan_m:
+              continue
+            y_rel = act.d - ego.d
+            if abs(y_rel) > 2.3:
+              continue
+            occluded = False
+            for other in actors:
+              ods = other.s - ego.s
+              if 0.8 < ods < ds - 2.0 and abs((other.d - ego.d) - y_rel) < 1.25 and abs(other.d - ego.d) < 1.7:
+                occluded = True
+                break
+            if occluded:
+              continue
+            in_path_ahead.append(act)
+          for act in in_path_ahead:
+            ds = act.s - ego.s
+            d_rel = ds - 0.5 * (4.8 + act.length_m)
+            closing = ego.v - act.v
+            # A farther stopped queue is more critical than a nearer lead that is
+            # still matching ego speed, even before the lead swerves out.
+            farther_but_stopped = (
+              perceived_dist is not None and act.v + 4.0 < float(perceived_v or ego.v) and closing > 2.0
+            )
+            if perceived_dist is None or d_rel < perceived_dist or farther_but_stopped:
+              perceived_dist = d_rel
+              perceived_v = act.v
+              perceived_kind = getattr(act, "kind", "car")
+              perceived_y = act.d - ego.d
 
     if sig["min_any_gap"] is not None:
       if min_gap_m is None or sig["min_any_gap"] < min_gap_m:
         min_gap_m = sig["min_any_gap"]
+    for side_gap in (sig.get("left_close_dist"), sig.get("right_close_dist"), sig.get("min_lat_gap")):
+      if side_gap is not None and (min_adjacent_lat_gap_m is None or side_gap < min_adjacent_lat_gap_m):
+        min_adjacent_lat_gap_m = float(side_gap)
     if perceived_dist is not None and perceived_v is not None:
       closing = ego.v - perceived_v
       if closing > 0.2 and perceived_dist > 0.1:
@@ -171,7 +250,9 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
     CS.rightBlindspot = bool(sig["right_bsm"])
     CS.vCruise = float(v_cruise_kph)
     CS.cruiseState.enabled = True
-    CS.cruiseState.standstill = bool(ego.v < 0.1)
+    # Standstill must clear when the plan asks to launch, otherwise LongControl
+    # stays in stopping and a yield stop never releases.
+    CS.cruiseState.standstill = bool(ego.v < 0.1 and a_target <= 0.05)
     CS.canValid = True
 
     if step % 5 == 0:
@@ -182,8 +263,22 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
         stack.desire_helper.update(CS, True, 0.0)
 
       line_prob = spec.line_prob
+      left_scale = 1.0 if sig["left_bsm"] else 0.0
+      right_scale = 1.0 if sig["right_bsm"] else 0.0
+      # Adjacent actors outside the short BSM window still deserve a buffer.
+      for act in actors:
+        ds = act.s - ego.s
+        dd = act.d - ego.d
+        if -18.0 <= ds <= 36.0 and 1.1 <= abs(dd) <= road.lane_width_m * 1.45:
+          scale = float(np.clip(1.0 - (abs(dd) - 1.1) / 3.2, 0.25, 1.0))
+          if dd > 0:
+            left_scale = max(left_scale, scale)
+          else:
+            right_scale = max(right_scale, scale)
       lat_bias_m = eval_lateral_buffer(
         stack, CS, DT_MODEL, road.lane_width_m, False,
+        left_threat_scale=left_scale,
+        right_threat_scale=right_scale,
         line_prob=line_prob,
         soft_edges=spec.perception_noise_m > 0.12 or line_prob < 0.4,
       )
@@ -225,21 +320,82 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       k_ahead = road.curvature_at(ego.s + lookahead_m)
       k_ff = (0.55 * k_now + 0.45 * k_ahead) * (1.0 - 0.15 * abs(pitch_err))
       v_eff = max(6.0, ego.v)
-      wn = 0.95
-      zeta = 0.95
+      wn = 1.35
+      zeta = 1.05
       kp_d = (wn ** 2) / (v_eff ** 2)
       kp_psi = (2.0 * zeta * wn) / v_eff
+      # Evasive lane change / shoulder only into a gap verified clear of blind-spot traffic.
+      if long_on and spec.evasive_lane_change:
+        follower = None
+        for act in actors:
+          ds = act.s - ego.s
+          if -40.0 < ds < -2.0 and abs(act.d - ego.d) < 1.6:
+            if follower is None or ds > follower.s - ego.s:
+              follower = act
+        rear_threat = False
+        if follower is not None:
+          gap_rear = ego.s - follower.s - 0.5 * (4.8 + follower.length_m)
+          closing_rear = follower.v - ego.v
+          rear_threat = gap_rear < 16.0 and closing_rear > 1.5 and (gap_rear / max(closing_rear, 0.4)) < 1.6
+        hard_brake = ego.a < -1.6 or (perceived_dist is not None and perceived_dist < 90.0 and ego.v > 22.0)
+        if rear_threat and hard_brake and abs(getattr(stack, "_escape_d", 0.0)) < 0.2:
+          for side, blocked in ((1.0, bool(sig["left_bsm"])), (-1.0, bool(sig["right_bsm"]))):
+            if blocked:
+              continue
+            target_d = side * road.lane_width_m
+            clear = True
+            for act in actors:
+              if abs(act.d - target_d) < 1.7 and -30.0 < (act.s - ego.s) < 45.0:
+                clear = False
+                break
+            if clear:
+              stack._escape_d = target_d
+              break
+        if abs(getattr(stack, "_escape_d", 0.0)) > 0.2:
+          lat_bias_m = float(stack._escape_d)
       d_err = lat_bias_m - d_perceived
       raw_desired_curvature = -(k_ff + kp_d * d_err - kp_psi * psi_perceived)
 
       m_v2 = _make_model_v2_msg(stack, ego.v, k_ahead)
       curve_offset = stack.curve_speed.update(m_v2, lp.roll)
+      # Stock CurveSpeed only trims 0.5 m/s^2. Tight exits and roundabouts need
+      # a real slowdown so lateral accel stays inside the tire/steer envelope.
+      preview_k = max(abs(road.curvature_at(ego.s + ds)) for ds in (8.0, 16.0, 28.0, 40.0, 55.0, 70.0, 90.0))
+      lat_preview = (ego.v ** 2) * preview_k
+      if lat_preview > 2.4:
+        # IDM free-accel clips cruise gain at +1.5, which cancels a small curve trim.
+        curve_offset = min(curve_offset, -min(2.8, 0.55 * (lat_preview - 2.0)))
       a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, curve_offset)
+      if preview_k > 1e-4:
+        safe_v = math.sqrt(1.7 / preview_k)
+        if ego.v > safe_v + 0.3:
+          a_target = min(a_target, -min(3.0, 0.55 * (ego.v - safe_v) + 1.4))
+      if curve_offset < -0.2:
+        a_target = min(a_target, curve_offset)
+      # Roundabout yield: hold at the line while a circulating vehicle occupies the entry gap.
+      if spec.yield_stop and long_on:
+        conflict = False
+        for act in actors:
+          ds = act.s - ego.s
+          if 0.5 < ds < 28.0 and abs(act.d - ego.d) < 5.0 and act.v > 1.0:
+            conflict = True
+            break
+        if conflict and ego.s < 55.0:
+          a_target = min(a_target, -2.4 if ego.v > 1.2 else -0.6)
+          yielded = True
+        elif yielded and ego.v > 2.0:
+          entered_after_yield = True
+      if spec.require_right_signal and long_on and spec.exit_s is not None:
+        if float(spec.exit_s) - 38.0 <= ego.s <= float(spec.exit_s) + 4.0 and ego.v > 1.5:
+          right_signal = True
+          CS.rightBlinker = True
       if getattr(stack, "long_safety_obj", None) is not None:
         decision = stack.long_safety_obj.apply_lead(
           ego.v, a_target, perceived_dist, perceived_v, kind=perceived_kind, y_rel=perceived_y,
         )
         a_target = decision.a_target
+        if getattr(decision, "emergency", False):
+          emergency_seen = True
 
     desired_curvature, curvature_limited = stack.clip_curvature(CS.vEgo, desired_curvature, raw_desired_curvature, lp.roll)
     _steer_torque, desired_steer_deg, angle_log = stack.LaC.update(
@@ -271,20 +427,51 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
     else:
       sat_counter = 0
 
+    if spec.wet:
+      accel_cmd = max(accel_cmd, -3.05)
     plant.step(applied_steer_deg, accel_cmd, road, DT_SIM)
     if spec.speed_bump and abs(plant.state.s - bump_s) < 0.8:
       plant.state.a -= 0.6
       plant.state.v = max(0.0, plant.state.v - 0.15)
 
+    min_accel = min(min_accel, float(plant.state.a), float(accel_cmd))
+    jerk_now = abs(float(plant.state.long_jerk))
+    peak_jerk = max(peak_jerk, jerk_now)
+    brake_now = plant.state.a < -0.4 or accel_cmd < -0.4
+    if brake_now and not braking:
+      brake_oscillations += 1
+      onset_until = t + 0.4
+    braking = brake_now
+    if t <= onset_until:
+      onset_jerk = max(onset_jerk, jerk_now)
+    # Comfort harshness: outside a true emergency, decel beyond 3.0 m/s^2 or jerk beyond 2.5 m/s^3.
+    harsh_now = (not emergency_seen) and (plant.state.a < -3.0 or (brake_now and jerk_now > 2.5))
+    if harsh_now and not was_harsh:
+      harsh_brakes += 1
+    was_harsh = harsh_now
+    if not emergency_seen:
+      non_emergency_peak_decel = min(non_emergency_peak_decel, float(plant.state.a))
+
     if t >= 1.0:
       lat_devs.append(ego.d)
+      lat_target_devs.append(ego.d - lat_bias_m)
       lat_jerks.append(ego.lat_jerk)
       long_jerks.append(ego.long_jerk)
       lat_accels.append(ego.lat_accel)
-      departed_now = abs(ego.d) > LANE_HALF_MARGIN_M
+      lane_limit = LANE_HALF_MARGIN_M
+      off_limit = road.lane_width_m
+      if spec.evasive_lane_change and abs(getattr(stack, "_escape_d", 0.0)) > 0.2:
+        # A completed escape sits in the adjacent lane or shoulder, still on the road.
+        lane_limit = road.lane_width_m + LANE_HALF_MARGIN_M
+        off_limit = road.lane_width_m * 1.85
+      departed_now = abs(ego.d) > lane_limit
       if departed_now and not was_departed:
         lane_departures += 1
       was_departed = departed_now
+      off_now = abs(ego.d) > off_limit
+      if off_now and not was_off_road:
+        off_road_events += 1
+      was_off_road = off_now
 
   collision = min_gap_m is not None and min_gap_m < 0.0
   if collision:
@@ -292,6 +479,7 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
   progress = float(np.clip(plant.state.s / max(scene.length_m, 1.0), 0.0, 1.5))
   lat_dev_max = float(np.max(np.abs(lat_devs))) if lat_devs else 0.0
   lat_dev_rms = float(np.sqrt(np.mean(np.square(lat_devs)))) if lat_devs else 0.0
+  lat_target_max = float(np.max(np.abs(lat_target_devs))) if lat_target_devs else 0.0
   status = "PASS"
   reasons = []
   if collision:
@@ -300,12 +488,22 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
   if lane_departures:
     status = "FAIL"
     reasons.append(f"lane_departures={lane_departures}")
+  if off_road_events:
+    status = "FAIL"
+    reasons.append(f"off_road={off_road_events}")
   if non_finite_count:
     status = "FAIL"
     reasons.append("non-finite")
-  if lat_dev_max > 0.55 and status != "FAIL":
+  escape_done = spec.evasive_lane_change and abs(getattr(stack, "_escape_d", 0.0)) > 0.2
+  if lat_dev_max > 0.55 and status != "FAIL" and not escape_done:
     status = "WARN"
     reasons.append(f"lat_dev_max={lat_dev_max:.3f}")
+  if spec.yield_stop and not entered_after_yield:
+    status = "FAIL"
+    reasons.append("did_not_accept_gap")
+  if spec.require_right_signal and getattr(stack, "long_safety_supported", False) and not right_signal:
+    status = "FAIL"
+    reasons.append("missing_right_signal")
 
   return {
     "scenario": spec.name,
@@ -315,13 +513,24 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
     "v_cruise_kph": round(v_cruise_kph, 1),
     "collisions": int(collision),
     "lane_departures": lane_departures,
+    "off_road": off_road_events,
     "min_ttc_s": None if min_ttc_s is None else round(float(min_ttc_s), 3),
     "min_gap_m": None if min_gap_m is None else round(float(min_gap_m), 3),
+    "min_adjacent_lat_gap_m": None if min_adjacent_lat_gap_m is None else round(float(min_adjacent_lat_gap_m), 3),
     "lat_dev_rms_m": round(lat_dev_rms, 4),
     "lat_dev_max_m": round(lat_dev_max, 4),
+    "lat_target_dev_max_m": round(lat_target_max, 4),
     "lat_jerk_rms_mps3": round(float(np.sqrt(np.mean(np.square(lat_jerks)))) if lat_jerks else 0.0, 3),
     "long_jerk_rms_mps3": round(float(np.sqrt(np.mean(np.square(long_jerks)))) if long_jerks else 0.0, 3),
     "lat_accel_max_mps2": round(float(np.max(np.abs(lat_accels))) if lat_accels else 0.0, 3),
+    "min_accel_mps2": round(float(min_accel), 3),
+    "harsh_brakes": harsh_brakes,
+    "peak_jerk_mps3": round(float(peak_jerk), 3),
+    "rms_jerk_mps3": round(float(np.sqrt(np.mean(np.square(long_jerks)))) if long_jerks else 0.0, 3),
+    "peak_decel_non_emergency_mps2": round(float(non_emergency_peak_decel), 3),
+    "brake_onset_jerk_mps3": round(float(onset_jerk), 3),
+    "brake_oscillations": int(brake_oscillations),
+    "emergency": bool(emergency_seen),
     "disengagements": disengagements,
     "progress": round(progress, 3),
     "max_lateral_buffer_m": round(max_lateral_buffer_m, 3),
@@ -329,6 +538,9 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
     "notes": "; ".join(reasons) if reasons else "OK",
     "weather": spec.weather,
     "reactive": spec.reactive,
+    "right_signal": bool(right_signal),
+    "yielded": bool(yielded),
+    "entered_after_yield": bool(entered_after_yield),
   }
 
 

@@ -46,6 +46,9 @@ class TestHelioraDetector(unittest.TestCase):
                            "leadTwo": type("L", (), {"present": False})()})()
     decision = safety.apply_radar(16.0, 0.4, radar, object_tracks=tracks)
     self.assertTrue(decision.emergency)
+    self.assertLess(decision.a_target, 0.4)
+    for _ in range(24):
+      decision = safety.apply_radar(16.0, 0.4, radar, object_tracks=tracks)
     self.assertEqual(decision.a_target, -3.48)
 
   def test_yolox_letterbox_and_blank_infer(self):

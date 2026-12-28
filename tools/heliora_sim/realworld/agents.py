@@ -30,6 +30,10 @@ class SimAgent:
   cut_in: bool = False
   cut_in_t0: float | None = None
   cut_in_from_d: float = 0.0
+  prev_d: float | None = None
+  yield_delay_s: float = 0.0
+  yield_decel: float = 4.0
+  seen_close_t: float | None = None
 
   def as_actor(self) -> TrafficActor:
     return TrafficActor(
@@ -48,7 +52,10 @@ def spawn_agents(scene: RealScene, reactive: bool, cut_in: bool = False) -> list
   for i, tr in enumerate(scene.agents):
     x, y, _yaw, v = tr.sample(float(scene.ego_t[0]) if len(scene.ego_t) else 0.0)
     s, d, _h = scene.project(x, y)
-    ag = SimAgent(track=tr, reactive=reactive, s=s, d=d, v=max(0.0, v))
+    use_reactive = reactive if getattr(tr, "reactive_override", None) is None else bool(tr.reactive_override)
+    ag = SimAgent(track=tr, reactive=use_reactive, s=s, d=d, v=float(v))
+    ag.yield_delay_s = float(getattr(tr, "yield_delay_s", 0.0))
+    ag.yield_decel = float(getattr(tr, "yield_decel", 4.0))
     if cut_in and i == 0 and abs(d) > 1.8:
       ag.cut_in = True
       ag.cut_in_t0 = 3.0
@@ -117,6 +124,25 @@ def step_agents(agents: list[SimAgent], scene: RealScene, t: float, dt: float,
     else:
       x, y, _yaw, v = ag.track.sample(t)
       s, d, _h = scene.project(x, y)
-      ag.s, ag.d, ag.v = s, d, max(0.0, v)
-    actors.append(ag.as_actor())
+      # Logged followers do not see the closed-loop ego. If ego is ahead in-path
+      # and slower, yield with IDM so a Heliora brake is not a rear-end replay.
+      if ego_s > ag.s and abs(ego_d - d) < 1.7 and ego_v + 0.4 < max(ag.v, v):
+        if ag.seen_close_t is None:
+          ag.seen_close_t = t
+        # A fast tailgater reacts late and cannot brake harder than yield_decel.
+        if t - ag.seen_close_t >= ag.yield_delay_s:
+          gap = ego_s - ag.s - 0.5 * (4.8 + ag.track.length_m)
+          a = idm_accel(ag.v if ag.v > 0.1 else v, ego_v, gap, max(v, 4.0))
+          a = max(a, -abs(ag.yield_decel))
+          ag.v = max(0.0, (ag.v if ag.v > 0.1 else v) + a * dt)
+          ag.s = ag.s + ag.v * dt if ag.v > 0.1 or ag.s != 0.0 else s
+          ag.d = d
+        else:
+          ag.s, ag.d, ag.v = s, d, float(v)
+      else:
+        ag.s, ag.d, ag.v = s, d, float(v)
+    actor = ag.as_actor()
+    actor.prev_d = ag.prev_d if ag.prev_d is not None else ag.d
+    ag.prev_d = ag.d
+    actors.append(actor)
   return actors

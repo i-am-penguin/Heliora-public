@@ -11,7 +11,13 @@ from tools.heliora_sim.realworld.scene import RealScene
 
 def load_track_csv(path: Path, max_cases: int = 8) -> list[RealScene]:
   import pandas as pd
-  df = pd.read_csv(path)
+  try:
+    df = pd.read_csv(path)
+  except Exception:
+    try:
+      df = pd.read_csv(path, encoding="latin-1")
+    except Exception:
+      return []
   cols = {c.lower(): c for c in df.columns}
   def col(*names):
     for n in names:

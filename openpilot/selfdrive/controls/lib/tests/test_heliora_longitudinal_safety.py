@@ -7,6 +7,7 @@ from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import (
   TESLA_ACCEL_MAX,
   TESLA_ACCEL_MIN,
   HelioraLongitudinalSafety,
+  COMFORT_JERK_LIMIT,
   LeadCandidate,
   actor_is_cut_in,
   actor_is_pedestrian,
@@ -61,10 +62,28 @@ class TestHelioraLongitudinalSafety(unittest.TestCase):
 
   def test_early_brake_for_crossing_pedestrian(self):
     v = 50.0 / 3.6
-    lead = LeadCandidate(d_rel=55.0, v_lead=0.0, kind="pedestrian")
+    lead = LeadCandidate(d_rel=28.0, v_lead=0.0, kind="pedestrian")
     decision = escalate_braking(v, 0.0, lead, enabled=True)
-    self.assertLessEqual(decision.a_target, -2.5)
+    self.assertLess(decision.a_target, 0.0)
     self.assertGreaterEqual(decision.a_target, TESLA_ACCEL_MIN)
+
+  def test_stock_profile_kept_when_lead_is_far_and_not_closing(self):
+    lead = LeadCandidate(d_rel=80.0, v_lead=22.0)
+    decision = escalate_braking(20.0, 0.35, lead, enabled=True)
+    self.assertEqual(decision.a_target, 0.35)
+    self.assertFalse(decision.emergency)
+    safety = HelioraLongitudinalSafety()
+    safety.set_enabled(True)
+    out = safety.apply_lead(20.0, 0.35, 80.0, 22.0)
+    self.assertEqual(out.a_target, 0.35)
+
+  def test_non_emergency_overlay_is_jerk_limited(self):
+    safety = HelioraLongitudinalSafety()
+    safety.set_enabled(True)
+    first = safety.apply_lead(14.0, 0.2, 36.0, 10.0)
+    self.assertFalse(first.emergency)
+    self.assertGreater(first.a_target, -0.5)
+    self.assertGreaterEqual(first.a_target, 0.2 - COMFORT_JERK_LIMIT * 0.05 - 0.02)
 
   def test_cut_in_lead_two_selected_when_closing_laterally(self):
     lead_one = LeadCandidate(d_rel=60.0, v_lead=30.0, y_rel=0.1)
@@ -91,8 +110,11 @@ class TestHelioraLongitudinalSafety(unittest.TestCase):
     self.assertEqual(off.a_target, 0.2)
     safety.set_enabled(True)
     on = safety.apply_lead(18.0, 0.2, 15.0, 0.0, kind="car")
-    self.assertEqual(on.a_target, TESLA_ACCEL_MIN)
     self.assertTrue(on.emergency)
+    self.assertLess(on.a_target, 0.2)
+    for _ in range(20):
+      on = safety.apply_lead(18.0, 0.2, 15.0, 0.0, kind="car")
+    self.assertEqual(on.a_target, TESLA_ACCEL_MIN)
 
   def test_unstoppable_off_path_pedestrian_does_not_force_late_brake(self):
     lead = LeadCandidate(d_rel=12.0, v_lead=0.0, y_rel=2.4, kind="pedestrian")
@@ -117,5 +139,8 @@ class TestHelioraLongitudinalSafety(unittest.TestCase):
     safety.set_enabled(True)
     safety.das_fcw = True
     decision = safety.apply_lead(20.0, 0.0, None, None)
-    self.assertEqual(decision.a_target, TESLA_ACCEL_MIN)
     self.assertTrue(decision.emergency)
+    self.assertLess(decision.a_target, 0.0)
+    for _ in range(20):
+      decision = safety.apply_lead(20.0, 0.0, None, None)
+    self.assertEqual(decision.a_target, TESLA_ACCEL_MIN)

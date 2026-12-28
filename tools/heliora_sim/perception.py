@@ -36,7 +36,7 @@ def weather_bin(weather: str) -> str:
   w = (weather or "clear").lower()
   if w == "night":
     return "night"
-  if w in ("sand_haze", "sandstorm", "desert_fog", "dawn_glare", "sunset_glare"):
+  if w in ("sand_haze", "sandstorm", "desert_fog", "dawn_glare", "sunset_glare", "rain", "wet"):
     return "haze"
   return "day"
 
@@ -123,7 +123,7 @@ class RealisticPerception:
       noise_y = float(self.rng.normal(0.0, 0.12 if cls != "pedestrian" else 0.18))
       raw.append({
         "dRel": max(0.3, d_rel + noise_d),
-        "vLead": max(0.0, act.v + noise_v),
+        "vLead": float(act.v + noise_v),
         "yRel": y_rel + noise_y,
         "class": cls if cls != "vehicle" else "vehicle",
         "prob": float(np.clip(self.rng.normal(0.82, 0.08), 0.45, 0.99)),

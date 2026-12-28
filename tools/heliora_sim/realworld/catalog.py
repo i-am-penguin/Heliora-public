@@ -39,10 +39,27 @@ def discover_all(root: Path | None = None, av2_limit: int = 240, nuplan_db_limit
   ]
   for fn in loaders:
     try:
-      scenes.extend(fn())
+      loaded = fn()
+      print(f"[catalog] loaded {len(loaded)} scenes", flush=True)
+      scenes.extend(loaded)
     except Exception as exc:
-      print(f"[catalog] loader failed: {exc}")
+      print(f"[catalog] loader failed: {exc}", flush=True)
   return scenes
+
+
+def split_scenes(scenes: list[RealScene], split: str) -> list[RealScene]:
+  """Dev scenes are for tuning. Validation scenes stay unused by fixes."""
+  if split in ("all", "", None):
+    return scenes
+  out = []
+  for scene in scenes:
+    bucket = sum(scene.scene_id.encode("utf-8")) % 5
+    is_val = bucket == 0
+    if split == "validation" and is_val:
+      out.append(scene)
+    elif split == "dev" and not is_val:
+      out.append(scene)
+  return out
 
 
 def inventory(root: Path | None = None, parse_scenes: bool = False) -> dict:

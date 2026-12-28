@@ -138,7 +138,7 @@ class TestLateralBufferController(unittest.TestCase):
     # Positive offset = shift car LEFT away from right vehicle
     assert ctrl.current_offset == approx(MAX_BUFFER_OFFSET, abs_tol=1e-6)
 
-  def test_disabled_below_40_kph(self):
+  def test_disabled_below_min_speed(self):
     ctrl = LateralBufferController()
     for _ in range(60):
       off = ctrl.update(

@@ -140,6 +140,23 @@ class YoloxNano:
       pred = pred[0]
     if pred.size == 0:
       return []
+    pred = pred.copy()
+    # Official YOLOX ONNX export is undecoded grid output. Some exports are
+    # already in pixel cxcywh; detect that from the coordinate range.
+    if float(np.nanmax(np.abs(pred[:, :4]))) < 16.0:
+      grids = []
+      strides = []
+      for stride in (8, 16, 32):
+        n = INPUT_SIZE // stride
+        ys, xs = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+        grid = np.stack((xs, ys), axis=-1).reshape(-1, 2)
+        grids.append(grid)
+        strides.append(np.full((grid.shape[0], 1), float(stride)))
+      grid = np.concatenate(grids, axis=0)
+      stride = np.concatenate(strides, axis=0)
+      if len(grid) == len(pred):
+        pred[:, :2] = (pred[:, :2] + grid) * stride
+        pred[:, 2:4] = np.exp(np.clip(pred[:, 2:4], -8.0, 8.0)) * stride
     # YOLOX ONNX export: [cx, cy, w, h, obj, cls...]
     boxes_cxcywh = pred[:, :4]
     obj = pred[:, 4]

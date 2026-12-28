@@ -27,7 +27,7 @@ CAMERA_OFFSET_SMOOTH_ALPHA = 0.1  # matches sunnypilot's 0.9/0.1 filter
 # Adjacent-vehicle lateral buffer limits
 MAX_BUFFER_OFFSET = 0.25  # meters max shift away from adjacent vehicle
 MAX_OFFSET_RATE = 0.10    # meters/second max ramp-in and ramp-out rate
-MIN_SPEED_MS = 40.0 / 3.6  # ~11.111 m/s (40 km/h)
+MIN_SPEED_MS = 15.0 / 3.6  # urban / roundabout buffer; was 40 km/h and stayed off in slow traffic
 MIN_LANE_PROB = 0.5        # minimum opposite lane-line confidence
 MAX_ROAD_EDGE_STD = 1.0    # road-edge std threshold to treat as confident
 MIN_OPPOSITE_LANE_CLEARANCE = 1.35       # m from car center to opposite lane line

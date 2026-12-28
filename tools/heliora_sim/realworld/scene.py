@@ -140,6 +140,12 @@ class RealScene:
         left = np.array([-tang[1], tang[0]])
         d = float(np.dot(dxy, left))
         s = float(self.s[i] + u * (self.s[i + 1] - self.s[i]))
+        # Extrapolate past the logged polyline so agents behind the start
+        # keep a negative s instead of collapsing onto the ego spawn.
+        if i == 0 and u <= 0.0:
+          s = float(np.dot(p - a, tang))
+        elif i == len(pts) - 2 and u >= 1.0:
+          s = float(self.s[-1] + np.dot(p - b, tang))
         heading = math.atan2(tang[1], tang[0])
         best = (s, d, heading)
     return best

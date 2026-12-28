@@ -30,8 +30,13 @@ OP_ACCEL_MAX = 2.0
 DEFAULT_ACTUATOR_DELAY_S = 0.15
 PLANNER_PERIOD_S = 0.05
 STOP_MARGIN_M = 3.5
-COMFORT_BRAKE = 2.5
-EARLY_BRAKE = 2.8
+COMFORT_BRAKE = 2.0
+EARLY_BRAKE = 2.2
+# ISO 15622:2018 ACC comfort: average decel <= 3.5 m/s^2 (2 s) and jerk <= 2.5 m/s^3 (1 s) above 20 m/s.
+COMFORT_DECEL_LIMIT = 2.5
+COMFORT_JERK_LIMIT = 2.0
+EMERGENCY_JERK_LIMIT = 5.0
+PLANNER_DT_S = 0.05
 TTC_EMERGENCY_S = 2.6
 TTC_EARLY_S = 4.0
 CUTIN_MAX_RANGE_M = 85.0
@@ -78,6 +83,10 @@ def required_gap(v_ego: float, v_lead: float, a_brake: float = -TESLA_ACCEL_MIN,
                  margin_m: float = STOP_MARGIN_M) -> float:
   """Gap needed so ego can match a slower lead without using more than a_brake."""
   ego_stop = stopping_distance(v_ego, a_brake=a_brake, delay_s=delay_s)
+  if v_lead < -0.3:
+    # Oncoming traffic keeps closing while ego brakes.
+    t_stop = max(0.0, delay_s) + max(0.0, v_ego) / max(0.5, abs(a_brake))
+    return ego_stop + abs(v_lead) * t_stop + margin_m
   lead_stop = stopping_distance(v_lead, a_brake=a_brake, delay_s=0.0) if v_lead > STATIONARY_LEAD_V else 0.0
   return max(0.0, ego_stop - lead_stop) + margin_m
 
@@ -112,8 +121,11 @@ def apply_speed_governor(v_ego: float, a_target: float, *, night: bool,
     v_cap = min(v_cap, URBAN_NIGHT_CAP_KPH / 3.6)
   if v_ego <= v_cap + 0.2:
     return a_target
-  # Gentle pre-brake toward the cap; full brake is reserved for a confirmed lead.
-  return min(a_target, -1.2 if v_ego < v_cap + 3.0 else -2.0)
+  # Speed cap is not a hazard by itself. Only pedestrian / crossing context
+  # may ask for a mild slowdown; otherwise keep the stock command.
+  if not (pedestrian_context or crossing_or_urban):
+    return a_target
+  return min(a_target, -1.0)
 
 
 def das_collision_trigger(fcw: bool, aeb: bool) -> bool:
@@ -270,6 +282,15 @@ def select_controlling_lead(lead_one: LeadCandidate | None,
   return min(candidates, key=criticality)
 
 
+def decel_to_hold_gap(v_ego: float, v_lead: float, gap_m: float, margin_m: float = 4.5) -> float:
+  """Constant decel that brings closing speed to zero inside the remaining gap."""
+  rel = float(v_ego) - float(v_lead)
+  if rel <= 0.2:
+    return 0.0
+  usable = max(1.0, float(gap_m) - float(margin_m))
+  return -(rel * rel) / (2.0 * usable)
+
+
 def escalate_braking(v_ego: float,
                      a_target: float,
                      lead: LeadCandidate | None,
@@ -278,41 +299,51 @@ def escalate_braking(v_ego: float,
                      delay_s: float = DEFAULT_ACTUATOR_DELAY_S,
                      a_min: float = TESLA_ACCEL_MIN,
                      a_max: float = TESLA_ACCEL_MAX) -> SafetyDecision:
-  """Apply earlier / stronger braking when the Param is enabled."""
-  a_out = clip_accel(a_target, a_min=a_min, a_max=a_max)
+  """Keep the stock longitudinal command unless a real hazard needs more brake."""
+  a_stock = clip_accel(a_target, a_min=a_min, a_max=a_max)
   if not enabled or lead is None or not lead.present:
-    return SafetyDecision(a_target=a_out, fcw=False, emergency=False, lead=lead)
+    return SafetyDecision(a_target=a_stock, fcw=False, emergency=False, lead=lead)
 
   gap = float(lead.d_rel)
-  v_lead = max(0.0, float(lead.v_lead))
-  ttc = time_to_collision(gap, v_ego, v_lead)
-  need = required_gap(v_ego, v_lead, a_brake=-a_min, delay_s=delay_s)
-  stationary = v_lead <= STATIONARY_LEAD_V
+  v_lead_signed = float(lead.v_lead)
+  v_lead = max(0.0, v_lead_signed)
+  ttc = time_to_collision(gap, v_ego, v_lead_signed if v_lead_signed < 0.0 else v_lead)
+  need = required_gap(v_ego, v_lead_signed, a_brake=-a_min, delay_s=delay_s)
+  comfort_need = required_gap(v_ego, v_lead_signed, a_brake=COMFORT_DECEL_LIMIT, delay_s=delay_s)
+  stationary = v_lead <= STATIONARY_LEAD_V and v_lead_signed >= -0.3
   crossing = lead.kind in ("pedestrian", "cyclist")
-  closing = (v_ego - v_lead) > 0.25
+  closing = (v_ego - v_lead_signed) > 0.25
   in_path = abs(float(lead.y_rel)) < IN_PATH_HALF_WIDTH_M
+  cut_in = (not in_path) and abs(float(lead.y_rel)) < CUTIN_CORRIDOR_M
   # If a crossing object is still outside the path and even max braking cannot
   # stop in the remaining gap, do not invent a late brake that can turn a
   # near-miss into a collision by arriving later in the conflict window.
   if crossing and (not in_path) and is_physically_unstoppable(v_ego, gap, v_lead, a_brake=-a_min, delay_s=delay_s):
-    return SafetyDecision(a_target=a_out, fcw=True, emergency=False, lead=lead, reason="crossing_unstoppable_off_path")
+    return SafetyDecision(a_target=a_stock, fcw=True, emergency=False, lead=lead, reason="crossing_unstoppable_off_path")
+
+  a_need = decel_to_hold_gap(v_ego, v_lead_signed if v_lead_signed < 0.0 else v_lead, gap)
+  stock_sufficient = a_stock <= a_need + 0.15 and gap >= comfort_need and ttc >= 3.6
+  hazard = closing or (crossing and gap < 45.0) or (cut_in and closing)
+  if not hazard or stock_sufficient:
+    return SafetyDecision(a_target=a_stock, fcw=False, emergency=False, lead=lead, reason="stock_profile")
 
   emergency = False
   fcw = False
-  reason = ""
-
-  if gap < need or ttc < TTC_EMERGENCY_S or (stationary and gap < need + 8.0) or (crossing and (gap < need or ttc < 3.2)):
-    a_out = min(a_out, a_min)
+  reason = "hazard_brake"
+  # True emergency only when comfort braking can no longer hold the gap.
+  if gap < need or ttc < 1.9 or (crossing and in_path and (gap < need or ttc < 2.4)):
+    a_out = min(a_stock, a_min)
     emergency = True
     fcw = True
     reason = "emergency_stop_distance_or_ttc"
-  elif closing and (gap < need + 14.0 or ttc < TTC_EARLY_S or crossing or stationary):
-    a_out = min(a_out, -EARLY_BRAKE)
-    fcw = ttc < 3.4 or gap < need + 6.0
-    reason = "early_brake"
-  elif closing and gap < need + 22.0:
-    a_out = min(a_out, -COMFORT_BRAKE)
-    reason = "comfort_close"
+  else:
+    # Ask only for the decel the gap requires, capped at the comfort limit
+    # unless the stock plan is already braking harder.
+    comfort_floor = -3.0 if v_ego > 28.0 else -COMFORT_DECEL_LIMIT
+    want = min(-0.4, max(a_need, comfort_floor))
+    a_out = min(a_stock, want)
+    fcw = ttc < 3.2 or gap < comfort_need
+    reason = "comfort_hazard"
 
   a_out = clip_accel(a_out, a_min=a_min, a_max=a_max)
   return SafetyDecision(a_target=a_out, fcw=fcw, emergency=emergency, lead=lead, reason=reason)
@@ -331,6 +362,11 @@ class HelioraLongitudinalSafety:
     self.last_decision = SafetyDecision(a_target=0.0, fcw=False, emergency=False, lead=None)
     self._param_counter = 0
     self._stationary_hits = 0
+    self._a_cmd = 0.0
+    self._have_cmd = False
+    self._intervening = False
+    self._prev_lead_v = None
+    self._lead_decel = 0.0
     self.night = False
     self.crossing_or_urban = False
     self.das_fcw = False
@@ -339,7 +375,34 @@ class HelioraLongitudinalSafety:
   def reset(self) -> None:
     self._prev_lead_two_y = None
     self._stationary_hits = 0
+    self._a_cmd = 0.0
+    self._have_cmd = False
+    self._intervening = False
+    self._prev_lead_v = None
+    self._lead_decel = 0.0
     self.last_decision = SafetyDecision(a_target=0.0, fcw=False, emergency=False, lead=None)
+
+  def _ramp_accel(self, desired: float, emergency: bool, dt: float = PLANNER_DT_S,
+                  comfort_floor: float | None = None) -> float:
+    """Jerk-limit the brake command so onset and release stay smooth."""
+    # Brake onset stays inside the comfort jerk. Release may rise a bit faster
+    # so a cleared hazard does not leave the car crawling below the stock pace.
+    releasing = float(desired) > float(self._a_cmd)
+    if emergency:
+      jerk = EMERGENCY_JERK_LIMIT
+    elif releasing:
+      jerk = 3.2
+    else:
+      jerk = COMFORT_JERK_LIMIT
+    max_da = jerk * max(dt, 1e-3)
+    prev = float(self._a_cmd)
+    a = max(prev - max_da, min(prev + max_da, float(desired)))
+    if not emergency:
+      floor = -COMFORT_DECEL_LIMIT if comfort_floor is None else float(comfort_floor)
+      a = max(a, floor)
+    a = clip_accel(a, self.a_min, self.a_max)
+    self._a_cmd = a
+    return a
 
   def set_enabled(self, enabled: bool) -> None:
     self.enabled = bool(enabled)
@@ -375,6 +438,7 @@ class HelioraLongitudinalSafety:
       delay_s=self.delay_s, a_min=self.a_min, a_max=self.a_max,
     )
     decision = self._apply_governor_and_das(v_ego, decision, lead)
+    decision = self._finish(v_ego, a_target, decision)
     self.last_decision = decision
     return decision
 
@@ -394,9 +458,10 @@ class HelioraLongitudinalSafety:
       and lead.v_lead <= STATIONARY_LEAD_V and lead.d_rel > need_now
     )
     if far_unconfirmed:
-      a_pre = min(float(a_target), -1.0)
+      # Unconfirmed stationary object: keep stock unless it is already closing inside the comfort gap.
+      a_pre = float(a_target)
       decision = SafetyDecision(a_target=clip_accel(a_pre, self.a_min, self.a_max),
-                                fcw=True, emergency=False, lead=lead, reason="stationary_prebrake")
+                                fcw=True, emergency=False, lead=lead, reason="stationary_unconfirmed")
     else:
       decision = escalate_braking(
         v_ego, a_target, lead, enabled=self.enabled,
@@ -406,10 +471,62 @@ class HelioraLongitudinalSafety:
     if (self.enabled and self.night and lead is not None and lead.kind == "pedestrian"
         and lead.d_rel < 22.0 and v_ego > 0.4):
       decision = SafetyDecision(
-        a_target=self.a_min, fcw=True, emergency=True, lead=lead, reason="night_pedestrian_hold",
+        a_target=min(float(decision.a_target), self.a_min),
+        fcw=True, emergency=True, lead=lead, reason="night_pedestrian_hold",
       )
+    # Chain braking: a lead that is itself slowing hard needs more brake, but
+    # only once the gap is short enough that stock comfort braking is late.
+    if lead is not None:
+      if self._prev_lead_v is not None:
+        raw_decel = (self._prev_lead_v - float(lead.v_lead)) / PLANNER_DT_S
+        self._lead_decel = 0.65 * self._lead_decel + 0.35 * raw_decel
+      self._prev_lead_v = float(lead.v_lead)
+    else:
+      self._prev_lead_v = None
+      self._lead_decel = 0.0
+    if self.enabled and lead is not None:
+      closing_now = (v_ego - float(lead.v_lead)) > 0.4
+      ttc_now = time_to_collision(float(lead.d_rel), v_ego, float(lead.v_lead))
+      if closing_now and self._lead_decel > 2.5 and lead.d_rel < 36.0 and ttc_now < 3.2:
+        decision = SafetyDecision(
+          a_target=min(float(decision.a_target), self.a_min),
+          fcw=True, emergency=ttc_now < 2.2, lead=lead, reason="lead_hard_brake",
+        )
+    decision = self._finish(v_ego, a_target, decision)
     self.last_decision = decision
     return decision
+
+  def _finish(self, v_ego: float, stock_a: float, decision: SafetyDecision) -> SafetyDecision:
+    """Pass the stock command through, and jerk-limit only extra hazard braking."""
+    if not self.enabled:
+      return decision
+    stock_a = clip_accel(stock_a, self.a_min, self.a_max)
+    desired = min(stock_a, float(decision.a_target))
+    if not decision.emergency:
+      comfort_cap = -3.0 if v_ego > 28.0 else -COMFORT_DECEL_LIMIT
+      desired = max(desired, min(stock_a, comfort_cap))
+    # Stock fallback: if the overlay is not adding brake and we are not
+    # releasing a previous intervention, pass the stock command through unchanged.
+    if desired >= stock_a - 1e-3 and not self._intervening:
+      self._a_cmd = stock_a
+      self._have_cmd = True
+      return SafetyDecision(a_target=stock_a, fcw=decision.fcw, emergency=decision.emergency,
+                            lead=decision.lead, reason=decision.reason or "stock_profile")
+    if not self._have_cmd:
+      self._a_cmd = stock_a
+      self._have_cmd = True
+    self._intervening = desired < stock_a - 1e-3
+    ramped = self._ramp_accel(desired, bool(decision.emergency),
+                              comfort_floor=min(stock_a, -COMFORT_DECEL_LIMIT) if not decision.emergency else None)
+    # Never brake less than a stock command that is already stronger.
+    if stock_a < ramped:
+      ramped = stock_a
+      self._a_cmd = ramped
+    if not self._intervening and abs(ramped - stock_a) <= 0.08:
+      ramped = stock_a
+      self._a_cmd = stock_a
+    return SafetyDecision(a_target=ramped, fcw=decision.fcw, emergency=decision.emergency,
+                          lead=decision.lead, reason=decision.reason)
 
   def _apply_governor_and_das(self, v_ego: float, decision: SafetyDecision,
                               lead: LeadCandidate | None) -> SafetyDecision:
