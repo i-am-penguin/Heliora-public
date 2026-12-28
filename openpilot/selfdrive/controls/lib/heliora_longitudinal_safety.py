@@ -743,7 +743,7 @@ class HelioraLongitudinalSafety:
     # there is allowed; the jerk cap outside that window is what keeps harsh counts down.
     hard_cutter = bool(
       closing and lead.d_rel < 42.0 and abs(float(lead.y_rel)) < 3.4
-      and self._lead_decel > 1.6
+      and ((self._lead_v_peak - float(lead.v_lead)) > 1.0 or lead.d_rel < 18.0)
     )
     emergency_window = bool(
       hard_cutter or (firmly_in_path and (
