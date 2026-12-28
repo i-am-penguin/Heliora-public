@@ -1,0 +1,10 @@
+libusb1
+libusb-package
+opendbc @ git+https://github.com/commaai/opendbc.git@6cd8a71d18019b50173f107018b98f8293813858#egg=opendbc
+
+[dev]
+scons
+ruff
+setuptools
+comma-deps-gcc-arm-none-eabi
+comma-deps-cppcheck
