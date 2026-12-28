@@ -143,6 +143,8 @@ class FSDRuntime:
 
   def _camera_stamp(self) -> int | None:
     # Params carry no time. lightd writes this one last in every cycle, even if nothing changed.
+    if self.params is None:
+      return None
     try:
       return os.stat(self.params.get_param_path("HelioraVisionLightConf")).st_mtime_ns
     except FileNotFoundError:
