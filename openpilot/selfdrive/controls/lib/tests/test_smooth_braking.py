@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.smooth_braking import (
-  BRAKE_JERK_V, EARLY_BRAKE_JERK, EARLY_BRAKE_MAX, RELEASE_JERK, BrakeJerkLimiter, EarlyBrake, StandstillHold, lead_urgency, required_decel,
+  BRAKE_JERK_V, EARLY_BRAKE_JERK, EARLY_BRAKE_MAX, LOST_LEAD_T, RELEASE_JERK, BrakeJerkLimiter, EarlyBrake, StandstillHold, lead_urgency, required_decel,
 )
 
 
@@ -105,6 +105,26 @@ class TestEarlyBrake(unittest.TestCase):
                            ("braking but pulling away", 20.0, [lead(60, 26, -3.0)]), ("stop-and-go", 4.0, [lead(12, 2, -1.0)])):
       with self.subTest(name):
         self.assertTrue(all(a == math.inf for a in self.run_early(leads, v)))
+
+  def test_highway_matches_a_braking_lead_before_closing_in(self):
+    out = self.run_early([lead(60, 33, -1.8)], v=34.0)
+    self.assertLess(out[-1], -1.7)  # -1.4 without the highway margin
+    self.assertGreaterEqual(out[-1], -EARLY_BRAKE_MAX)
+
+  def test_keeps_braking_for_a_moment_when_a_braking_lead_vanishes(self):
+    early = EarlyBrake()
+    for _ in range(60):
+      before = early.update(30.0, [lead(50, 28, -2.0)], 0.0)
+    for _ in range(int(LOST_LEAD_T / DT_MDL) - 1):
+      self.assertAlmostEqual(early.update(30.0, [], before), before, delta=0.1)
+    out = [early.update(30.0, [], before) for _ in range(60)]
+    self.assertEqual(out[-1], math.inf)
+
+  def test_no_braking_when_a_steady_lead_vanishes(self):
+    early = EarlyBrake()
+    for _ in range(60):
+      early.update(30.0, [lead(50, 30, 0.0)], 0.0)
+    self.assertTrue(all(early.update(30.0, [], 0.0) == math.inf for _ in range(40)))
 
 
 class TestStandstillHold(unittest.TestCase):
