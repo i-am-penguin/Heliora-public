@@ -11,7 +11,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.navigation.helpers import latest_gps_source
-from openpilot.selfdrive.navigation.route import along_path, local_meters
+from openpilot.selfdrive.navigation.route import along_path, cumulative_distance, local_meters, roundabout_modifier
 
 REROUTE_DISTANCE = 25
 MANEUVER_TRANSITION_THRESHOLD = 10
@@ -32,6 +32,52 @@ def set_banner(instruction, banners, distance_to_maneuver):
   instruction.maneuverModifier = primary.get('modifier') or ''
   if banner.get('secondary') is not None:
     instruction.maneuverSecondaryText = banner['secondary']['text']
+  set_lanes(instruction, banner.get('sub'))
+
+
+LANE_DIRECTIONS = {'left': 'left', 'sharp left': 'left', 'uturn': 'left', 'slight left': 'slightLeft', 'straight': 'straight',
+                   'slight right': 'slightRight', 'right': 'right', 'sharp right': 'right'}
+
+
+def set_lanes(instruction, sub):
+  """Lane guidance, left to right, from the banner's sub instruction."""
+  lanes = []
+  for component in (sub or {}).get('components') or []:
+    if component.get('type') != 'lane':
+      continue
+    lane = {'active': bool(component.get('active')), 'directions': [LANE_DIRECTIONS.get(d, 'none') for d in component.get('directions') or []]}
+    if component.get('active_direction') is not None:
+      lane['activeDirection'] = LANE_DIRECTIONS.get(component['active_direction'], 'none')
+    lanes.append(lane)
+  instruction.lanes = lanes
+
+
+ROUNDABOUT_TYPES = ('roundabout', 'rotary')
+ROUNDABOUT_EXIT_TYPES = ('exit roundabout', 'exit rotary')
+
+
+def set_roundabout(instruction, route, geometry, step_idx, banners):
+  """Correct the banner for a roundabout ahead, or for the exit when the car is inside one."""
+  if step_idx + 1 >= len(route):
+    return
+  upcoming = route[step_idx + 1]
+  mtype = (upcoming.get('maneuver') or {}).get('type')
+  if mtype in ROUNDABOUT_EXIT_TYPES:
+    instruction.maneuverType, instruction.maneuverModifier = mtype, 'right'
+    instruction.lanes = []
+    return
+  if mtype not in ROUNDABOUT_TYPES:
+    return
+  has_exit = step_idx + 2 < len(route) and (route[step_idx + 2].get('maneuver') or {}).get('type') in ROUNDABOUT_EXIT_TYPES
+  degrees = next((b['primary']['degrees'] for b in banners if b['primary'].get('degrees') is not None), None)
+  modifier = roundabout_modifier(geometry[step_idx], geometry[step_idx + 2] if has_exit else None, degrees)
+  instruction.maneuverType = mtype
+  if modifier is not None:
+    instruction.maneuverModifier = modifier
+  if not len(instruction.lanes):
+    # The banner lists the lanes only shortly before the roundabout. The car needs them early enough to change lane.
+    lanes = (upcoming.get('intersections') or [{}])[0].get('lanes') or []
+    set_lanes(instruction, {'components': [{'type': 'lane', 'active': ln.get('valid'), 'directions': ln.get('indications')} for ln in lanes]})
 
 
 class RouteEngine:
@@ -112,6 +158,7 @@ class RouteEngine:
       'overview': 'full',
       'steps': 'true',
       'banner_instructions': 'true',
+      'roundabout_exits': 'true',  # a step of its own for the exit, to signal for it
       'alternatives': 'false',
       'language': lang,
     }
@@ -144,7 +191,7 @@ class RouteEngine:
   def _apply_offline_route(self, destination) -> bool:
     """OSM-derived UAE graph fallback when Mapbox / comma nav is unreachable."""
     try:
-      from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
+      from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter, maneuver_legs
       if self.last_position is None:
         return False
       lon, lat = self.last_position
@@ -154,19 +201,25 @@ class RouteEngine:
         return False
       steps = []
       geoms = []
-      for i, step in enumerate(plan.steps):
-        nxt = plan.steps[min(i + 1, len(plan.steps) - 1)]
-        geom = [(step.lon, step.lat), (nxt.lon, nxt.lat)]
+      for leg, maneuver in maneuver_legs(plan):
+        # As in a Mapbox step, the banner is for the maneuver at the end of the leg.
+        points = [point for step in leg for point in ((step.lat, step.lon), *step.shape)]
+        geom = np.array([(lon, lat) for lat, lon in (*points, (maneuver.lat, maneuver.lon))], dtype=np.float64)
+        distance = float(cumulative_distance(geom)[-1])  # as measured by along_path, so the step ends at its maneuver
         steps.append({
-          "distance": step.distance_m,
-          "duration": step.duration_s,
-          "geometry": {"coordinates": geom},
+          "distance": distance,
+          "duration": sum(p.duration_s for p in leg),
+          "geometry": {"coordinates": geom.tolist()},
           "bannerInstructions": [{
-            "distanceAlongGeometry": step.distance_m,
-            "primary": {"text": step.instruction, "type": step.maneuver_type, "modifier": step.maneuver_modifier},
+            "distanceAlongGeometry": distance,
+            "primary": {"text": maneuver.instruction, "type": maneuver.maneuver_type, "modifier": maneuver.maneuver_modifier},
           }],
         })
-        geoms.append(np.array(geom, dtype=np.float64).reshape((-1, 2)))
+        geoms.append(geom)
+      # Mapbox ends with an empty arrival step
+      end = plan.steps[-1]
+      geoms.append(np.array([(end.lon, end.lat)] * 2, dtype=np.float64))
+      steps.append({"distance": 0.0, "duration": 0.0, "geometry": {"coordinates": geoms[-1].tolist()}, "bannerInstructions": []})
       self.route = steps
       self.route_geometry = geoms
       self.step_idx = 0
@@ -199,6 +252,7 @@ class RouteEngine:
     # Current instruction
     msg.navInstruction.maneuverDistance = distance_to_maneuver_along_geometry
     set_banner(msg.navInstruction, banners, distance_to_maneuver_along_geometry)
+    set_roundabout(msg.navInstruction, self.route, self.route_geometry, self.step_idx, banners)
 
     # Total remaining distance and time: the rest of this step, then every step after it
     remaining = 1.0 - along_geometry / max(float(step['distance']), 1.0)

@@ -372,6 +372,34 @@ class TestRouteEngine(unittest.TestCase):
       self.assertEqual(self.engine.last_position, (2, 2))
 
 
+class TestLocalMap(unittest.TestCase):
+  def frame(self, longitude, latitude):
+    sm = MagicMock(updated={'navRoute': True}, logMonoTime={'gpsLocation': 5})
+    sm.__getitem__.side_effect = {
+      'gpsLocation': SimpleNamespace(longitude=longitude, latitude=latitude),
+      'navRoute': SimpleNamespace(coordinates=[SimpleNamespace(longitude=longitude, latitude=latitude + d) for d in (-0.002, 0.002)]),
+    }.__getitem__
+    with (patch('openpilot.selfdrive.navigation.mapsd.latest_gps_source', return_value='gpsLocation'),
+          patch('openpilot.selfdrive.navigation.mapsd.RemoteTiles', side_effect=OSError('no connection')) as remote):
+      mapsd = MapsD()
+      mapsd.retry_at = -1.0
+      image, timestamp = mapsd.update(sm)
+    return image, timestamp, remote.called
+
+  def test_al_ain_needs_no_connection(self):
+    image, timestamp, remote = self.frame(55.7447, 24.2075)
+    self.assertEqual((timestamp, remote), (5, False))
+    self.assertGreater((image == 255).sum(), 1000)  # roads
+
+  def test_elsewhere_uses_the_hosted_map(self):
+    image, timestamp, remote = self.frame(55.2744, 25.1972)
+    self.assertEqual((image.any(), timestamp, remote), (False, 0, True))
+
+  def test_missing_file(self):
+    with patch('openpilot.selfdrive.navigation.mapsd.LOCAL_MAP', Path('/nonexistent')), patch('openpilot.selfdrive.navigation.mapsd.cloudlog'):
+      self.assertIsNone(MapsD().local)
+
+
 class TestTiles(unittest.TestCase):
   def test_pmtiles_format(self):
     self.assertEqual([tile_id(1, x, y) for x, y in [(0, 0), (0, 1), (1, 1), (1, 0)]], [1, 2, 3, 4])

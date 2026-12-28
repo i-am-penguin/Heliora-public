@@ -171,6 +171,10 @@ class MapRenderer:
     high = np.floor((origin + radius) * count).astype(int)
     return [(x % count, y) for y in range(low[1], high[1] + 1) for x in range(low[0], high[0] + 1) if 0 <= y < count]
 
+  def covers(self, longitude: float, latitude: float) -> bool:
+    """Whether the archive has every tile of the view at a point."""
+    return all(self.archive.locate(self.zoom, x, y) for x, y in self.view_tiles(longitude, latitude))
+
   def route_tiles(self, route: np.ndarray) -> set[tuple[int, int]]:
     """Every tile the view can show while the pose is snapped onto the route, sampled every 100 m."""
     distance = cumulative_distance(route)
