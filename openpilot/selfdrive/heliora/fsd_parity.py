@@ -27,6 +27,8 @@ from openpilot.selfdrive.heliora.nav_lane_change import Lane, NavLaneChangePlann
 TESLA_ACCEL_MIN = -3.48
 TESLA_ACCEL_MAX = 2.0
 KPH_TO_MS = 1.0 / 3.6
+ROUNDABOUT_APPROACH_CAP_KPH = 25.0  # v5 approach cap for mapped roundabouts
+ROUNDABOUT_DECEL_FLOOR = -1.5      # gentle: map-based roundabout braking never goes harder than this
 
 # DAS_road.DAS_trafficLightColor
 TL_NONE = 0
@@ -546,8 +548,14 @@ class FSDPlanner:
           out.v_cap_ms = min(out.v_cap_ms, 25.0 * KPH_TO_MS)
           out.advisory = "Roundabout: yield to traffic from the left"
 
+      if inp.roundabout:
+        # Smooth approach cap for every mapped roundabout, route or not. Comfort-bounded like other map-only caps.
+        out.v_cap_ms = min(out.v_cap_ms, ROUNDABOUT_APPROACH_CAP_KPH * KPH_TO_MS)
+        map_only = True
+        out.advisory = out.advisory or "Roundabout ahead: slow and give way to the left"
       if math.isfinite(inp.roundabout_a_max):
-        a_candidates.append((clip_accel(inp.roundabout_a_max), "roundabout"))
+        # Map points cannot tell an entry from a flyover, so roundabout braking from the map stays gentle.
+        a_candidates.append((max(clip_accel(inp.roundabout_a_max), ROUNDABOUT_DECEL_FLOOR), "roundabout"))
       if inp.roundabout_advisory:
         out.should_stop = out.should_stop or inp.roundabout_should_stop
         out.advisory = inp.roundabout_advisory
@@ -807,7 +815,11 @@ class FSDPlanner:
       )
       if map_only and not vision_or_das:
         a_cap = max(a_cap, -0.8)
-      a_candidates.append((a_cap, "speed_cap"))
+        if inp.roundabout:
+          a_candidates.append((a_cap, "roundabout"))  # jerk-limit the roundabout approach cap
+          a_cap = None
+      if a_cap is not None:
+        a_candidates.append((a_cap, "speed_cap"))
 
     # Park / gear: cannot start from park through comma
     if inp.in_park or not inp.gear_drive:
@@ -831,7 +843,7 @@ class FSDPlanner:
     if math.isfinite(out.a_target):
       trafficish = any(r in out.reasons for r in (
         "traffic_light_stop", "stop_sign", "junction_slow", "model_should_stop",
-        "unprotected_yield", "traffic_creep", "yield",
+        "unprotected_yield", "traffic_creep", "yield", "roundabout",
       ))
       emergency = bool(inp.das_fcw or inp.pedestrian_in_path or "vru_stop" in out.reasons)
       if trafficish or emergency or (reason in ("speed_cap", "auto_max_speed") and not hazard):
