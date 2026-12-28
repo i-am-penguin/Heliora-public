@@ -50,6 +50,7 @@ def _install_host_stubs():
 _install_host_stubs()
 
 from openpilot.cereal import log
+from openpilot.common.transformations.model import medmodel_intrinsics, sbigmodel_intrinsics
 from openpilot.common.transformations.orientation import euler_from_rot, rot_from_euler
 from openpilot.selfdrive.locationd import calibrationd as cd
 from openpilot.selfdrive.locationd import mount_envelope as me
@@ -138,12 +139,16 @@ def test_warp_margins_match_known_geometry():
   assert me.wide_path_margin(np.radians([0.0, -12.0, 0.0])) > 50.0
 
 
-def test_envelope_shear_matches_lateral_offset():
-  cam = me.MICI_CAMERAS.narrow_road
-  w_base = me.get_warp_matrix(np.zeros(3), cam.intrinsics, False).astype(np.float32)
-  w_lat = apply_camera_offset(w_base, cam.intrinsics, 1.22, 0.35)
-  w_env = (me.shear_matrix(0.35, 1.22, cam.intrinsics) @ w_base).astype(np.float32)
-  np.testing.assert_allclose(w_env, w_lat, atol=1e-4)
+def test_full_shift_stays_on_the_sensor_for_stock_mounts():
+  for pitch in np.linspace(-8.0, 12.7, 8):
+    for yaw in np.linspace(-3.9, 3.9, 5):
+      rpy = np.radians([0.0, pitch, yaw])
+      main_camera = me.MICI_CAMERAS.wide_road if me.select_main_camera(rpy) == "wide" else me.MICI_CAMERAS.narrow_road
+      for shift in (-me.MAX_SHEAR_M, me.MAX_SHEAR_M):
+        for camera, model_k in ((main_camera, medmodel_intrinsics), (me.MICI_CAMERAS.wide_road, sbigmodel_intrinsics)):
+          warp = me.get_warp_matrix(rpy, camera.intrinsics, model_k is sbigmodel_intrinsics)
+          x, y, z = apply_camera_offset(warp, model_k, 1.22, shift) @ me._BORDER
+          assert np.all((x / z >= 0) & (x / z <= camera.width - 1) & (y / z >= 0) & (y / z <= camera.height - 1)), (pitch, yaw, shift)
 
 
 def test_camera_offset_extended_range():

@@ -74,7 +74,12 @@ _BORDER = _border_samples()
 
 
 def shear_matrix(offset_m: float, height: float, intrinsics: np.ndarray) -> np.ndarray:
-  """Same ground-plane shear as lateral_offset.apply_camera_offset."""
+  """
+  Ground-plane shear around the camera's center row, used only to judge which mounts are usable.
+
+  lateral_offset.apply_camera_offset shifts around the horizon instead. On the most extreme accepted mounts,
+  a full shift can put a corner of the model input past the sensor edge, where modeld repeats the edge pixels.
+  """
   h = float(height) if (height is not None and math.isfinite(height)) else DEFAULT_CAMERA_HEIGHT
   h = max(h, MIN_CAMERA_HEIGHT)
   s = np.eye(3)
@@ -88,7 +93,6 @@ def warp_margin_px(rpy, cam_intrinsics: np.ndarray, cam_size: tuple[int, int], b
   """Minimum distance (px) from the model input border to the camera edge. Negative = outside."""
   w = get_warp_matrix(np.asarray(rpy, dtype=float), cam_intrinsics, bigmodel_frame)
   if shear_m != 0.0:
-    # Match lateral_offset.apply_camera_offset: shear acts on camera pixels, so cy = cam_intrinsics[1, 2].
     w = shear_matrix(shear_m, height, cam_intrinsics) @ w
   p = w @ _BORDER
   z = p[2]
