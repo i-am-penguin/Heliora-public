@@ -165,6 +165,8 @@ class Car:
     self.published_stop_line = None
     self.published_wipers = None
     self.published_das_flags = None
+    self.published_stop_sign = None
+    self.published_tfl_ahead = None
     self.tesla_nav = TeslaNavState()
     self.heliora_tesla_nav = self.params.get_bool("HelioraTeslaNav")
 
@@ -238,6 +240,14 @@ class Car:
     if wipers != self.published_wipers:
       self.params.put_bool("HelioraWipersActive", wipers)
       self.published_wipers = wipers
+    stop_sign = bool(getattr(cs, "das_stop_sign", False))
+    tfl_ahead = bool(getattr(cs, "das_traffic_light_ahead", False))
+    if stop_sign != self.published_stop_sign:
+      self.params.put_bool("HelioraDASStopSign", stop_sign)
+      self.published_stop_sign = stop_sign
+    if tfl_ahead != self.published_tfl_ahead:
+      self.params.put_bool("HelioraDASTrafficLightAhead", tfl_ahead)
+      self.published_tfl_ahead = tfl_ahead
     flags = (
       bool(getattr(cs, "das_fcw", False)),
       bool(getattr(cs, "das_side_left", False)),

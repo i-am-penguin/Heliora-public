@@ -185,8 +185,11 @@ class FSDRuntime:
         sign = (raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw or "")).lower()
       except Exception:
         sign = ""
-      inp.stop_sign = "stop" in sign
+      inp.stop_sign = ("stop" in sign) or _pbool(p, "HelioraDASStopSign", False)
       inp.give_way = "give way" in sign or "yield" in sign
+      if inp.traffic_light == TL_NONE and _pbool(p, "HelioraDASTrafficLightAhead", False):
+        # DAS_status2 named a traffic-light stop line before DAS_road color settled.
+        inp.traffic_light = TL_RED
       inp.school_bus = "school bus" in sign
       inp.fog = "fog" in sign
       inp.emergency_vehicle = "emergency" in sign
