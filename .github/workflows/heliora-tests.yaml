@@ -5,6 +5,9 @@ name: heliora tests
 # Uses only free standard runners. Never download the sealed holdout or private drive clips here.
 
 on:
+  push:
+    branches:
+      - 'heliora/*-candidate'  # pull requests that pass alone can still break each other once merged
   pull_request:
   workflow_dispatch:
 
@@ -53,7 +56,8 @@ jobs:
         mapfile -t pytest_style < <(git ls-files 'openpilot/**/test_*.py' ':!openpilot/selfdrive/test/process_replay/test_processes.py' |
           xargs grep -lE '^def test_|^class Test\w*(\(\))?:')
         # The ffmpeg in .venv can't make the test videos, so put the system one first.
-        PATH="/usr/bin:$PATH" .venv/bin/python -m pytest -q -n auto --durations=10 "${outside[@]}" "${pytest_style[@]}"
+        # importlib mode keeps tools/ off sys.path, where tools/scripts and scripts/ would hide each other.
+        PATH="/usr/bin:$PATH" .venv/bin/python -m pytest --import-mode=importlib -q -n auto --durations=10 "${outside[@]}" "${pytest_style[@]}"
     - name: Tesla safety tests
       if: ${{ !cancelled() }}
       env:

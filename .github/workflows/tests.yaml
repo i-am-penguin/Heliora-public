@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - 'heliora/*-candidate'
   pull_request:
   workflow_dispatch:
   workflow_call:
