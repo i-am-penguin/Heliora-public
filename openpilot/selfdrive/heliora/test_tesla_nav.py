@@ -45,11 +45,19 @@ class TestTeslaNavDecode(unittest.TestCase):
     self.assertEqual(mtype, "off ramp")
     self.assertEqual(dist, 80.0)
 
-  def test_fork_desire(self):
-    st = decode_ui_driver_assist_map(_pack_map(streets=2, left=0, right=0))
-    desire, _dist, mtype = tesla_nav_desire(st)
-    self.assertEqual(mtype, "fork")
-    self.assertIn(desire, ("keepLeft", "keepRight"))
+  def test_fork_without_a_side_is_not_guessed(self):
+    # No side flag, or both: the frame does not say which branch the route takes.
+    for streets in (2, 3):
+      for side in (0, 1):
+        with self.subTest(streets=streets, side=side):
+          st = decode_ui_driver_assist_map(_pack_map(streets=streets, left=side, right=side))
+          self.assertEqual(tesla_nav_desire(st), ("none", 80.0, "fork"))
+
+  def test_fork_with_a_side_follows_it(self):
+    for left, right, want in ((1, 0, "turnLeft"), (0, 1, "turnRight")):
+      with self.subTest(want=want):
+        st = decode_ui_driver_assist_map(_pack_map(streets=2, left=left, right=right))
+        self.assertEqual(tesla_nav_desire(st)[0], want)
 
   def test_missing_frame_unusable(self):
     st = update_from_can([])

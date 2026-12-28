@@ -8,8 +8,10 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Iterable
+from dataclasses import replace
 
 from openpilot.selfdrive.heliora.mapfusion.schema import FusedMap, Incident, MapSnapshot, SpeedCamera
+from openpilot.selfdrive.heliora.uae_osm import haversine_m
 
 FRESH_HALFLIFE_S = 90.0
 MAX_MAP_DECEL_HINT = -0.8  # advisory only; planner still takes min() with vision
@@ -129,4 +131,17 @@ class MapFusionEngine:
       snaps.append(snap)
     fused = fuse_snapshots(snaps, now)
     fused.offline = fused.offline or offline
+    fused.position = (lat, lon)
     return fused
+
+
+def advance(fused: FusedMap, lat: float, lon: float) -> FusedMap:
+  """Fusion refreshes every few seconds. Bring the next maneuver's distance up to the car's position now."""
+  if fused.next_maneuver is None or fused.position is None:
+    return fused
+  ahead_m = fused.next_maneuver.distance_m - haversine_m(*fused.position, lat, lon)
+  if ahead_m >= 0.0:
+    return replace(fused, next_maneuver=replace(fused.next_maneuver, distance_m=ahead_m))
+  # Passed. Its lane hint goes with it; a hint for a closure stays.
+  passed = fused.next_maneuver.modifier in ("left", "right")
+  return replace(fused, next_maneuver=None, lane_desire="none" if passed else fused.lane_desire)
