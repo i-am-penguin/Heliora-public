@@ -222,6 +222,8 @@ class Car:
     sm["modelV2"] = self._model(ego, vehicles, road)
     if self.options_on:
       sm["helioraObjectTracks"] = self._tracks(ego, vehicles, small)
+      # Fresh tracks: the planner drops object tracks older than 0.5 s (#16).
+      sm.logMonoTime["helioraObjectTracks"] = int(t * 1e9)
     for service in ("carState", "modelV2"):
       sm.logMonoTime[service] = int(t * 1e9)
       sm.recv_frame[service] = self.frame
