@@ -151,6 +151,23 @@ def effective_school_zone_limit_kph(emirate: Emirate, on_date: dt.date, map_limi
   return 40.0
 
 
+def active_school_limit_kph(
+  emirate: Emirate, now_local: dt.datetime, map_limit_kph: float, posted_kph: float, v_ego_ms: float,
+) -> float:
+  """
+  Limit for a mapped school zone the car is in, 0 when none applies.
+
+  Map zones are circles that also cover highways next to the school. Those are recognizable by a
+  posted limit above 60 km/h, or without one, by a speed nobody drives on a school street.
+  """
+  if posted_kph > 60.0 or (posted_kph <= 0.0 and v_ego_ms * 3.6 > 75.0):
+    return 0.0
+  clock_set = now_local.date() >= dt.date(2026, 1, 1)  # until the clock is set, assume the zone is active
+  if clock_set and not is_school_zone_active(now_local):
+    return 0.0
+  return effective_school_zone_limit_kph(emirate, now_local.date(), map_limit_kph)
+
+
 @dataclass(frozen=True)
 class RoundaboutActor:
   """Tracked vehicle near/inside a roundabout (ego-centric frame: +x ahead, +y left)."""
@@ -174,6 +191,7 @@ def evaluate_roundabout_yield(
   v_ego_ms: float,
   actors: Iterable[RoundaboutActor] = (),
   sign_ahead: bool = False,
+  inside: bool = False,
 ) -> RoundaboutDecision:
   """
   UAE Roundabout Yielding Logic (Federal Decree-Law No. 14 of 2024, Art. 6):
@@ -183,7 +201,10 @@ def evaluate_roundabout_yield(
     * 120 m -> 35 m: smooth deceleration ramp from 55 km/h down to 30 km/h
     * <= 35 m: entry speed 25 km/h; if any circulating vehicle is approaching from the left
       sector (y > 0.5 m, -5 m <= x <= 40 m) with TTC <= 4.5 s or distance <= 30 m, command YIELD (0 km/h).
+    * inside: the ego is the circulating traffic and has priority, so it never yields to entries.
   """
+  if inside:
+    return RoundaboutDecision(active=True, should_yield=False, target_speed_kph=25.0, reason="roundabout_inside_priority")
   active = (math.isfinite(distance_to_entry_m) and distance_to_entry_m <= 120.0) or sign_ahead
   if not active:
     return RoundaboutDecision(active=False)
@@ -380,6 +401,7 @@ class UAERuleEngine:
       v_ego_ms=v_ego_ms,
       actors=roundabout_actors,
       sign_ahead=fused_speed.roundabout_ahead_detected,
+      inside=map_ctx.near_roundabout and map_ctx.roundabout_distance_m <= 0.0,
     )
 
     # 5. Lane discipline & 1 Jan 2027 overtaking rules

@@ -70,3 +70,4 @@ class FusedMap:
   advisory: str = ""
   v_cap_kph: float = 0.0
   lane_desire: str = "none"
+  position: tuple[float, float] | None = None  # (lat, lon) that the distances are measured from
