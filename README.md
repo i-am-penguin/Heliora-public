@@ -1,4 +1,4 @@
-# Heliora — personal openpilot fork for 2026 Tesla Model Y (UAE)
+# Heliora — personal openpilot fork
 
 Private fork of [commaai/openpilot](https://github.com/commaai/openpilot) `master` (8acf040, the source of the openpilot v1.0.1 nightly-dev build), with `opendbc` vendored as plain files so this repo is self-contained.
 
