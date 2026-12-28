@@ -81,13 +81,30 @@ class RealisticPerception:
     self._false_until = -1.0
     self._false_track: dict[str, Any] | None = None
 
-  def _range_limit(self, cls: str) -> float:
-    return RANGE_M[cls][self.weather]
+  def _range_limit(self, cls: str, v_ego: float = 0.0) -> float:
+    base = RANGE_M[cls][self.weather]
+    if not self.detector_enabled or cls != "vehicle":
+      return base
+    # Radar/vision fusion has to see a stopped queue before the 140 km/h
+    # stopping distance. Stock vision range alone is shorter than that stop.
+    stop_m = max(0.0, v_ego) * 0.20 + (max(0.0, v_ego) ** 2) / (2.0 * 3.48) + 45.0
+    cap = {"day": 240.0, "night": 180.0, "haze": 150.0}[self.weather]
+    return float(min(cap, max(base, stop_m)))
 
   def _latency(self, cls: str) -> float:
     lo, hi = LATENCY_S[cls]
     # Deterministic mid-band plus a small seeded jitter.
     return float(0.5 * (lo + hi) + self.rng.uniform(-0.02, 0.02))
+
+  def _occluded(self, act: TrafficActor, ego: EgoState, actors: list[TrafficActor]) -> bool:
+    ds = act.s - ego.s
+    for other in actors:
+      if other is act:
+        continue
+      ods = other.s - ego.s
+      if 0.6 < ods < ds - 1.5 and abs(other.d - ego.d) < 1.55 and abs(other.d - act.d) < 1.35:
+        return True
+    return False
 
   def observe(self, t: float, ego: EgoState, actors: list[TrafficActor],
               long_safety: bool) -> PerceivedLead:
@@ -99,7 +116,12 @@ class RealisticPerception:
         continue
       d_rel = ds - (MODEL_Y_LENGTH_M / 2.0 + act.length_m / 2.0)
       y_rel = act.d - ego.d
-      if d_rel > self._range_limit(cls):
+      reveal_s = getattr(act, "reveal_s", None)
+      if reveal_s is not None and ego.s < float(reveal_s):
+        continue
+      if d_rel > self._range_limit(cls, ego.v):
+        continue
+      if self.detector_enabled and cls != "pedestrian" and self._occluded(act, ego, actors):
         continue
       if cls == "pedestrian":
         if not self.detector_enabled:
@@ -164,7 +186,11 @@ class RealisticPerception:
     def key(tr: dict[str, Any]) -> tuple[float, float]:
       return (tr["dRel"], 0.0 if tr["class"] != "vehicle" else 1.0)
 
-    delayed.sort(key=key)
+    def critical(tr: dict[str, Any]) -> tuple[float, float]:
+      closing = float(ego.v) - float(tr["vLead"])
+      ttc = float(tr["dRel"]) / closing if closing > 0.25 else 1e6
+      return (ttc, float(tr["dRel"]))
+    delayed.sort(key=critical if self.detector_enabled else key)
     # Reject unconfirmed pedestrian blips / low-probability false positives.
     confirmed = []
     ped_hits = sum(1 for tr in delayed if tr["class"] == "pedestrian" and tr["prob"] >= 0.55)

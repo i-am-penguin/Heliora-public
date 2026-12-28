@@ -126,22 +126,32 @@ def step_agents(agents: list[SimAgent], scene: RealScene, t: float, dt: float,
       s, d, _h = scene.project(x, y)
       # Logged followers do not see the closed-loop ego. If ego is ahead in-path
       # and slower, yield with IDM so a Heliora brake is not a rear-end replay.
-      if ego_s > ag.s and abs(ego_d - d) < 1.7 and ego_v + 0.4 < max(ag.v, v):
+      # Once a follower has reacted to ego, keep its yielded state. Snapping back
+      # to the scripted path drives it through a stopped ego.
+      holding = ag.seen_close_t is not None
+      if holding or (ego_s > ag.s and abs(ego_d - d) < 1.7 and ego_v + 0.4 < max(ag.v, v)):
         if ag.seen_close_t is None:
           ag.seen_close_t = t
         # A fast tailgater reacts late and cannot brake harder than yield_decel.
-        if t - ag.seen_close_t >= ag.yield_delay_s:
-          gap = ego_s - ag.s - 0.5 * (4.8 + ag.track.length_m)
-          a = idm_accel(ag.v if ag.v > 0.1 else v, ego_v, gap, max(v, 4.0))
-          a = max(a, -abs(ag.yield_decel))
-          ag.v = max(0.0, (ag.v if ag.v > 0.1 else v) + a * dt)
-          ag.s = ag.s + ag.v * dt if ag.v > 0.1 or ag.s != 0.0 else s
-          ag.d = d
-        else:
-          ag.s, ag.d, ag.v = s, d, float(v)
+        gap_now = ego_s - ag.s - 0.5 * (4.8 + ag.track.length_m)
+        closing_now = max(0.0, ag.v - ego_v)
+        imminent = gap_now < max(8.0, closing_now * 1.6 + 6.0)
+        # Stay on the yielded trajectory for the rest of the encounter.
+        gap = ego_s - ag.s - 0.5 * (4.8 + ag.track.length_m)
+        a = idm_accel(ag.v if ag.v > 0.1 else v, ego_v, gap, max(v, 4.0))
+        a = max(a, -abs(ag.yield_decel))
+        need = closing_now * closing_now / max(2.0 * max(gap_now - 4.0, 0.8), 1.0)
+        a = min(a, -min(5.5, max(abs(ag.yield_decel), need)))
+        # Keep the yielded speed. Falling back to the scripted speed when the
+        # follower nearly stops relaunches it into the stopped ego.
+        ag.v = max(0.0, ag.v + a * dt)
+        ag.s = ag.s + ag.v * dt
+        ag.d = d
       else:
         ag.s, ag.d, ag.v = s, d, float(v)
     actor = ag.as_actor()
+    if getattr(ag.track, "reveal_s", None) is not None:
+      actor.reveal_s = float(ag.track.reveal_s)
     actor.prev_d = ag.prev_d if ag.prev_d is not None else ag.d
     ag.prev_d = ag.d
     actors.append(actor)

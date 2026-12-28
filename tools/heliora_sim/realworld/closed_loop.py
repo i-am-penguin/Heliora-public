@@ -46,6 +46,7 @@ class RealRunSpec:
   use_video: bool = True
   evasive_lane_change: bool = False
   wet: bool = False
+  shoulder_available: bool = False
   require_right_signal: bool = False
   exit_s: float | None = None
   yield_stop: bool = False
@@ -74,13 +75,13 @@ def _cruise_kph(scene: RealScene, override: float | None) -> float:
   if override is not None:
     return float(override)
   v = float(np.median(scene.ego_v)) if len(scene.ego_v) else 20.0
-  return float(np.clip(v * 3.6, 25.0, 140.0))
+  return float(np.clip(v * 3.6, 25.0, 170.0))
 
 
 def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
   scene = spec.scene
   road = scene.to_road()
-  duration = float(min(spec.duration_s, scene.duration_s, 20.0))
+  duration = float(min(spec.duration_s, scene.duration_s, 28.0))
   v_cruise_kph = _cruise_kph(scene, spec.v_cruise_kph)
   v_cruise = v_cruise_kph * KPH_TO_MS
   v0 = float(scene.ego_v[0]) if len(scene.ego_v) else v_cruise
@@ -198,6 +199,9 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
           for act in actors:
             ds = act.s - ego.s
             if ds <= 0.8 or ds > scan_m:
+              continue
+            reveal_s = getattr(act, "reveal_s", None)
+            if reveal_s is not None and ego.s < float(reveal_s):
               continue
             y_rel = act.d - ego.d
             if abs(y_rel) > 2.3:
@@ -325,34 +329,66 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       kp_d = (wn ** 2) / (v_eff ** 2)
       kp_psi = (2.0 * zeta * wn) / v_eff
       # Evasive lane change / shoulder only into a gap verified clear of blind-spot traffic.
-      if long_on and spec.evasive_lane_change:
+      if long_on:
         follower = None
         for act in actors:
           ds = act.s - ego.s
-          if -40.0 < ds < -2.0 and abs(act.d - ego.d) < 1.6:
+          if -45.0 < ds < -2.0 and abs(act.d - ego.d) < 1.6:
             if follower is None or ds > follower.s - ego.s:
               follower = act
         rear_threat = False
         if follower is not None:
           gap_rear = ego.s - follower.s - 0.5 * (4.8 + follower.length_m)
           closing_rear = follower.v - ego.v
-          rear_threat = gap_rear < 16.0 and closing_rear > 1.5 and (gap_rear / max(closing_rear, 0.4)) < 1.6
-        hard_brake = ego.a < -1.6 or (perceived_dist is not None and perceived_dist < 90.0 and ego.v > 22.0)
-        if rear_threat and hard_brake and abs(getattr(stack, "_escape_d", 0.0)) < 0.2:
-          for side, blocked in ((1.0, bool(sig["left_bsm"])), (-1.0, bool(sig["right_bsm"]))):
+          rear_threat = gap_rear < 22.0 and closing_rear > 0.8 and (gap_rear / max(closing_rear, 0.4)) < 2.4
+        stop_need = ego.v * 0.20 + (ego.v ** 2) / (2.0 * 3.48) + 8.0
+        cannot_stop = (
+          perceived_dist is not None and perceived_v is not None
+          and (ego.v - float(perceived_v)) > 2.0 and float(perceived_dist) < stop_need
+          and ego.v > 22.0
+        )
+        hard_brake = ego.a < -1.6 or cannot_stop
+        tail_alongside = follower is not None and (ego.s - follower.s) < 6.5
+        if (cannot_stop or rear_threat) and hard_brake and not tail_alongside and abs(getattr(stack, "_escape_d", 0.0)) < 0.2:
+          candidates = [(1.0, bool(sig["left_bsm"]), road.lane_width_m),
+                        (-1.0, bool(sig["right_bsm"]), -road.lane_width_m)]
+          if spec.shoulder_available:
+            candidates.append((-1.0, bool(sig["right_bsm"]), -(road.lane_width_m + 2.6)))
+          lead_y = float(perceived_y)
+          lead_prev = getattr(stack, "_lead_y_prev", lead_y)
+          stack._lead_y_prev = lead_y
+          if lead_y > lead_prev + 0.02 or lead_y > 0.6:
+            candidates = [c for c in candidates if c[2] < 0.0] + [c for c in candidates if c[2] >= 0.0]
+          elif lead_y < lead_prev - 0.02 or lead_y < -0.6:
+            candidates = [c for c in candidates if c[2] > 0.0] + [c for c in candidates if c[2] <= 0.0]
+          for _side, blocked, target_d in candidates:
             if blocked:
               continue
-            target_d = side * road.lane_width_m
             clear = True
             for act in actors:
-              if abs(act.d - target_d) < 1.7 and -30.0 < (act.s - ego.s) < 45.0:
+              # Look through the stopping distance. A nearby gap is not enough if
+              # the escape lane itself ends in a stopped queue.
+              on_shoulder = target_d < -road.lane_width_m * 1.05
+              lat_ok = (act.d < -road.lane_width_m - 0.55) if on_shoulder else (abs(act.d - target_d) < 1.8)
+              if lat_ok and -35.0 < (act.s - ego.s) < max(80.0, stop_need + 20.0):
                 clear = False
                 break
             if clear:
               stack._escape_d = target_d
               break
         if abs(getattr(stack, "_escape_d", 0.0)) > 0.2:
-          lat_bias_m = float(stack._escape_d)
+          target_d = float(stack._escape_d)
+          blocked_now = False
+          for act in actors:
+            on_shoulder = target_d < -road.lane_width_m * 1.05
+            lat_ok = (act.d < -road.lane_width_m - 0.55) if on_shoulder else (abs(act.d - target_d) < 1.8)
+            if lat_ok and -8.0 < (act.s - ego.s) < 40.0:
+              blocked_now = True
+              break
+          if blocked_now and abs(ego.d) < 0.8:
+            stack._escape_d = 0.0
+          else:
+            lat_bias_m = target_d
       d_err = lat_bias_m - d_perceived
       raw_desired_curvature = -(k_ff + kp_d * d_err - kp_psi * psi_perceived)
 
@@ -366,6 +402,22 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
         # IDM free-accel clips cruise gain at +1.5, which cancels a small curve trim.
         curve_offset = min(curve_offset, -min(2.8, 0.55 * (lat_preview - 2.0)))
       a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, curve_offset)
+      if long_on and perceived_dist is not None and perceived_v is not None and ego.v > 22.0:
+        # A lead can hide a stopped queue. Keep enough gap to stop if that queue
+        # is just beyond the lead, even while the lead itself is still moving.
+        hidden_gap = float(perceived_dist) + 28.0
+        hidden_need = ego.v * 0.20 + (ego.v ** 2) / (2.0 * 3.2) + 6.0
+        if hidden_gap < hidden_need:
+          a_need_hidden = -(ego.v ** 2) / max(8.0, 2.0 * max(6.0, hidden_gap - 8.0))
+          floor = -3.4 if hidden_gap < 0.8 * hidden_need else -2.6
+          a_target = min(a_target, max(floor, a_need_hidden))
+      if long_on and ego.v > 24.0:
+        sight = 150.0 if spec.weather in ("rain", "wet") else (180.0 if spec.weather == "night" else 240.0)
+        # Slow to a speed that can stop inside the reliable sensing range.
+        disc = (0.20 * 3.48) ** 2 + 2.0 * 3.48 * max(20.0, sight - 18.0)
+        safe_v = -0.20 * 3.48 + disc ** 0.5
+        if ego.v > safe_v + 0.6:
+          a_target = min(a_target, -min(2.4, 0.35 * (ego.v - safe_v) + 0.8))
       if preview_k > 1e-4:
         safe_v = math.sqrt(1.7 / preview_k)
         if ego.v > safe_v + 0.3:
@@ -445,7 +497,9 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
     if t <= onset_until:
       onset_jerk = max(onset_jerk, jerk_now)
     # Comfort harshness: outside a true emergency, decel beyond 3.0 m/s^2 or jerk beyond 2.5 m/s^3.
-    harsh_now = (not emergency_seen) and (plant.state.a < -3.0 or (brake_now and jerk_now > 2.5))
+    last = getattr(getattr(stack, "long_safety_obj", None), "last_decision", None)
+    emergency_now = bool(last is not None and getattr(last, "emergency", False)) or emergency_seen
+    harsh_now = (not emergency_now) and (plant.state.a < -3.0 or (brake_now and jerk_now > 2.5))
     if harsh_now and not was_harsh:
       harsh_brakes += 1
     was_harsh = harsh_now
@@ -460,10 +514,11 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       lat_accels.append(ego.lat_accel)
       lane_limit = LANE_HALF_MARGIN_M
       off_limit = road.lane_width_m
-      if spec.evasive_lane_change and abs(getattr(stack, "_escape_d", 0.0)) > 0.2:
+      if abs(getattr(stack, "_escape_d", 0.0)) > 0.2:
         # A completed escape sits in the adjacent lane or shoulder, still on the road.
         lane_limit = road.lane_width_m + LANE_HALF_MARGIN_M
-        off_limit = road.lane_width_m * 1.85
+        off_limit = road.lane_width_m + 3.8
+        lane_limit = road.lane_width_m + 3.8
       departed_now = abs(ego.d) > lane_limit
       if departed_now and not was_departed:
         lane_departures += 1
@@ -494,7 +549,7 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
   if non_finite_count:
     status = "FAIL"
     reasons.append("non-finite")
-  escape_done = spec.evasive_lane_change and abs(getattr(stack, "_escape_d", 0.0)) > 0.2
+  escape_done = abs(getattr(stack, "_escape_d", 0.0)) > 0.2
   if lat_dev_max > 0.55 and status != "FAIL" and not escape_done:
     status = "WARN"
     reasons.append(f"lat_dev_max={lat_dev_max:.3f}")

@@ -56,6 +56,8 @@ def scene_from_spec(item: dict) -> RealScene:
     agents[-1].reactive_override = bool(ag["reactive"]) if "reactive" in ag else None
     agents[-1].yield_delay_s = float(ag.get("yield_delay_s", 0.0))
     agents[-1].yield_decel = float(ag.get("yield_decel", 4.0))
+    if "reveal_s" in ag:
+      agents[-1].reveal_s = float(ag["reveal_s"])
   ego_t = _arr(item.get("ego_t", [0.0, float(item.get("duration_s", 8.0))]))
   ego_xy = _arr(item.get("ego_xy", item.get("centerline")), 2)
   return RealScene(
@@ -98,6 +100,7 @@ def spec_from_item(item: dict) -> RealRunSpec:
     use_video=False,
     evasive_lane_change=bool(item.get("evasive_lane_change", False)),
     wet=bool(item.get("wet", False)),
+    shoulder_available=bool(item.get("shoulder_available", False)),
     require_right_signal=bool(item.get("require_right_signal", False)),
     exit_s=item.get("exit_s"),
     yield_stop=bool(item.get("yield_stop", False)),

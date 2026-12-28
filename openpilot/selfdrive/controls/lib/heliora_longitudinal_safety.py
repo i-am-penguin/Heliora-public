@@ -324,14 +324,18 @@ def escalate_braking(v_ego: float,
   a_need = decel_to_hold_gap(v_ego, v_lead_signed if v_lead_signed < 0.0 else v_lead, gap)
   stock_sufficient = a_stock <= a_need + 0.15 and gap >= comfort_need and ttc >= 3.6
   hazard = closing or (crossing and gap < 45.0) or (cut_in and closing)
+  if stationary and closing and gap < comfort_need:
+    hazard = True
+    stock_sufficient = False
   if not hazard or stock_sufficient:
     return SafetyDecision(a_target=a_stock, fcw=False, emergency=False, lead=lead, reason="stock_profile")
 
   emergency = False
   fcw = False
   reason = "hazard_brake"
-  # True emergency only when comfort braking can no longer hold the gap.
-  if gap < need or ttc < 1.9 or (crossing and in_path and (gap < need or ttc < 2.4)):
+  # Hand off to full braking as soon as the remaining gap is inside the
+  # maximum-deceleration stopping distance. Waiting for TTC < 1.9 s is too late at 140 km/h.
+  if gap < need or ttc < 2.4 or (closing and gap < need + 12.0) or (crossing and in_path and (gap < need or ttc < 2.4)):
     a_out = min(a_stock, a_min)
     emergency = True
     fcw = True
@@ -487,7 +491,7 @@ class HelioraLongitudinalSafety:
     if self.enabled and lead is not None:
       closing_now = (v_ego - float(lead.v_lead)) > 0.4
       ttc_now = time_to_collision(float(lead.d_rel), v_ego, float(lead.v_lead))
-      if closing_now and self._lead_decel > 2.5 and lead.d_rel < 36.0 and ttc_now < 3.2:
+      if closing_now and self._lead_decel > 2.2 and lead.d_rel < 140.0 and ttc_now < 6.0:
         decision = SafetyDecision(
           a_target=min(float(decision.a_target), self.a_min),
           fcw=True, emergency=ttc_now < 2.2, lead=lead, reason="lead_hard_brake",
