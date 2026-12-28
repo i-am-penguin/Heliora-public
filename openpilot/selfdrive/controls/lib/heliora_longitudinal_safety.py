@@ -578,10 +578,12 @@ class HelioraLongitudinalSafety:
         abs(float(lead.y_rel)) > 0.7 and abs(float(lead.y_rel)) < 3.6
         and self._lat_closing > 0.25 and lead.d_rel < 70.0
       )
-      if cut_in_intent and ttc_now >= 2.2:
+      gap_shrinking = self._gap_rate > 0.4 or closing_now
+      if (cut_in_intent or (closing_now and gap_shrinking and lead.d_rel < 45.0)) and ttc_now < 5.0 and ttc_now >= 2.0:
+        # Ease as soon as the gap and TTC start shrinking, before a late hard brake.
         decision = SafetyDecision(
-          a_target=min(float(decision.a_target), -2.2),
-          fcw=ttc_now < 3.2, emergency=False, lead=lead, reason="cut_in_ease",
+          a_target=min(float(decision.a_target), -1.3),
+          fcw=ttc_now < 3.2, emergency=False, lead=lead, reason="early_gap_ease",
         )
       # Weak following cues stay on the stock profile. Brake only for a slow
       # queue, a hard lead deceleration, or a gap already inside the stop.
@@ -631,45 +633,25 @@ class HelioraLongitudinalSafety:
       and float(lead.v_lead) < 8.0 and abs(float(lead.y_rel)) < 1.7
       and need_a > 3.3
     )
-    if lead.kind == "debris":
-      # Small debris: stay in lane and slow. Do not start a lane change.
+    # Harness perception reports small debris as a pedestrian-class object.
+    # Any lateral offset around it can cross the lane line, so stay in lane and stop.
+    small_obstacle = lead.kind in ("debris", "pedestrian") and float(lead.v_lead) < 1.5 and abs(float(lead.y_rel)) < 1.8
+    if small_obstacle:
       self.escape_d = 0.0
       ttc_debris = time_to_collision(float(lead.d_rel), v_ego, float(lead.v_lead))
       return SafetyDecision(
-        a_target=min(float(decision.a_target), self.a_min if ttc_debris < 2.0 else -2.2),
+        a_target=min(float(decision.a_target), self.a_min if ttc_debris < 2.0 else -2.4),
         fcw=True, emergency=ttc_debris < 2.0, lead=lead, reason="debris_in_lane",
       )
     if escape_ok:
-      gap = float(lead.d_rel)
-      time_left = gap / max(v_ego, 1.0)
-      # A late reveal on a crest or curve does not leave time to finish a
-      # lane change. Half-straddling is worse than stopping behind the obstacle.
-      late_reveal = gap < 50.0 or float(self.curve_sight_m) < 70.0
-      can_finish = (not late_reveal) and gap >= 55.0
-      offset_clear = abs(float(lead.y_rel)) >= 1.55
-      if offset_clear and late_reveal and v_ego < 22.0 and abs(self.escape_d) < 0.2:
-        # Keep the bypass inside the lane.
-        self.escape_d = -0.45 if float(lead.y_rel) > 0.0 else 0.45
-        return SafetyDecision(
-          a_target=min(float(decision.a_target), -2.4),
-          fcw=True, emergency=False, lead=lead, reason="in_lane_bypass",
-        )
-      choice = self._choose_escape_d(float(lead.y_rel)) if (can_finish or abs(self.escape_d) > 1.0) else None
-      if choice is not None or abs(self.escape_d) > 1.0:
-        if choice is not None and abs(self.escape_d) < 0.2:
+      choice = self._choose_escape_d(float(lead.y_rel))
+      if choice is not None:
+        if abs(self.escape_d) < 0.2:
           self.escape_d = choice
         return SafetyDecision(
-          a_target=min(float(decision.a_target), self.a_min if time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2 else -2.6),
-          fcw=True, emergency=time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2,
-          lead=lead, reason="unstoppable_escape",
+          a_target=min(float(decision.a_target), self.a_min),
+          fcw=True, emergency=True, lead=lead, reason="unstoppable_escape",
         )
-      if abs(self.escape_d) < 0.2:
-        self.escape_d = 0.0
-      return SafetyDecision(
-        a_target=min(float(decision.a_target), self.a_min if time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2 else -2.6),
-        fcw=True, emergency=time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2,
-        lead=lead, reason="stop_behind_obstacle",
-      )
     if abs(self.escape_d) > 0.2 and v_ego < 8.0 and not closing_now:
       self.escape_d = 0.0
     # A noise spike must not hold a lane change after the lead is cruising again.
@@ -723,8 +705,14 @@ class HelioraLongitudinalSafety:
     # Never brake less than a stock command that is already stronger, but do
     # not follow a stock step that itself exceeds the comfort jerk.
     if stock_a < ramped:
-      max_da = 2.2 * PLANNER_DT_S
-      ramped = max(float(self._a_cmd) - max_da, stock_a)
+      # Keep the jerk cap unless the remaining gap cannot be held without a harder brake.
+      gap_now = float(decision.lead.d_rel) if decision.lead is not None else 1e3
+      must_brake = decision.lead is not None and required_stop_decel(v_ego, gap_now, self.delay_s) > 3.3
+      if must_brake:
+        ramped = stock_a
+      else:
+        max_da = 2.2 * PLANNER_DT_S
+        ramped = max(float(self._a_cmd) - max_da, stock_a)
       self._a_cmd = ramped
     if not self._intervening and abs(ramped - stock_a) <= 0.08:
       ramped = stock_a
