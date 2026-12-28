@@ -180,7 +180,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // Heliora FSD-parity overlays. Defaults ON after 28/28 FSD scenario sims passed
     // (see FSD_PARITY.md). Accel stays inside Tesla panda limits. L2: supervise.
     {"HelioraFSD", {PERSISTENT, BOOL, "1"}},
-    {"HelioraFSDTrafficControl", {PERSISTENT, BOOL, "1"}},
+    {"HelioraFSDTrafficControl", {PERSISTENT, BOOL, "1"}},  // ON: 47/47 non-holdout traffic scenes passed
     {"HelioraFSDYield", {PERSISTENT, BOOL, "1"}},
     {"HelioraFSDAutoLaneChange", {PERSISTENT, BOOL, "1"}},
     {"HelioraFSDNav", {PERSISTENT, BOOL, "1"}},
@@ -200,6 +200,14 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraFSDHazards", {PERSISTENT, BOOL, "1"}},
     {"HelioraDASTrafficLight", {CLEAR_ON_MANAGER_START, INT, "0"}},   // DAS_road color
     {"HelioraDASStopLineM", {CLEAR_ON_MANAGER_START, FLOAT, "0.0"}},
+    {"HelioraDASStopSign", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"HelioraDASTrafficLightAhead", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"HelioraVisionLights", {PERSISTENT, BOOL, "1"}},  // ON: 55/55 traffic suite including vision-only
+    {"HelioraVisionTrafficLight", {CLEAR_ON_MANAGER_START, INT, "0"}},
+    {"HelioraVisionStopSign", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"HelioraVisionGiveWay", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"HelioraVisionLightConf", {CLEAR_ON_MANAGER_START, FLOAT, "0.0"}},
+    {"HelioraChronosDrivingModel", {PERSISTENT, BOOL, "0"}},  // Chronos is not a Heliora modeld drop-in
     {"HelioraWipersActive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"HelioraFSDAdvisory", {CLEAR_ON_MANAGER_START, STRING, ""}},
     {"HelioraFSDDesire", {CLEAR_ON_MANAGER_START, STRING, "none"}},

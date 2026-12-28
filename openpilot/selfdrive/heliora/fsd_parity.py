@@ -40,10 +40,20 @@ STOP_LINE_INVALID_M = 127.0
 STOP_LINE_HOLD_M = 3.5
 CREEP_SPEED_MS = 1.2
 CREEP_START_M = 12.0
-COMFORT_BRAKE = 2.4
+COMFORT_BRAKE = 2.2
 HARD_BRAKE = 3.2
-YELLOW_GO_TTC_S = 1.6
+YELLOW_COMFORT_BRAKE = 2.6
+YELLOW_GO_TTC_S = 1.1
 LEAD_STOP_GAP_M = 6.0
+PLANNER_DT_S = 0.05
+COMFORT_JERK = 2.2
+RELEASE_JERK = 1.8
+EMERGENCY_JERK = 3.4
+TRAFFIC_MIN_BRAKE = 1.55
+LIGHT_HOLD_S = 1.4
+STOP_SIGN_DWELL_S = 0.65
+TRAFFIC_DETECT_M = 95.0
+JUNCTION_SLOW_M = 120.0
 PED_CORRIDOR_M = 4.0
 NARROW_ROAD_EDGE_M = 2.4
 DOUBLE_PARK_OFFSET_M = 0.35
@@ -87,11 +97,45 @@ def stopping_accel(v_ego: float, distance_m: float, stop_gap_m: float = STOP_LIN
     return 0.0
   remain = distance_m - stop_gap_m
   if remain <= 0.15:
-    return TESLA_ACCEL_MIN if v_ego > 0.3 else 0.0
+    # Already at the hold point: settle, do not slam the Tesla floor.
+    if v_ego > 1.4:
+      return clip_accel(-min(HARD_BRAKE, max(comfort, v_ego * 1.6)), TESLA_ACCEL_MIN, 0.0)
+    return -0.9 if v_ego > 0.25 else 0.0
   a = -(v_ego * v_ego) / (2.0 * remain)
+  # Prefer a comfort stop. Only ask for more brake when the remaining gap needs it.
   if a < -comfort:
     a = max(a, TESLA_ACCEL_MIN)
   return clip_accel(a, TESLA_ACCEL_MIN, 0.0)
+
+
+def required_stop_decel(v_ego: float, distance_m: float, stop_gap_m: float = STOP_LINE_HOLD_M) -> float:
+  remain = distance_m - stop_gap_m
+  if remain <= 0.2:
+    return 99.0 if v_ego > 0.4 else 0.0
+  return (v_ego * v_ego) / (2.0 * remain)
+
+
+def yellow_should_stop(v_ego: float, stop_m: float) -> bool:
+  """Conservative yellow: stop whenever a comfort-to-firm stop still fits."""
+  if not math.isfinite(stop_m):
+    return True
+  a_req = required_stop_decel(v_ego, stop_m)
+  if a_req <= YELLOW_COMFORT_BRAKE:
+    return True
+  ttc = stop_m / max(v_ego, 0.1)
+  # Proceed only when already committed and a stop would be harsh.
+  if a_req > HARD_BRAKE and ttc < YELLOW_GO_TTC_S and stop_m < 9.0 and v_ego > 7.0:
+    return False
+  return True
+
+
+def jerk_limit(a_cmd: float, a_prev: float, dt: float, jerk: float) -> float:
+  if not math.isfinite(a_cmd):
+    return a_cmd
+  if not math.isfinite(a_prev):
+    a_prev = 0.0
+  step = max(0.05, jerk) * max(dt, 1e-3)
+  return float(min(a_prev + step, max(a_prev - step, a_cmd)))
 
 
 def decode_traffic_light(raw: Any) -> int:
@@ -291,6 +335,12 @@ class FSDPlanner:
   _green_chime_armed: bool = False
   _mrm_latched: bool = False
   _prev_proposal: str = "none"
+  _a_prev: float = 0.0
+  _held_light: int = TL_NONE
+  _light_age_s: float = 0.0
+  _held_stop_m: float = float("inf")
+  _stop_dwell_s: float = 0.0
+  _stop_sign_done: bool = False
 
   def reset(self) -> None:
     self._prev_light = TL_NONE
@@ -298,6 +348,12 @@ class FSDPlanner:
     self._green_chime_armed = False
     self._mrm_latched = False
     self._prev_proposal = "none"
+    self._a_prev = 0.0
+    self._held_light = TL_NONE
+    self._light_age_s = 0.0
+    self._held_stop_m = float("inf")
+    self._stop_dwell_s = 0.0
+    self._stop_sign_done = False
 
   def update(self, inp: FSDInputs) -> FSDOutputs:
     out = FSDOutputs()
@@ -346,33 +402,67 @@ class FSDPlanner:
     light = decode_traffic_light(inp.traffic_light)
     stop_m = decode_stop_line_m(inp.stop_line_m) if math.isfinite(inp.stop_line_m) else float("inf")
 
+    # Hold the last Tesla DAS light / stop line across brief occlusions.
+    if light != TL_NONE:
+      self._held_light = light
+      self._light_age_s = 0.0
+    elif self._held_light in (TL_RED, TL_YELLOW, TL_GREEN) and self._light_age_s < LIGHT_HOLD_S:
+      light = self._held_light
+      self._light_age_s += PLANNER_DT_S
+    else:
+      self._light_age_s += PLANNER_DT_S
+      if self._light_age_s >= LIGHT_HOLD_S:
+        self._held_light = TL_NONE
+    if math.isfinite(stop_m):
+      self._held_stop_m = stop_m
+    elif math.isfinite(self._held_stop_m) and self._held_stop:
+      self._held_stop_m = max(0.0, self._held_stop_m - v * PLANNER_DT_S)
+      stop_m = self._held_stop_m
+
     green_chime = False
     if self.enable_traffic:
-      if light in (TL_RED, TL_YELLOW) and math.isfinite(stop_m) and stop_m < 90.0:
-        # Yellow: stop if we can comfortably; otherwise proceed.
-        yellow_go = False
-        if light == TL_YELLOW and v > 1.0:
-          ttc = stop_m / max(v, 0.1)
-          yellow_go = ttc < YELLOW_GO_TTC_S and stop_m < 12.0
-        if not yellow_go:
-          a_stop = stopping_accel(v, stop_m)
-          a_candidates.append((a_stop, "traffic_light_stop"))
-          self._held_stop = True
-          self._green_chime_armed = True
-          if stop_m > STOP_LINE_HOLD_M + 1.0 and v < CREEP_SPEED_MS + 0.4 and v > 0.15:
-            out.creep = True
-            a_candidates.append((clip_accel(0.4, 0.0, 0.6), "traffic_creep"))
-          if v < 0.35 and stop_m <= STOP_LINE_HOLD_M + 2.0:
+      must_stop_light = False
+      if light == TL_RED and math.isfinite(stop_m) and stop_m < TRAFFIC_DETECT_M:
+        must_stop_light = True
+      elif light == TL_YELLOW and math.isfinite(stop_m) and stop_m < TRAFFIC_DETECT_M:
+        must_stop_light = yellow_should_stop(v, stop_m)
+      if must_stop_light:
+        a_stop = stopping_accel(v, stop_m, comfort=COMFORT_BRAKE)
+        if v > 2.0 and stop_m < TRAFFIC_DETECT_M:
+          a_stop = min(a_stop, -TRAFFIC_MIN_BRAKE)
+        elif v > 0.25 and stop_m < 32.0:
+          a_stop = min(a_stop, -1.05)
+        a_candidates.append((a_stop, "traffic_light_stop"))
+        self._held_stop = True
+        self._green_chime_armed = True
+        if STOP_LINE_HOLD_M + 2.0 < stop_m < CREEP_START_M and v < CREEP_SPEED_MS + 0.4 and v > 0.15:
+          out.creep = True
+          a_candidates.append((clip_accel(0.35, 0.0, 0.5), "traffic_creep"))
+        if stop_m <= STOP_LINE_HOLD_M + 2.5:
+          out.creep = False
+          a_candidates.append((0.0 if v < 0.25 else -1.1, "traffic_light_stop"))
+          if v < 0.45:
             out.should_stop = True
+        out.advisory = out.advisory or ("Yellow light: stopping" if light == TL_YELLOW else "Red light")
+      elif light == TL_GREEN:
+        self._held_stop = False
+        self._held_stop_m = float("inf")
       if light == TL_GREEN and self._green_chime_armed and (inp.standstill or v < 1.0):
         green_chime = True
         self._green_chime_armed = False
         self._held_stop = False
       if light == TL_NONE and self._prev_light == TL_GREEN:
         self._held_stop = False
-      # Model e2e stop (intersections / implicit stop lines)
-      if inp.model_should_stop and v < 8.0:
-        a_candidates.append((min(inp.model_desired_accel, stopping_accel(v, max(stop_m if math.isfinite(stop_m) else 8.0, 4.0))), "model_should_stop"))
+      # Experimental-mode e2e already slows for lights / stop signs via shouldStop.
+      # Use it as a backup when DAS is late, occluded, or silent.
+      if inp.model_should_stop and light != TL_GREEN:
+        dist = stop_m if math.isfinite(stop_m) else max(10.0, v * 2.2)
+        a_e2e = stopping_accel(v, dist, comfort=COMFORT_BRAKE)
+        if v > 2.0:
+          a_e2e = min(a_e2e, -TRAFFIC_MIN_BRAKE)
+        if math.isfinite(inp.model_desired_accel) and inp.model_desired_accel < -0.05:
+          a_e2e = min(a_e2e, float(inp.model_desired_accel))
+        a_candidates.append((a_e2e, "model_should_stop"))
         if v < 0.4:
           out.should_stop = True
     out.green_chime = green_chime
@@ -380,12 +470,29 @@ class FSDPlanner:
 
     # --- Stop / yield signs ---
     if self.enable_yield:
-      if inp.stop_sign:
+      if inp.stop_sign and not self._stop_sign_done:
         dist = stop_m if math.isfinite(stop_m) else 18.0
-        a_candidates.append((stopping_accel(v, dist), "stop_sign"))
-        if v < 0.4:
+        a_ss = stopping_accel(v, dist)
+        if v > 2.0:
+          a_ss = min(a_ss, -TRAFFIC_MIN_BRAKE)
+        elif v > 0.25 and dist < 32.0:
+          a_ss = min(a_ss, -1.05)
+        a_candidates.append((a_ss, "stop_sign"))
+        if dist <= STOP_LINE_HOLD_M + 3.0:
+          a_candidates.append((0.0 if v < 0.25 else -1.1, "stop_sign"))
+        if v < 0.45 and dist <= STOP_LINE_HOLD_M + 3.0:
+          self._stop_dwell_s += PLANNER_DT_S
           out.should_stop = True
           self._held_stop = True
+          if self._stop_dwell_s >= STOP_SIGN_DWELL_S and not (inp.lead_present and inp.lead_d_rel < 8.0):
+            self._stop_sign_done = True
+            out.should_stop = False
+        out.advisory = out.advisory or "Stop sign"
+      elif not inp.stop_sign:
+        self._stop_dwell_s = 0.0
+        self._stop_sign_done = False
+      if inp.stop_sign and self._stop_sign_done:
+        pass
       elif inp.give_way or (inp.roundabout and inp.roundabout_left_occupied):
         dist = stop_m if math.isfinite(stop_m) else (12.0 if inp.roundabout else 16.0)
         # Yield: slow, stop only if conflict remains close
@@ -519,6 +626,19 @@ class FSDPlanner:
       if nav_desire in ("turnRight", "laneChangeRight", "keepRight") and inp.nav_maneuver_m < 180.0:
         if inp.lane_to_right and not inp.right_blindspot and self.enable_auto_lc and not inp.no_lane_change_zone:
           out.proposed_lane_change = "right"
+      turning = nav_desire in ("turnLeft", "turnRight") or inp.nav_maneuver_type in (
+        "turn", "roundabout", "fork", "off ramp", "exit roundabout",
+      )
+      if turning and inp.nav_maneuver_m < JUNCTION_SLOW_M:
+        # Ease down well before the junction so the turn itself stays gentle.
+        cap_kph = 40.0 if inp.nav_maneuver_m > 50.0 else 28.0
+        if inp.unprotected_turn or inp.u_turn:
+          cap_kph = min(cap_kph, 22.0 if inp.nav_maneuver_m > 35.0 else 14.0)
+        out.v_cap_ms = min(out.v_cap_ms, cap_kph * KPH_TO_MS)
+        if v > cap_kph * KPH_TO_MS + 0.4:
+          a_junc = stopping_accel(v, max(inp.nav_maneuver_m, 8.0), stop_gap_m=4.0, comfort=1.6)
+          a_candidates.append((max(a_junc, -1.45), "junction_slow"))
+        out.advisory = out.advisory or "Junction ahead"
       if inp.nav_maneuver_type in ("turn", "roundabout", "fork", "off ramp", "exit roundabout") and inp.nav_maneuver_m < 80.0:
         out.v_cap_ms = min(out.v_cap_ms, 30.0 * KPH_TO_MS)
       if inp.unprotected_turn and inp.nav_maneuver_m < 40.0:
@@ -538,7 +658,10 @@ class FSDPlanner:
         if inp.das_fcw:
           conflict = True
         if conflict:
-          a_candidates.append((stopping_accel(v, conflict_d, stop_gap_m=6.0), "unprotected_yield"))
+          a_uy = stopping_accel(v, conflict_d, stop_gap_m=6.0)
+          if v > 0.3:
+            a_uy = min(a_uy, -1.05)
+          a_candidates.append((a_uy, "unprotected_yield"))
         else:
           out.v_cap_ms = min(out.v_cap_ms, 15.0 * KPH_TO_MS)
           out.creep = True
@@ -635,7 +758,23 @@ class FSDPlanner:
     if math.isfinite(out.a_target) and out.a_target > out.accel_max:
       out.a_target = out.accel_max
     if math.isfinite(out.a_target):
-      out.a_target = clip_accel(out.a_target)
+      trafficish = any(r in out.reasons for r in (
+        "traffic_light_stop", "stop_sign", "junction_slow", "model_should_stop",
+        "unprotected_yield", "traffic_creep", "yield",
+      ))
+      emergency = bool(inp.das_fcw or inp.pedestrian_in_path or "vru_stop" in out.reasons)
+      if trafficish or emergency:
+        # Closing the last metres of a stop needs a firmer ramp than the cruise jerk.
+        closing = v < 3.0 and out.a_target < -0.4
+        jerk = EMERGENCY_JERK if emergency or closing else (RELEASE_JERK if out.a_target > self._a_prev else COMFORT_JERK)
+        out.a_target = clip_accel(jerk_limit(out.a_target, self._a_prev, PLANNER_DT_S, jerk))
+      self._a_prev = out.a_target if math.isfinite(out.a_target) else self._a_prev
+    else:
+      # Release the last overlay brake smoothly so green lights do not step-launch.
+      if self._a_prev < -0.05:
+        self._a_prev = min(0.0, self._a_prev + RELEASE_JERK * PLANNER_DT_S)
+      else:
+        self._a_prev = 0.0
     return out
 
 

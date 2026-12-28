@@ -13,6 +13,7 @@ from openpilot.selfdrive.heliora.fsd_parity import (
   TL_NONE,
   desire_to_nav,
 )
+from openpilot.selfdrive.heliora.light_vision import fuse_traffic_sources
 from openpilot.selfdrive.heliora.mapfusion.fusion import MapFusionEngine
 from openpilot.selfdrive.heliora.mapfusion.providers import (
   GoogleProvider,
@@ -66,6 +67,7 @@ class FSDRuntime:
     self.last_outputs = FSDOutputs()
     self.enabled = False
     self.map_fusion_enabled = False
+    self._vision_stop_m = float("inf")
     self._fusion = None
     self._fleet = None
     self._fused = None
@@ -173,9 +175,13 @@ class FSDRuntime:
 
     p = self.params
     if p is not None:
-      inp.traffic_light = _pint(p, "HelioraDASTrafficLight", TL_NONE)
+      can_light = _pint(p, "HelioraDASTrafficLight", TL_NONE)
       sl = _pfloat(p, "HelioraDASStopLineM", 0.0)
       inp.stop_line_m = sl if sl > 0.0 else float("inf")
+      vision_on = _pbool(p, "HelioraVisionLights", False)
+      vision_light = _pint(p, "HelioraVisionTrafficLight", TL_NONE) if vision_on else TL_NONE
+      vision_stop = _pbool(p, "HelioraVisionStopSign", False) if vision_on else False
+      vision_give = _pbool(p, "HelioraVisionGiveWay", False) if vision_on else False
       inp.wipers_active = _pbool(p, "HelioraWipersActive", False)
       inp.posted_limit_kph = float(_pint(p, "HelioraUAEFusedLimitKph", 0) or _pint(p, "HelioraUAESpeedLimitKph", 0))
       inp.school_zone = _pbool(p, "HelioraUAESchoolZoneControl", False) and _pint(p, "HelioraUAEFusedLimitKph", 0) in (0, 30, 40)
@@ -185,8 +191,28 @@ class FSDRuntime:
         sign = (raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw or "")).lower()
       except Exception:
         sign = ""
-      inp.stop_sign = "stop" in sign
-      inp.give_way = "give way" in sign or "yield" in sign
+      can_stop = ("stop" in sign) or _pbool(p, "HelioraDASStopSign", False)
+      can_give = "give way" in sign or "yield" in sign
+      if can_light == TL_NONE and _pbool(p, "HelioraDASTrafficLightAhead", False):
+        # DAS_status2 named a traffic-light stop line before DAS_road color settled.
+        can_light = TL_RED
+      fused_light, fused_stop, fused_give = fuse_traffic_sources(
+        can_light, vision_light, can_stop, vision_stop, can_give, vision_give,
+      )
+      inp.traffic_light = fused_light
+      inp.stop_sign = fused_stop
+      inp.give_way = fused_give
+      # Vision-only lights have no DAS stop-line. Latch a conservative urban gap
+      # and count it down with speed so the jerk-limited stop can finish.
+      vision_needs_stop = vision_on and (vision_light in (1, 3) or vision_stop)
+      if sl <= 0.0 and vision_needs_stop:
+        if not math.isfinite(self._vision_stop_m):
+          self._vision_stop_m = 45.0
+        else:
+          self._vision_stop_m = max(0.5, self._vision_stop_m - max(0.0, inp.v_ego) * 0.05)
+        inp.stop_line_m = self._vision_stop_m
+      elif not vision_needs_stop:
+        self._vision_stop_m = float("inf")
       inp.school_bus = "school bus" in sign
       inp.fog = "fog" in sign
       inp.emergency_vehicle = "emergency" in sign
