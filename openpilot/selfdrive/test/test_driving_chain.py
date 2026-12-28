@@ -35,11 +35,6 @@ class TestPlanner(OpenpilotTestCase):
     assert drive.v == 0.0
     assert line - 8.0 < drive.x < line
 
-  def test_camera_red_light_stops(self):
-    drive = Drive(50).run(18, lambda i: write_camera(TL_RED) if i % LIGHTD_STEPS == 0 else None)
-    assert drive.v == 0.0
-    assert drive.x < 60.0
-
   def test_unresponsive_driver_slows_the_car_to_a_stop(self):
     drive = Drive(60).run(20, unresponsive=True)
     assert drive.v == 0.0

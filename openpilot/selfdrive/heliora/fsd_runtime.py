@@ -6,16 +6,17 @@ import math
 import threading
 import time
 
+from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.heliora.fsd_parity import (
   FSDInputs,
   FSDOutputs,
   FSDPlanner,
   KPH_TO_MS,
+  PLANNER_DT_S,
   TL_NONE,
   TL_RED,
   desire_to_nav,
 )
-from openpilot.selfdrive.heliora.light_vision import fuse_traffic_sources
 from openpilot.selfdrive.heliora.mapfusion.fusion import MapFusionEngine, advance
 from openpilot.selfdrive.heliora.mapfusion.providers import (
   GoogleProvider,
@@ -29,6 +30,8 @@ from openpilot.selfdrive.heliora.mapfusion.providers import (
 )
 from openpilot.selfdrive.heliora.nav_lane_change import Lane, adjacent_lane_ok
 from openpilot.selfdrive.heliora.offline_nav import shared_router
+from openpilot.selfdrive.heliora.stop_evidence import StopLineFreeze
+from openpilot.selfdrive.heliora.sunnypilot.green_light import GreenLightAlert
 from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
 from openpilot.selfdrive.heliora.uae_roundabout import RoundaboutMonitor, actors_from_tracks
 from openpilot.selfdrive.heliora.uae_rules import UAE_TZ, active_school_limit_kph, resolve_emirate
@@ -89,7 +92,8 @@ class FSDRuntime:
     self.last_outputs = FSDOutputs()
     self.enabled = False
     self.map_fusion_enabled = False
-    self._vision_stop_m = float("inf")
+    self._das_freeze = StopLineFreeze()
+    self._green_light = GreenLightAlert()
     self._fusion = None
     self._fleet = None
     self._fused = None
@@ -222,10 +226,6 @@ class FSDRuntime:
       can_light = _pint(p, "HelioraDASTrafficLight", TL_NONE)
       sl = _pfloat(p, "HelioraDASStopLineM", 0.0)
       inp.stop_line_m = sl if sl > 0.0 else float("inf")
-      vision_on = _pbool(p, "HelioraVisionLights", False)
-      vision_light = _pint(p, "HelioraVisionTrafficLight", TL_NONE) if vision_on else TL_NONE
-      vision_stop = _pbool(p, "HelioraVisionStopSign", False) if vision_on else False
-      vision_give = _pbool(p, "HelioraVisionGiveWay", False) if vision_on else False
       inp.wipers_active = _pbool(p, "HelioraWipersActive", False)
       inp.posted_limit_kph = float(_pint(p, "HelioraUAEFusedLimitKph", 0) or _pint(p, "HelioraUAESpeedLimitKph", 0))
       fused_kph = _pint(p, "HelioraUAEFusedLimitKph", 0)
@@ -237,28 +237,18 @@ class FSDRuntime:
         sign = (raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw or "")).lower()
       except Exception:
         sign = ""
-      can_stop = ("stop" in sign) or _pbool(p, "HelioraDASStopSign", False)
-      can_give = "give way" in sign or "yield" in sign
+      das_stop = _pbool(p, "HelioraDASStopSign", False)
+      if self._das_freeze.update(PLANNER_DT_S, inp.v_ego, inp.stop_line_m):
+        # The distance no longer follows the car, so DAS_road has stopped arriving.
+        can_light, das_stop, inp.stop_line_m = TL_NONE, False, float("inf")
       if can_light == TL_NONE and _pbool(p, "HelioraDASTrafficLightAhead", False):
         # DAS_status2 named a traffic-light stop line before DAS_road color settled.
         can_light = TL_RED
-      fused_light, fused_stop, fused_give = fuse_traffic_sources(
-        can_light, vision_light, can_stop, vision_stop, can_give, vision_give,
-      )
-      inp.traffic_light = fused_light
-      inp.stop_sign = fused_stop
-      inp.give_way = fused_give
-      # Vision-only lights have no DAS stop-line. Latch a conservative urban gap
-      # and count it down with speed so the jerk-limited stop can finish.
-      vision_needs_stop = vision_on and (vision_light in (1, 3) or vision_stop)
-      if sl <= 0.0 and vision_needs_stop:
-        if not math.isfinite(self._vision_stop_m):
-          self._vision_stop_m = 45.0
-        else:
-          self._vision_stop_m = max(0.5, self._vision_stop_m - max(0.0, inp.v_ego) * 0.05)
-        inp.stop_line_m = self._vision_stop_m
-      elif not vision_needs_stop:
-        self._vision_stop_m = float("inf")
+      # As in sunnypilot, the driving model stops for lights and signs that only the camera sees. It is already
+      # part of the stock plan. lightd reads red at green lights and on empty roads, so nothing here uses it.
+      inp.traffic_light = can_light
+      inp.stop_sign = "stop" in sign or das_stop
+      inp.give_way = "give way" in sign or "yield" in sign
       inp.school_bus = "school bus" in sign
       inp.fog = "fog" in sign
       inp.emergency_vehicle = "emergency" in sign
@@ -495,6 +485,14 @@ class FSDRuntime:
       self.last_outputs = FSDOutputs()
       return self.last_outputs
     self.last_outputs = self.planner.update(self.build_inputs(sm))
+    try:
+      if self._green_light.update(sm) and self.planner.enable_traffic:
+        self.last_outputs.green_chime = True
+        self.planner._green_chime_armed = False  # one chime, whether Tesla or the driving model sees the green first
+      elif self.last_outputs.green_chime:
+        self._green_light.consumed = True
+    except Exception:
+      cloudlog.exception("Heliora green light alert failed")
     if self.params is not None:
       try:
         # Clear it as well, or the last message stays on screen for the rest of the drive.
