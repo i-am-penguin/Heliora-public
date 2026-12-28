@@ -51,6 +51,7 @@ RELEASE_JERK = 1.8
 EMERGENCY_JERK = 3.4
 TRAFFIC_MIN_BRAKE = 1.55
 LIGHT_HOLD_S = 1.4
+CAMERA_STOP_BRAKE = 2.6  # a light or sign that only the camera sees
 STOP_SIGN_DWELL_S = 0.65
 TRAFFIC_DETECT_M = 95.0
 JUNCTION_SLOW_M = 120.0
@@ -221,6 +222,7 @@ class FSDInputs:
   right_blindspot: bool = False
   traffic_light: int = TL_NONE
   stop_line_m: float = float("inf")
+  stop_from_camera: bool = False  # neither Tesla nor the driving model backs up the camera
   lead_present: bool = False
   lead_d_rel: float = float("inf")
   lead_v: float = 0.0
@@ -337,6 +339,7 @@ class FSDPlanner:
   _prev_proposal: str = "none"
   _a_prev: float = 0.0
   _held_light: int = TL_NONE
+  _held_from_camera: bool = False
   _light_age_s: float = 0.0
   _held_stop_m: float = float("inf")
   _stop_dwell_s: float = 0.0
@@ -405,6 +408,7 @@ class FSDPlanner:
     # Hold the last Tesla DAS light / stop line across brief occlusions.
     if light != TL_NONE:
       self._held_light = light
+      self._held_from_camera = inp.stop_from_camera
       self._light_age_s = 0.0
     elif self._held_light in (TL_RED, TL_YELLOW, TL_GREEN) and self._light_age_s < LIGHT_HOLD_S:
       light = self._held_light
@@ -432,6 +436,8 @@ class FSDPlanner:
           a_stop = min(a_stop, -TRAFFIC_MIN_BRAKE)
         elif v > 0.25 and stop_m < 32.0:
           a_stop = min(a_stop, -1.05)
+        if self._held_from_camera:
+          a_stop = max(a_stop, -CAMERA_STOP_BRAKE)
         a_candidates.append((a_stop, "traffic_light_stop"))
         self._held_stop = True
         self._green_chime_armed = True
@@ -477,6 +483,8 @@ class FSDPlanner:
           a_ss = min(a_ss, -TRAFFIC_MIN_BRAKE)
         elif v > 0.25 and dist < 32.0:
           a_ss = min(a_ss, -1.05)
+        if inp.stop_from_camera:
+          a_ss = max(a_ss, -CAMERA_STOP_BRAKE)
         a_candidates.append((a_ss, "stop_sign"))
         if dist <= STOP_LINE_HOLD_M + 3.0:
           a_candidates.append((0.0 if v < 0.25 else -1.1, "stop_sign"))

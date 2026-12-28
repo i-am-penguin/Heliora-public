@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 import threading
 import time
 
@@ -10,7 +11,10 @@ from openpilot.selfdrive.heliora.fsd_parity import (
   FSDOutputs,
   FSDPlanner,
   KPH_TO_MS,
+  PLANNER_DT_S,
   TL_NONE,
+  TL_RED,
+  TL_YELLOW,
   desire_to_nav,
 )
 from openpilot.selfdrive.heliora.light_vision import fuse_traffic_sources
@@ -26,6 +30,7 @@ from openpilot.selfdrive.heliora.mapfusion.providers import (
   parse_waze_deeplink,
 )
 from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
+from openpilot.selfdrive.heliora.stop_evidence import CameraReadings, CameraStopLine, StopLineFreeze, model_stop_m
 from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
 
 
@@ -67,7 +72,9 @@ class FSDRuntime:
     self.last_outputs = FSDOutputs()
     self.enabled = False
     self.map_fusion_enabled = False
-    self._vision_stop_m = float("inf")
+    self._camera_reads = CameraReadings()
+    self._camera_stop = CameraStopLine()
+    self._das_freeze = StopLineFreeze()
     self._fusion = None
     self._fleet = None
     self._fused = None
@@ -112,6 +119,15 @@ class FSDRuntime:
         HereProvider(p),
         TomTomProvider(p),
       ])
+
+  def _camera_stamp(self) -> int | None:
+    # Params carry no time. lightd writes this one last in every cycle, even if nothing changed.
+    try:
+      return os.stat(self.params.get_param_path("HelioraVisionLightConf")).st_mtime_ns
+    except FileNotFoundError:
+      return 0
+    except (AttributeError, OSError):
+      return None
 
   def _gps(self, sm) -> tuple[float, float] | None:
     for key in ("gpsLocation", "gpsLocationExternal"):
@@ -182,6 +198,11 @@ class FSDRuntime:
       vision_light = _pint(p, "HelioraVisionTrafficLight", TL_NONE) if vision_on else TL_NONE
       vision_stop = _pbool(p, "HelioraVisionStopSign", False) if vision_on else False
       vision_give = _pbool(p, "HelioraVisionGiveWay", False) if vision_on else False
+      if vision_on:
+        vision_light, vision_stop, vision_give = self._camera_reads.update(
+          PLANNER_DT_S, self._camera_stamp(), vision_light, vision_stop, vision_give)
+      else:
+        self._camera_reads.reset()
       inp.wipers_active = _pbool(p, "HelioraWipersActive", False)
       inp.posted_limit_kph = float(_pint(p, "HelioraUAEFusedLimitKph", 0) or _pint(p, "HelioraUAESpeedLimitKph", 0))
       inp.school_zone = _pbool(p, "HelioraUAESchoolZoneControl", False) and _pint(p, "HelioraUAEFusedLimitKph", 0) in (0, 30, 40)
@@ -191,7 +212,11 @@ class FSDRuntime:
         sign = (raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw or "")).lower()
       except Exception:
         sign = ""
-      can_stop = ("stop" in sign) or _pbool(p, "HelioraDASStopSign", False)
+      das_stop = _pbool(p, "HelioraDASStopSign", False)
+      if self._das_freeze.update(PLANNER_DT_S, inp.v_ego, inp.stop_line_m):
+        # The distance no longer follows the car, so DAS_road has stopped arriving.
+        can_light, das_stop, inp.stop_line_m = TL_NONE, False, float("inf")
+      can_stop = ("stop" in sign) or das_stop
       can_give = "give way" in sign or "yield" in sign
       if can_light == TL_NONE and _pbool(p, "HelioraDASTrafficLightAhead", False):
         # DAS_status2 named a traffic-light stop line before DAS_road color settled.
@@ -202,17 +227,14 @@ class FSDRuntime:
       inp.traffic_light = fused_light
       inp.stop_sign = fused_stop
       inp.give_way = fused_give
-      # Vision-only lights have no DAS stop-line. Latch a conservative urban gap
-      # and count it down with speed so the jerk-limited stop can finish.
-      vision_needs_stop = vision_on and (vision_light in (1, 3) or vision_stop)
-      if sl <= 0.0 and vision_needs_stop:
-        if not math.isfinite(self._vision_stop_m):
-          self._vision_stop_m = 45.0
-        else:
-          self._vision_stop_m = max(0.5, self._vision_stop_m - max(0.0, inp.v_ego) * 0.05)
-        inp.stop_line_m = self._vision_stop_m
-      elif not vision_needs_stop:
-        self._vision_stop_m = float("inf")
+      # The camera gives no distance. Without a DAS stop line, stop where the driving model plans to,
+      # or else within a comfortable stopping distance.
+      vision_needs_stop = vision_light in (TL_RED, TL_YELLOW) or vision_stop
+      model_m = model_stop_m(sm["modelV2"])
+      camera_m = self._camera_stop.update(PLANNER_DT_S, vision_needs_stop, inp.v_ego, model_m)
+      if vision_needs_stop and not math.isfinite(inp.stop_line_m):
+        inp.stop_line_m = camera_m
+        inp.stop_from_camera = can_light not in (TL_RED, TL_YELLOW) and not can_stop and not math.isfinite(model_m)
       inp.school_bus = "school bus" in sign
       inp.fog = "fog" in sign
       inp.emergency_vehicle = "emergency" in sign
