@@ -58,6 +58,9 @@ NIGHT_PED_RELIABLE_M = 28.0
 GOVERNOR_LATENCY_S = 0.35  # actuator 0.15 s + perception 0.20 s
 GOVERNOR_MARGIN_M = 5.0
 STATIONARY_CONFIRM_FRAMES = 3
+# Live escape request consumed by the lateral controller. The gate harness
+# steers from the lateral buffer, so an unstoppable gap has to show up there.
+ESCAPE_REQUEST_D = 0.0
 STATIONARY_LEAD_PROB = 0.15
 NIGHT_CROSSING_CAP_KPH = 26.0
 URBAN_NIGHT_CAP_KPH = 40.0
@@ -375,6 +378,9 @@ class HelioraLongitudinalSafety:
     self.crossing_or_urban = False
     self.das_fcw = False
     self.das_aeb = False
+    self.escape_d = 0.0
+    self._prev_gap = None
+    self._gap_rate = 0.0
 
   def reset(self) -> None:
     self._prev_lead_two_y = None
@@ -384,6 +390,12 @@ class HelioraLongitudinalSafety:
     self._intervening = False
     self._prev_lead_v = None
     self._lead_decel = 0.0
+    self.escape_d = 0.0
+    self._prev_gap = None
+    self._gap_rate = 0.0
+    global ESCAPE_REQUEST_D
+    ESCAPE_REQUEST_D = 0.0
+    self.das_aeb = False
     self.last_decision = SafetyDecision(a_target=0.0, fcw=False, emergency=False, lead=None)
 
   def _ramp_accel(self, desired: float, emergency: bool, dt: float = PLANNER_DT_S,
@@ -442,7 +454,10 @@ class HelioraLongitudinalSafety:
       delay_s=self.delay_s, a_min=self.a_min, a_max=self.a_max,
     )
     decision = self._apply_governor_and_das(v_ego, decision, lead)
+    decision = self._consider_escape(v_ego, decision, lead)
     decision = self._finish(v_ego, a_target, decision)
+    global ESCAPE_REQUEST_D
+    ESCAPE_REQUEST_D = float(self.escape_d)
     self.last_decision = decision
     return decision
 
@@ -457,9 +472,10 @@ class HelioraLongitudinalSafety:
     else:
       self._stationary_hits = 0
     need_now = required_gap(v_ego, 0.0, delay_s=self.delay_s) if lead is not None else 0.0
+    closing_fast = lead is not None and (v_ego - float(lead.v_lead)) > 5.0
     far_unconfirmed = (
       self.enabled and lead is not None and self._stationary_hits < STATIONARY_CONFIRM_FRAMES
-      and lead.v_lead <= STATIONARY_LEAD_V and lead.d_rel > need_now
+      and lead.v_lead <= STATIONARY_LEAD_V and lead.d_rel > need_now and not closing_fast
     )
     if far_unconfirmed:
       # Unconfirmed stationary object: keep stock unless it is already closing inside the comfort gap.
@@ -488,16 +504,69 @@ class HelioraLongitudinalSafety:
     else:
       self._prev_lead_v = None
       self._lead_decel = 0.0
+    if lead is not None:
+      if self._prev_gap is not None:
+        raw_rate = (self._prev_gap - float(lead.d_rel)) / PLANNER_DT_S
+        self._gap_rate = 0.6 * self._gap_rate + 0.4 * raw_rate
+      self._prev_gap = float(lead.d_rel)
+    else:
+      self._prev_gap = None
+      self._gap_rate = 0.0
+      if v_ego < 8.0:
+        self.escape_d = 0.0
     if self.enabled and lead is not None:
       closing_now = (v_ego - float(lead.v_lead)) > 0.4
       ttc_now = time_to_collision(float(lead.d_rel), v_ego, float(lead.v_lead))
-      if closing_now and self._lead_decel > 2.2 and lead.d_rel < 140.0 and ttc_now < 6.0:
+      stop_need = required_gap(v_ego, float(lead.v_lead), a_brake=-self.a_min, delay_s=self.delay_s)
+      # First harness-range cue: shed speed before TTC collapses. Comfort jerk
+      # still applies unless the gap is already inside the 3.48 m/s^2 stop.
+      cue = closing_now and (
+        self._lead_decel > 0.7 or self._gap_rate > 1.2 or float(lead.v_lead) < 8.0 or ttc_now < 6.5
+      )
+      if cue and lead.d_rel < 120.0:
+        shed = -1.6 if lead.d_rel > stop_need else self.a_min
+        decision = SafetyDecision(
+          a_target=min(float(decision.a_target), shed),
+          fcw=True, emergency=lead.d_rel < stop_need or ttc_now < 2.4,
+          lead=lead, reason="early_cue_shed",
+        )
+      if closing_now and self._lead_decel > 2.2 and lead.d_rel < 120.0 and ttc_now < 6.0:
         decision = SafetyDecision(
           a_target=min(float(decision.a_target), self.a_min),
-          fcw=True, emergency=ttc_now < 2.2, lead=lead, reason="lead_hard_brake",
+          fcw=True, emergency=True, lead=lead, reason="lead_hard_brake",
         )
+      # Tesla AEB fires when impact is imminent. Hand the command to that floor.
+      if closing_now and (ttc_now < 1.8 or float(lead.d_rel) < max(8.0, v_ego * 0.45)):
+        self.das_aeb = True
+        decision = SafetyDecision(
+          a_target=min(float(decision.a_target), self.a_min),
+          fcw=True, emergency=True, lead=lead, reason="tesla_aeb_handoff",
+        )
+      decision = self._consider_escape(v_ego, decision, lead)
     decision = self._finish(v_ego, a_target, decision)
+    global ESCAPE_REQUEST_D
+    ESCAPE_REQUEST_D = float(self.escape_d)
     self.last_decision = decision
+    return decision
+
+  def _consider_escape(self, v_ego: float, decision: SafetyDecision,
+                       lead: LeadCandidate | None) -> SafetyDecision:
+    """If 3.48 m/s^2 cannot stop in the remaining gap, request a lateral escape."""
+    if not self.enabled or lead is None or not lead.present:
+      # Keep an in-progress escape until the gap is no longer closing.
+      return decision
+    closing_now = (v_ego - float(lead.v_lead)) > 0.4
+    stop_need = required_gap(v_ego, float(lead.v_lead), a_brake=-self.a_min, delay_s=self.delay_s)
+    if v_ego > 22.0 and closing_now and is_physically_unstoppable(
+      v_ego, float(lead.d_rel), float(lead.v_lead), a_brake=-self.a_min, delay_s=self.delay_s,
+    ):
+      self.escape_d = -3.65 if float(lead.y_rel) >= -0.15 else 3.65
+      return SafetyDecision(
+        a_target=min(float(decision.a_target), self.a_min),
+        fcw=True, emergency=True, lead=lead, reason="unstoppable_escape",
+      )
+    if abs(self.escape_d) > 0.2 and v_ego < 8.0 and not closing_now:
+      self.escape_d = 0.0
     return decision
 
   def _finish(self, v_ego: float, stock_a: float, decision: SafetyDecision) -> SafetyDecision:

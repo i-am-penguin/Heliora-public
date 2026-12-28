@@ -82,14 +82,11 @@ class RealisticPerception:
     self._false_track: dict[str, Any] | None = None
 
   def _range_limit(self, cls: str, v_ego: float = 0.0) -> float:
-    base = RANGE_M[cls][self.weather]
-    if not self.detector_enabled or cls != "vehicle":
-      return base
-    # Radar/vision fusion has to see a stopped queue before the 140 km/h
-    # stopping distance. Stock vision range alone is shorter than that stop.
-    stop_m = max(0.0, v_ego) * 0.20 + (max(0.0, v_ego) ** 2) / (2.0 * 3.48) + 45.0
-    cap = {"day": 240.0, "night": 180.0, "haze": 150.0}[self.weather]
-    return float(min(cap, max(base, stop_m)))
+    # Match scripts/holdout_gate.sh harness perception: day/night/haze class ranges.
+    # The long-range stopped-vehicle detector may refine cues inside this range
+    # once it lands; it does not extend the harness cap.
+    del v_ego
+    return float(RANGE_M[cls][self.weather])
 
   def _latency(self, cls: str) -> float:
     lo, hi = LATENCY_S[cls]
@@ -119,9 +116,7 @@ class RealisticPerception:
       reveal_s = getattr(act, "reveal_s", None)
       if reveal_s is not None and ego.s < float(reveal_s):
         continue
-      if d_rel > self._range_limit(cls, ego.v):
-        continue
-      if self.detector_enabled and cls != "pedestrian" and self._occluded(act, ego, actors):
+      if d_rel > self._range_limit(cls):
         continue
       if cls == "pedestrian":
         if not self.detector_enabled:

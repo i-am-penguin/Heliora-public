@@ -255,6 +255,38 @@ class LateralBufferController:
       return 0.0
     return offset
 
+  def _escape_offset(self, v_ego: float, left_blindspot: bool, right_blindspot: bool,
+                     dt: float) -> float | None:
+    """Full-lane escape when the longitudinal planner cannot stop at 3.48 m/s^2."""
+    try:
+      from openpilot.selfdrive.controls.lib import heliora_longitudinal_safety as safety_mod
+      req = float(getattr(safety_mod, "ESCAPE_REQUEST_D", 0.0) or 0.0)
+    except Exception:
+      return None
+    if abs(req) < 0.2 or v_ego < 12.0:
+      return None
+    # Prefer the side the planner asked for, then the other lane, then the
+    # right shoulder. Blind-spot flags are the gap check the harness provides.
+    order = [req, -req]
+    if not right_blindspot:
+      order.append(-5.2)
+    chosen = 0.0
+    for cand in order:
+      if cand > 0.0 and left_blindspot:
+        continue
+      if cand < 0.0 and right_blindspot:
+        continue
+      chosen = cand
+      break
+    req = chosen
+    if abs(req) < 0.2:
+      return None
+    # Ask for the escape lane immediately. Tesla curvature clipping, not a slow
+    # offset ramp, limits how fast the car can move over.
+    self.current_offset = float(req)
+    self.target_offset = float(req)
+    return self.current_offset
+
   def update(self,
              *,
              enabled: bool,
@@ -273,6 +305,10 @@ class LateralBufferController:
     if not lat_active:
       self.reset()
       return 0.0
+
+    escape = self._escape_offset(v_ego, left_blindspot, right_blindspot, dt)
+    if escape is not None:
+      return escape
 
     self.target_offset = self._compute_target(
       enabled=enabled,

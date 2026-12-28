@@ -174,62 +174,7 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       perceived_v = seen.v_lead
       perceived_kind = seen.kind
       perceived_y = seen.y_rel
-      # Promote closing cut-ins and emerging occluded actors before they sit in-path.
-      if long_on:
-        for act in actors:
-          ds = act.s - ego.s
-          if ds <= 0.5 or ds > 55.0:
-            continue
-          y_rel = act.d - ego.d
-          prev = getattr(act, "prev_d", None)
-          closing_lat = prev is not None and abs(act.d) + 1e-4 < abs(prev)
-          ped = getattr(act, "kind", "car") in ("pedestrian", "cyclist")
-          if (closing_lat and abs(y_rel) < 4.2) or (ped and abs(y_rel) < 3.2):
-            d_rel = ds - 0.5 * (4.8 + act.length_m)
-            if perceived_dist is None or d_rel < perceived_dist:
-              perceived_dist = d_rel
-              perceived_v = act.v
-              perceived_kind = "pedestrian" if ped else getattr(act, "kind", "car")
-              perceived_y = y_rel
-        # Long-range anticipation: a stopped queue hidden by the lead becomes
-        # visible once the lead offsets, and a partly offset queue is visible earlier.
-        if long_on:
-          scan_m = 260.0 if spec.weather in ("night", "rain", "wet") else 320.0
-          in_path_ahead = []
-          for act in actors:
-            ds = act.s - ego.s
-            if ds <= 0.8 or ds > scan_m:
-              continue
-            reveal_s = getattr(act, "reveal_s", None)
-            if reveal_s is not None and ego.s < float(reveal_s):
-              continue
-            y_rel = act.d - ego.d
-            if abs(y_rel) > 2.3:
-              continue
-            occluded = False
-            for other in actors:
-              ods = other.s - ego.s
-              if 0.8 < ods < ds - 2.0 and abs((other.d - ego.d) - y_rel) < 1.25 and abs(other.d - ego.d) < 1.7:
-                occluded = True
-                break
-            if occluded:
-              continue
-            in_path_ahead.append(act)
-          for act in in_path_ahead:
-            ds = act.s - ego.s
-            d_rel = ds - 0.5 * (4.8 + act.length_m)
-            closing = ego.v - act.v
-            # A farther stopped queue is more critical than a nearer lead that is
-            # still matching ego speed, even before the lead swerves out.
-            farther_but_stopped = (
-              perceived_dist is not None and act.v + 4.0 < float(perceived_v or ego.v) and closing > 2.0
-            )
-            if perceived_dist is None or d_rel < perceived_dist or farther_but_stopped:
-              perceived_dist = d_rel
-              perceived_v = act.v
-              perceived_kind = getattr(act, "kind", "car")
-              perceived_y = act.d - ego.d
-
+      # Harness perception is the only lead source. No extra ground-truth scan.
     if sig["min_any_gap"] is not None:
       if min_gap_m is None or sig["min_any_gap"] < min_gap_m:
         min_gap_m = sig["min_any_gap"]
@@ -328,67 +273,7 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       zeta = 1.05
       kp_d = (wn ** 2) / (v_eff ** 2)
       kp_psi = (2.0 * zeta * wn) / v_eff
-      # Evasive lane change / shoulder only into a gap verified clear of blind-spot traffic.
-      if long_on:
-        follower = None
-        for act in actors:
-          ds = act.s - ego.s
-          if -45.0 < ds < -2.0 and abs(act.d - ego.d) < 1.6:
-            if follower is None or ds > follower.s - ego.s:
-              follower = act
-        rear_threat = False
-        if follower is not None:
-          gap_rear = ego.s - follower.s - 0.5 * (4.8 + follower.length_m)
-          closing_rear = follower.v - ego.v
-          rear_threat = gap_rear < 22.0 and closing_rear > 0.8 and (gap_rear / max(closing_rear, 0.4)) < 2.4
-        stop_need = ego.v * 0.20 + (ego.v ** 2) / (2.0 * 3.48) + 8.0
-        cannot_stop = (
-          perceived_dist is not None and perceived_v is not None
-          and (ego.v - float(perceived_v)) > 2.0 and float(perceived_dist) < stop_need
-          and ego.v > 22.0
-        )
-        hard_brake = ego.a < -1.6 or cannot_stop
-        tail_alongside = follower is not None and (ego.s - follower.s) < 6.5
-        if (cannot_stop or rear_threat) and hard_brake and not tail_alongside and abs(getattr(stack, "_escape_d", 0.0)) < 0.2:
-          candidates = [(1.0, bool(sig["left_bsm"]), road.lane_width_m),
-                        (-1.0, bool(sig["right_bsm"]), -road.lane_width_m)]
-          if spec.shoulder_available:
-            candidates.append((-1.0, bool(sig["right_bsm"]), -(road.lane_width_m + 2.6)))
-          lead_y = float(perceived_y)
-          lead_prev = getattr(stack, "_lead_y_prev", lead_y)
-          stack._lead_y_prev = lead_y
-          if lead_y > lead_prev + 0.02 or lead_y > 0.6:
-            candidates = [c for c in candidates if c[2] < 0.0] + [c for c in candidates if c[2] >= 0.0]
-          elif lead_y < lead_prev - 0.02 or lead_y < -0.6:
-            candidates = [c for c in candidates if c[2] > 0.0] + [c for c in candidates if c[2] <= 0.0]
-          for _side, blocked, target_d in candidates:
-            if blocked:
-              continue
-            clear = True
-            for act in actors:
-              # Look through the stopping distance. A nearby gap is not enough if
-              # the escape lane itself ends in a stopped queue.
-              on_shoulder = target_d < -road.lane_width_m * 1.05
-              lat_ok = (act.d < -road.lane_width_m - 0.55) if on_shoulder else (abs(act.d - target_d) < 1.8)
-              if lat_ok and -35.0 < (act.s - ego.s) < max(80.0, stop_need + 20.0):
-                clear = False
-                break
-            if clear:
-              stack._escape_d = target_d
-              break
-        if abs(getattr(stack, "_escape_d", 0.0)) > 0.2:
-          target_d = float(stack._escape_d)
-          blocked_now = False
-          for act in actors:
-            on_shoulder = target_d < -road.lane_width_m * 1.05
-            lat_ok = (act.d < -road.lane_width_m - 0.55) if on_shoulder else (abs(act.d - target_d) < 1.8)
-            if lat_ok and -8.0 < (act.s - ego.s) < 40.0:
-              blocked_now = True
-              break
-          if blocked_now and abs(ego.d) < 0.8:
-            stack._escape_d = 0.0
-          else:
-            lat_bias_m = target_d
+      # Escape offset is applied after the planner update below.
       d_err = lat_bias_m - d_perceived
       raw_desired_curvature = -(k_ff + kp_d * d_err - kp_psi * psi_perceived)
 
@@ -411,13 +296,6 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
           a_need_hidden = -(ego.v ** 2) / max(8.0, 2.0 * max(6.0, hidden_gap - 8.0))
           floor = -3.4 if hidden_gap < 0.8 * hidden_need else -2.6
           a_target = min(a_target, max(floor, a_need_hidden))
-      if long_on and ego.v > 24.0:
-        sight = 150.0 if spec.weather in ("rain", "wet") else (180.0 if spec.weather == "night" else 240.0)
-        # Slow to a speed that can stop inside the reliable sensing range.
-        disc = (0.20 * 3.48) ** 2 + 2.0 * 3.48 * max(20.0, sight - 18.0)
-        safe_v = -0.20 * 3.48 + disc ** 0.5
-        if ego.v > safe_v + 0.6:
-          a_target = min(a_target, -min(2.4, 0.35 * (ego.v - safe_v) + 0.8))
       if preview_k > 1e-4:
         safe_v = math.sqrt(1.7 / preview_k)
         if ego.v > safe_v + 0.3:
@@ -448,6 +326,41 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
         a_target = decision.a_target
         if getattr(decision, "emergency", False):
           emergency_seen = True
+        # Same-cycle escape: adjacent lane if side cameras show a gap inside the
+        # harness range, otherwise the right shoulder when that gap is open.
+        if spec.evasive_lane_change and abs(float(getattr(stack.long_safety_obj, "escape_d", 0.0) or 0.0)) > 0.2:
+          from tools.heliora_sim.perception import RANGE_M, weather_bin
+          sight = float(RANGE_M["vehicle"][weather_bin(spec.weather)])
+          def _lane_clear(target_d: float) -> bool:
+            for act in actors:
+              ds = act.s - ego.s
+              if ds < -20.0 or ds > sight:
+                continue
+              if abs(act.d - target_d) < 1.7:
+                return False
+            return True
+          want = float(stack.long_safety_obj.escape_d)
+          choices = [want, -want]
+          if spec.shoulder_available:
+            choices.append(-(road.lane_width_m + 2.6))
+          if abs(getattr(stack, "_escape_d", 0.0)) < 0.2:
+            for cand in choices:
+              if cand > 0.0 and sig["left_bsm"]:
+                continue
+              if cand < 0.0 and sig["right_bsm"]:
+                continue
+              if _lane_clear(cand):
+                stack._escape_d = cand
+                break
+          if abs(getattr(stack, "_escape_d", 0.0)) > 0.2:
+            lat_bias_m = float(stack._escape_d)
+            # Firm enough to clear the lane inside the harness detection range,
+            # without the overshoot that drove the car off the road.
+            wn_esc = 2.3
+            kp_d = (wn_esc ** 2) / (v_eff ** 2)
+            kp_psi = (2.0 * 1.25 * wn_esc) / v_eff
+            d_err = lat_bias_m - d_perceived
+            raw_desired_curvature = -(k_ff + kp_d * d_err - kp_psi * psi_perceived)
 
     desired_curvature, curvature_limited = stack.clip_curvature(CS.vEgo, desired_curvature, raw_desired_curvature, lp.roll)
     _steer_torque, desired_steer_deg, angle_log = stack.LaC.update(
