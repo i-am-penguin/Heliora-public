@@ -210,12 +210,6 @@
    "impact_kph": 50,
    "cause": "not_detected"
   },
-  "frozen_picture__100_one_second": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
   "frozen_picture__80_one_second": {
    "problems": [
     "tailgating"
@@ -431,7 +425,7 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 65,
+   "impact_kph": 66,
    "cause": "brake_limit"
   },
   "night_highway_trip__120": {
@@ -441,18 +435,11 @@
    "impact_kph": 94,
    "cause": "brake_limit"
   },
-  "openpilot_cut_in__10ms_to_5ms_predicts_1": {
+  "openpilot_cut_in__10ms_to_5ms_predicts_4": {
    "problems": [
     "tailgating"
    ],
    "impact_kph": 0
-  },
-  "openpilot_cut_in__10ms_to_5ms_predicts_4": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 15,
-   "cause": "planning"
   },
   "openpilot_cut_in__20ms_to_15ms_predicts_1": {
    "problems": [
@@ -462,10 +449,9 @@
   },
   "openpilot_cut_in__20ms_to_15ms_predicts_4": {
    "problems": [
-    "collision"
+    "tailgating"
    ],
-   "impact_kph": 15,
-   "cause": "planning"
+   "impact_kph": 0
   },
   "openpilot_cut_in__30ms_to_25ms_predicts_1": {
    "problems": [
@@ -475,175 +461,50 @@
   },
   "openpilot_cut_in__30ms_to_25ms_predicts_4": {
    "problems": [
-    "collision",
     "tailgating"
    ],
-   "impact_kph": 17,
-   "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__10ms_at_2_predicts_0": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 10,
-   "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__10ms_at_2_predicts_2": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 20,
-   "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__10ms_at_3_5_predicts_0": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 15,
-   "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__10ms_at_3_5_predicts_2": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 21,
-   "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__20ms_at_2_predicts_0": {
-   "problems": [
-    "collision",
-    "tailgating"
-   ],
-   "impact_kph": 12,
-   "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__20ms_at_2_predicts_2": {
-   "problems": [
-    "collision",
-    "tailgating"
-   ],
-   "impact_kph": 22,
-   "cause": "planning"
+   "impact_kph": 0
   },
   "openpilot_lead_brakes_hard__20ms_at_3_5_predicts_0": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 33,
+   "impact_kph": 9,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__20ms_at_3_5_predicts_2": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 36,
-   "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__30ms_at_2_predicts_0": {
-   "problems": [
-    "collision",
-    "tailgating"
-   ],
-   "impact_kph": 12,
-   "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__30ms_at_2_predicts_2": {
-   "problems": [
-    "collision",
-    "tailgating"
-   ],
-   "impact_kph": 26,
+   "impact_kph": 6,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__30ms_at_3_5_predicts_0": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 36,
+   "impact_kph": 26,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__30ms_at_3_5_predicts_2": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 42,
+   "impact_kph": 26,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__30ms_at_5_predicts_0": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 62,
+   "impact_kph": 34,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__30ms_at_5_predicts_2": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 71,
-   "cause": "planning"
-  },
-  "openpilot_slower_lead__20ms_to_10ms_predicts_1": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_slower_lead__20ms_to_10ms_predicts_4": {
-   "problems": [
-    "collision",
-    "tailgating"
-   ],
-   "impact_kph": 13,
-   "cause": "planning"
-  },
-  "openpilot_slower_lead__25ms_to_10ms_predicts_1": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_slower_lead__25ms_to_10ms_predicts_4": {
-   "problems": [
-    "collision",
-    "tailgating"
-   ],
-   "impact_kph": 14,
-   "cause": "planning"
-  },
-  "openpilot_slower_lead__30ms_to_15ms_predicts_1": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_slower_lead__30ms_to_15ms_predicts_4": {
-   "problems": [
-    "collision",
-    "tailgating"
-   ],
-   "impact_kph": 16,
-   "cause": "planning"
-  },
-  "openpilot_stands_behind_lead__gap_4_predicts_4": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 10,
-   "cause": "planning"
-  },
-  "openpilot_stands_behind_lead__gap_6_predicts_4": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 13,
-   "cause": "planning"
-  },
-  "openpilot_stopped_lead__15ms_from_70_predicts_4": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 17,
+   "impact_kph": 36,
    "cause": "planning"
   },
   "openpilot_stopped_lead__30ms_from_200_predicts_1": {
@@ -659,13 +520,6 @@
    ],
    "impact_kph": 54,
    "cause": "camera_range"
-  },
-  "openpilot_stopped_lead__8ms_from_25_predicts_4": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 18,
-   "cause": "planning"
   },
   "person_crosses__30": {
    "problems": [
@@ -900,7 +754,7 @@
     "collision",
     "tailgating"
    ],
-   "impact_kph": 30,
+   "impact_kph": 31,
    "cause": "planning"
   },
   "straddles_line__60": {
@@ -908,7 +762,7 @@
     "collision",
     "tailgating"
    ],
-   "impact_kph": 19,
+   "impact_kph": 20,
    "cause": "planning"
   },
   "straddles_line__80_far_side": {
@@ -921,11 +775,9 @@
   },
   "straddles_line__90": {
    "problems": [
-    "collision",
     "tailgating"
    ],
-   "impact_kph": 23,
-   "cause": "planning"
+   "impact_kph": 0
   },
   "trolley_between_parked_cars__20": {
    "problems": [
@@ -1140,147 +992,47 @@
    "impact_kph": 42,
    "cause": "planning"
   },
-  "openpilot_cut_in__10ms_to_5ms_predicts_4": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_cut_in__20ms_to_15ms_predicts_1": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_cut_in__20ms_to_15ms_predicts_4": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_cut_in__30ms_to_25ms_predicts_1": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_cut_in__30ms_to_25ms_predicts_4": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_lead_brakes_hard__10ms_at_3_5_predicts_0": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 15,
-   "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__10ms_at_3_5_predicts_2": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 13,
-   "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__20ms_at_2_predicts_2": {
-   "problems": [
-    "collision",
-    "tailgating"
-   ],
-   "impact_kph": 4,
-   "cause": "planning"
-  },
   "openpilot_lead_brakes_hard__20ms_at_3_5_predicts_0": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 31,
+   "impact_kph": 9,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__20ms_at_3_5_predicts_2": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 33,
+   "impact_kph": 5,
    "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__30ms_at_2_predicts_0": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_lead_brakes_hard__30ms_at_2_predicts_2": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
   },
   "openpilot_lead_brakes_hard__30ms_at_3_5_predicts_0": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 34,
+   "impact_kph": 26,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__30ms_at_3_5_predicts_2": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 39,
+   "impact_kph": 26,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__30ms_at_5_predicts_0": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 59,
+   "impact_kph": 34,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__30ms_at_5_predicts_2": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 64,
+   "impact_kph": 36,
    "cause": "planning"
-  },
-  "openpilot_slower_lead__20ms_to_10ms_predicts_1": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_slower_lead__20ms_to_10ms_predicts_4": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_slower_lead__25ms_to_10ms_predicts_1": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_slower_lead__25ms_to_10ms_predicts_4": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_slower_lead__30ms_to_15ms_predicts_1": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "openpilot_slower_lead__30ms_to_15ms_predicts_4": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
   },
   "openpilot_stopped_lead__30ms_from_200_predicts_1": {
    "problems": [
