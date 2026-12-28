@@ -14,6 +14,7 @@ import itertools
 import json
 import math
 from dataclasses import dataclass, field, replace
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -512,6 +513,12 @@ def load_graph(path: str | Path | None = None) -> dict[str, Any]:
     with DEFAULT_GRAPH_PATH.open("r", encoding="utf-8") as f:
       return json.load(f)
   return {"nodes": [], "edges": []}
+
+
+@cache
+def shared_router() -> UAEOfflineRouter:
+  """One router per process. The full graph takes seconds and hundreds of megabytes to load, and does not change."""
+  return UAEOfflineRouter()
 
 
 def mapbox_steps_to_desire(maneuver_type: str, modifier: str) -> str:
