@@ -25,8 +25,13 @@ from openpilot.selfdrive.heliora.mapfusion.providers import (
   WazeProvider,
   parse_waze_deeplink,
 )
+from openpilot.selfdrive.heliora.nav_lane_change import Lane, adjacent_lane_ok
 from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
 from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
+
+
+UNPROTECTED_TYPES = ("turn", "end of road", "uturn", "roundabout", "rotary")
+MERGE_ZONE_M = 400.0
 
 
 def _pbool(params, key: str, default: bool = False) -> bool:
@@ -64,6 +69,9 @@ class FSDRuntime:
     self.map_index = UAEMapIndex.load()
     self._route = None
     self._dest = None
+    self._nav_modifier = ""
+    self._nav_lanes: tuple[Lane, ...] = ()
+    self._last_advisory: str | None = None
     self.last_outputs = FSDOutputs()
     self.enabled = False
     self.map_fusion_enabled = False
@@ -126,13 +134,18 @@ class FSDRuntime:
 
   def _nav(self, sm, lat: float | None, lon: float | None) -> tuple[str, float, str]:
     desire, dist, mtype = "none", float("inf"), ""
+    self._nav_modifier, self._nav_lanes = "", ()
     try:
       if sm.alive.get("navInstruction", False) or (hasattr(sm, "alive") and sm.alive["navInstruction"]):
         nav = sm["navInstruction"]
         mtype = str(nav.maneuverType or "")
         desire = desire_to_nav(mtype, str(nav.maneuverModifier or ""))
         dist = float(nav.maneuverDistance)
-        if desire != "none":
+        lanes = tuple(Lane(bool(ln.active), tuple(str(d) for d in ln.directions)) for ln in nav.lanes)
+        if desire != "none" or lanes:
+          # navd publishes at 1 Hz. At 120 km/h that is 33 m between updates.
+          dist -= self._nav_age_s(sm) * max(0.0, float(sm["carState"].vEgo))
+          self._nav_modifier, self._nav_lanes = str(nav.maneuverModifier or ""), lanes
           return desire, dist, mtype
     except Exception:
       pass
@@ -151,8 +164,17 @@ class FSDRuntime:
       self._dest = key
     inst = self.router.instruction_at(self._route, lat, lon)
     if inst.get("valid"):
+      self._nav_modifier = str(inst.get("maneuverModifier", ""))
       return str(inst.get("desire", "none")), float(inst.get("maneuverDistance", float("inf"))), str(inst.get("maneuverType", ""))
     return desire, dist, mtype
+
+  @staticmethod
+  def _nav_age_s(sm) -> float:
+    try:
+      age = (sm.logMonoTime["carState"] - sm.logMonoTime["navInstruction"]) * 1e-9
+      return min(2.0, max(0.0, float(age)))
+    except Exception:
+      return 0.0
 
   def build_inputs(self, sm) -> FSDInputs:
     cs = sm["carState"]
@@ -166,6 +188,12 @@ class FSDRuntime:
     inp.right_blinker = bool(cs.rightBlinker)
     inp.left_blindspot = bool(cs.leftBlindspot)
     inp.right_blindspot = bool(cs.rightBlindspot)
+    try:
+      if cs.steeringPressed and abs(cs.steeringTorque) > 0.0:
+        inp.driver_steer = "left" if cs.steeringTorque > 0.0 else "right"
+      inp.t_s = float(sm.logMonoTime["carState"]) * 1e-9
+    except Exception:
+      pass
     try:
       gear = str(cs.gearShifter)
       inp.in_park = "park" in gear.lower()
@@ -252,6 +280,12 @@ class FSDRuntime:
       if len(mv.laneLines) >= 4 and len(mv.laneLineProbs) >= 4:
         inp.lane_to_left = float(mv.laneLineProbs[0]) > 0.5
         inp.lane_to_right = float(mv.laneLineProbs[3]) > 0.5
+        y = [float(ln.y[0]) for ln in mv.laneLines]
+        edges = [float(e.y[0]) if len(e.y) else None for e in mv.roadEdges] if len(mv.roadEdges) >= 2 else [None, None]
+        stds = [float(s) for s in mv.roadEdgeStds] if len(mv.roadEdgeStds) >= 2 else [None, None]
+        inp.nav_lane_left_ok = adjacent_lane_ok(y[1], y[0], edges[0], stds[0])
+        inp.nav_lane_right_ok = adjacent_lane_ok(y[2], y[3], edges[1], stds[1])
+      inp.lane_change_active = str(mv.meta.laneChangeState) == "laneChangeStarting"
       # VRU proxy: e2e wants to stop with no vehicle lead
       if inp.model_should_stop and not inp.lead_present and inp.v_ego < 15.0:
         inp.pedestrian_in_path = True
@@ -315,6 +349,7 @@ class FSDRuntime:
       t_left = _pbool(self.params, "HelioraTeslaNextLeft", False)
       t_right = _pbool(self.params, "HelioraTeslaNextRight", False)
       if t_active or t_dist > 0.0:
+        self._nav_modifier, self._nav_lanes = "", ()
         dist = t_dist if t_dist > 0.0 else dist
         if t_right and not t_left:
           desire, mtype = "turnRight", "off ramp"
@@ -377,6 +412,7 @@ class FSDRuntime:
           desire = desire_to_nav(fused.next_maneuver.maneuver_type, fused.next_maneuver.modifier)
           dist = fused.next_maneuver.distance_m
           mtype = fused.next_maneuver.maneuver_type
+          self._nav_modifier = fused.next_maneuver.modifier
         if self.params is not None:
           try:
             self.params.put("HelioraMapFusionAdvisory", fused.advisory or "")
@@ -387,9 +423,12 @@ class FSDRuntime:
     inp.nav_desire = desire
     inp.nav_maneuver_m = dist
     inp.nav_maneuver_type = mtype
-    inp.unprotected_turn = desire in ("turnLeft", "turnRight") and dist < 50.0
+    inp.nav_modifier = self._nav_modifier
+    inp.nav_lanes = self._nav_lanes
+    # Ramps and forks also map to turn desires, but they cross no traffic.
+    inp.unprotected_turn = desire in ("turnLeft", "turnRight") and dist < 50.0 and mtype in UNPROTECTED_TYPES
     inp.u_turn = "uturn" in (mtype or "").lower()
-    inp.merge = mtype in ("merge", "fork", "on ramp") or "merge" in (mtype or "")
+    inp.merge = dist < MERGE_ZONE_M and (mtype in ("merge", "fork", "on ramp") or "merge" in (mtype or ""))
     return inp
 
   def _refresh_fusion(self, lat: float, lon: float, dest_ll: tuple[float, float] | None) -> None:
@@ -409,7 +448,9 @@ class FSDRuntime:
     self.last_outputs = self.planner.update(self.build_inputs(sm))
     if self.params is not None:
       try:
-        if self.last_outputs.advisory:
+        # Clear it as well, or the last message stays on screen for the rest of the drive.
+        if self.last_outputs.advisory != self._last_advisory:
+          self._last_advisory = self.last_outputs.advisory
           self.params.put("HelioraFSDAdvisory", self.last_outputs.advisory)
         if self.last_outputs.green_chime:
           self.params.put_bool("HelioraFSDGreenChimeNow", True)

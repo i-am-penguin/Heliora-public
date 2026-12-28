@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import gzip
 import heapq
+import itertools
 import json
+import math
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -309,31 +311,60 @@ class UAEOfflineRouter:
     return RoutePlan(steps=steps, distance_m=total_d, duration_s=total_t, geometry=geom)
 
   def instruction_at(self, plan: RoutePlan, lat: float, lon: float) -> dict[str, Any]:
-    """Return a navInstruction-like dict for the next maneuver."""
+    """Return a navInstruction-like dict for the next maneuver that needs the driver or a lane."""
     if not plan.valid:
       return {"valid": False}
-    # pick the closest upcoming step
-    best_i = 0
-    best_d = float("inf")
-    for i, step in enumerate(plan.steps):
-      d = haversine_m(lat, lon, step.lat, step.lon)
-      if d < best_d:
-        best_d = d
-        best_i = i
-    nxt = plan.steps[min(best_i + 1, len(plan.steps) - 1)] if best_i + 1 < len(plan.steps) else plan.steps[-1]
-    remaining = sum(s.distance_m for s in plan.steps[best_i:])
-    desire = desire_to_nav(nxt.maneuver_type, nxt.maneuver_modifier)
+    seg, along, distances = _locate(plan, lat, lon)
+    nxt_i = next((i for i in range(seg + 1, len(plan.steps)) if is_maneuver(plan.steps[i])), len(plan.steps) - 1)
+    nxt = plan.steps[nxt_i]
+    left = plan.steps[seg].distance_m * (1.0 - along / max(distances[seg], 1.0))
+    left_s = plan.steps[seg].duration_s * (1.0 - along / max(distances[seg], 1.0))
     return {
       "valid": True,
       "maneuverPrimaryText": nxt.instruction,
       "maneuverType": nxt.maneuver_type,
       "maneuverModifier": nxt.maneuver_modifier,
-      "maneuverDistance": haversine_m(lat, lon, nxt.lat, nxt.lon),
-      "distanceRemaining": remaining,
-      "timeRemaining": sum(s.duration_s for s in plan.steps[best_i:]),
-      "desire": desire,
-      "stepIndex": best_i,
+      "maneuverDistance": left + sum(s.distance_m for s in plan.steps[seg + 1:nxt_i]),
+      "distanceRemaining": left + sum(s.distance_m for s in plan.steps[seg + 1:]),
+      "timeRemaining": left_s + sum(s.duration_s for s in plan.steps[seg + 1:]),
+      "desire": desire_to_nav(nxt.maneuver_type, nxt.maneuver_modifier),
+      "stepIndex": seg,
     }
+
+
+def is_maneuver(step: RouteStep) -> bool:
+  """False for graph nodes the route just runs through."""
+  if step.maneuver_type == "arrive":
+    return True
+  return step.maneuver_type not in ("continue", "new name", "") or step.maneuver_modifier not in ("straight", "")
+
+
+def _locate(plan: RoutePlan, lat: float, lon: float) -> tuple[int, float, list[float]]:
+  """(step whose leg is nearest, meters along that leg, straight leg lengths). steps[i] leads from node i to node i + 1."""
+  kx, ky = 111195.0 * math.cos(math.radians(lat)), 111195.0
+  pts = [((s.lon - lon) * kx, (s.lat - lat) * ky) for s in plan.steps]
+  best, best_d, best_along, lengths = 0, float("inf"), 0.0, []
+  for i, ((ax, ay), (bx, by)) in enumerate(itertools.pairwise(pts)):
+    dx, dy = bx - ax, by - ay
+    length = math.hypot(dx, dy)
+    lengths.append(length)
+    f = min(1.0, max(0.0, -(ax * dx + ay * dy) / (length * length))) if length > 0.0 else 0.0
+    d = math.hypot(ax + f * dx, ay + f * dy)
+    if d < best_d:
+      best, best_d, best_along = i, d, f * length
+  return best, best_along, lengths
+
+
+def maneuver_legs(plan: RoutePlan) -> list[tuple[list[RouteStep], RouteStep]]:
+  """Group the plan into (steps driven, maneuver at the end of them), the way Mapbox lists route steps."""
+  legs: list[tuple[list[RouteStep], RouteStep]] = []
+  current: list[RouteStep] = []
+  for i, step in enumerate(plan.steps):
+    if i > 0 and is_maneuver(step) and current:
+      legs.append((current, step))
+      current = []
+    current.append(step)
+  return legs
 
 
 def _instruction(edge: NavEdge, dest: NavNode) -> str:
