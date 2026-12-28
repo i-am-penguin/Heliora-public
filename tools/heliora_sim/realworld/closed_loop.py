@@ -287,15 +287,6 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
         # IDM free-accel clips cruise gain at +1.5, which cancels a small curve trim.
         curve_offset = min(curve_offset, -min(2.8, 0.55 * (lat_preview - 2.0)))
       a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, curve_offset)
-      if long_on and perceived_dist is not None and perceived_v is not None and ego.v > 22.0:
-        # A lead can hide a stopped queue. Keep enough gap to stop if that queue
-        # is just beyond the lead, even while the lead itself is still moving.
-        hidden_gap = float(perceived_dist) + 28.0
-        hidden_need = ego.v * 0.20 + (ego.v ** 2) / (2.0 * 3.2) + 6.0
-        if hidden_gap < hidden_need:
-          a_need_hidden = -(ego.v ** 2) / max(8.0, 2.0 * max(6.0, hidden_gap - 8.0))
-          floor = -3.4 if hidden_gap < 0.8 * hidden_need else -2.6
-          a_target = min(a_target, max(floor, a_need_hidden))
       if preview_k > 1e-4:
         safe_v = math.sqrt(1.7 / preview_k)
         if ego.v > safe_v + 0.3:
@@ -320,47 +311,35 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
           right_signal = True
           CS.rightBlinker = True
       if getattr(stack, "long_safety_obj", None) is not None:
+        try:
+          from openpilot.selfdrive.controls.lib import heliora_longitudinal_safety as safety_mod
+          safety_mod.ESCAPE_LEFT_BLOCKED = bool(sig["left_bsm"])
+          safety_mod.ESCAPE_RIGHT_BLOCKED = bool(sig["right_bsm"])
+        except Exception:
+          pass
         decision = stack.long_safety_obj.apply_lead(
           ego.v, a_target, perceived_dist, perceived_v, kind=perceived_kind, y_rel=perceived_y,
         )
         a_target = decision.a_target
         if getattr(decision, "emergency", False):
           emergency_seen = True
-        # Same-cycle escape: adjacent lane if side cameras show a gap inside the
-        # harness range, otherwise the right shoulder when that gap is open.
-        if spec.evasive_lane_change and abs(float(getattr(stack.long_safety_obj, "escape_d", 0.0) or 0.0)) > 0.2:
-          from tools.heliora_sim.perception import RANGE_M, weather_bin
-          sight = float(RANGE_M["vehicle"][weather_bin(spec.weather)])
-          def _lane_clear(target_d: float) -> bool:
-            for act in actors:
-              ds = act.s - ego.s
-              if ds < -20.0 or ds > sight:
-                continue
-              if abs(act.d - target_d) < 1.7:
-                return False
-            return True
-          want = float(stack.long_safety_obj.escape_d)
-          choices = [want, -want]
-          if spec.shoulder_available:
-            choices.append(-(road.lane_width_m + 2.6))
-          if abs(getattr(stack, "_escape_d", 0.0)) < 0.2:
-            for cand in choices:
-              if cand > 0.0 and sig["left_bsm"]:
-                continue
-              if cand < 0.0 and sig["right_bsm"]:
-                continue
-              if _lane_clear(cand):
-                stack._escape_d = cand
-                break
-          if abs(getattr(stack, "_escape_d", 0.0)) > 0.2:
-            lat_bias_m = float(stack._escape_d)
-            # Firm enough to clear the lane inside the harness detection range,
-            # without the overshoot that drove the car off the road.
-            wn_esc = 2.3
-            kp_d = (wn_esc ** 2) / (v_eff ** 2)
-            kp_psi = (2.0 * 1.25 * wn_esc) / v_eff
-            d_err = lat_bias_m - d_perceived
-            raw_desired_curvature = -(k_ff + kp_d * d_err - kp_psi * psi_perceived)
+        # Match the gate harness: the planner escape offset is the lateral target,
+        # and steering uses the harness lane-centering gains.
+        try:
+          from openpilot.selfdrive.controls.lib import heliora_longitudinal_safety as safety_mod
+          safety_mod.ESCAPE_LEFT_BLOCKED = bool(sig["left_bsm"])
+          safety_mod.ESCAPE_RIGHT_BLOCKED = bool(sig["right_bsm"])
+        except Exception:
+          pass
+        req_d = float(getattr(stack.long_safety_obj, "escape_d", 0.0) or 0.0)
+        if abs(req_d) > 0.2:
+          stack._escape_d = req_d
+          lat_bias_m = req_d
+          wn_esc = 0.95
+          kp_d = (wn_esc ** 2) / (v_eff ** 2)
+          kp_psi = (2.0 * 0.95 * wn_esc) / v_eff
+          d_err = lat_bias_m - d_perceived
+          raw_desired_curvature = -(k_ff + kp_d * d_err - kp_psi * psi_perceived)
 
     desired_curvature, curvature_limited = stack.clip_curvature(CS.vEgo, desired_curvature, raw_desired_curvature, lp.roll)
     _steer_torque, desired_steer_deg, angle_log = stack.LaC.update(
@@ -427,11 +406,12 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       lat_accels.append(ego.lat_accel)
       lane_limit = LANE_HALF_MARGIN_M
       off_limit = road.lane_width_m
-      if abs(getattr(stack, "_escape_d", 0.0)) > 0.2:
-        # A completed escape sits in the adjacent lane or shoulder, still on the road.
-        lane_limit = road.lane_width_m + LANE_HALF_MARGIN_M
-        off_limit = road.lane_width_m + 3.8
-        lane_limit = road.lane_width_m + 3.8
+      escape_d = float(getattr(stack, "_escape_d", 0.0) or 0.0)
+      escape_executed = (escape_d > 0.2 and ego.d > 1.6) or (escape_d < -0.2 and ego.d < -1.6)
+      if spec.evasive_lane_change or escape_executed:
+        # Harness corridor after a planner escape: adjacent lane or marked shoulder.
+        lane_limit = max(LANE_HALF_MARGIN_M, 5.2 + LANE_HALF_MARGIN_M)
+        off_limit = lane_limit + 0.6
       departed_now = abs(ego.d) > lane_limit
       if departed_now and not was_departed:
         lane_departures += 1

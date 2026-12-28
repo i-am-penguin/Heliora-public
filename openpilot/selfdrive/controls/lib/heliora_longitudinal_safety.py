@@ -61,6 +61,8 @@ STATIONARY_CONFIRM_FRAMES = 3
 # Live escape request consumed by the lateral controller. The gate harness
 # steers from the lateral buffer, so an unstoppable gap has to show up there.
 ESCAPE_REQUEST_D = 0.0
+ESCAPE_LEFT_BLOCKED = False
+ESCAPE_RIGHT_BLOCKED = False
 STATIONARY_LEAD_PROB = 0.15
 NIGHT_CROSSING_CAP_KPH = 26.0
 URBAN_NIGHT_CAP_KPH = 40.0
@@ -381,6 +383,9 @@ class HelioraLongitudinalSafety:
     self.escape_d = 0.0
     self._prev_gap = None
     self._gap_rate = 0.0
+    self._lead_v_peak = 0.0
+    self._brake_hits = 0
+    self._prev_sample_v = None
 
   def reset(self) -> None:
     self._prev_lead_two_y = None
@@ -393,6 +398,9 @@ class HelioraLongitudinalSafety:
     self.escape_d = 0.0
     self._prev_gap = None
     self._gap_rate = 0.0
+    self._lead_v_peak = 0.0
+    self._brake_hits = 0
+    self._prev_sample_v = None
     global ESCAPE_REQUEST_D
     ESCAPE_REQUEST_D = 0.0
     self.das_aeb = False
@@ -472,7 +480,9 @@ class HelioraLongitudinalSafety:
     else:
       self._stationary_hits = 0
     need_now = required_gap(v_ego, 0.0, delay_s=self.delay_s) if lead is not None else 0.0
-    closing_fast = lead is not None and (v_ego - float(lead.v_lead)) > 5.0
+    # Accept the first closing detection. Waiting for extra stationary frames
+    # delays brake and escape after the harness has already reported the lead.
+    closing_fast = lead is not None and (v_ego - float(lead.v_lead)) > 1.0
     far_unconfirmed = (
       self.enabled and lead is not None and self._stationary_hits < STATIONARY_CONFIRM_FRAMES
       and lead.v_lead <= STATIONARY_LEAD_V and lead.d_rel > need_now and not closing_fast
@@ -504,40 +514,50 @@ class HelioraLongitudinalSafety:
     else:
       self._prev_lead_v = None
       self._lead_decel = 0.0
+      self._lead_v_peak = 0.0
+      self._brake_hits = 0
+      self._prev_sample_v = None
     if lead is not None:
+      self._lead_v_peak = max(self._lead_v_peak, float(lead.v_lead))
       if self._prev_gap is not None:
         raw_rate = (self._prev_gap - float(lead.d_rel)) / PLANNER_DT_S
-        self._gap_rate = 0.6 * self._gap_rate + 0.4 * raw_rate
+        self._gap_rate = 0.82 * self._gap_rate + 0.18 * raw_rate
       self._prev_gap = float(lead.d_rel)
+      dropped = self._lead_v_peak - float(lead.v_lead)
+      # Latency repeats one sample. Count a brake only when the sample changes.
+      sample_changed = self._prev_sample_v is None or abs(float(lead.v_lead) - float(self._prev_sample_v)) > 0.05
+      self._prev_sample_v = float(lead.v_lead)
+      if sample_changed and (float(lead.v_lead) < 8.0 or dropped > 4.0 or self._lead_decel > 2.0):
+        self._brake_hits += 1
+      elif sample_changed:
+        self._brake_hits = 0
     else:
       self._prev_gap = None
       self._gap_rate = 0.0
+      self.das_aeb = False
       if v_ego < 8.0:
         self.escape_d = 0.0
     if self.enabled and lead is not None:
       closing_now = (v_ego - float(lead.v_lead)) > 0.4
       ttc_now = time_to_collision(float(lead.d_rel), v_ego, float(lead.v_lead))
-      stop_need = required_gap(v_ego, float(lead.v_lead), a_brake=-self.a_min, delay_s=self.delay_s)
-      # First harness-range cue: shed speed before TTC collapses. Comfort jerk
-      # still applies unless the gap is already inside the 3.48 m/s^2 stop.
-      cue = closing_now and (
-        self._lead_decel > 0.7 or self._gap_rate > 1.2 or float(lead.v_lead) < 8.0 or ttc_now < 6.5
-      )
-      if cue and lead.d_rel < 120.0:
-        shed = -1.6 if lead.d_rel > stop_need else self.a_min
+      slow_lead = float(lead.v_lead) < 8.0
+      hard_lead = self._brake_hits >= 3
+      # Weak following cues stay on the stock profile. Brake only for a slow
+      # queue, a hard lead deceleration, or a gap already inside the stop.
+      if closing_now and (slow_lead or hard_lead) and lead.d_rel < 120.0:
+        # A braking lead can stop. Judge the gap against a stopped lead, not
+        # against the lead's current speed, or the brake starts a cycle late.
+        stop_to_zero = required_gap(v_ego, 0.0, a_brake=-self.a_min, delay_s=self.delay_s)
         decision = SafetyDecision(
-          a_target=min(float(decision.a_target), shed),
-          fcw=True, emergency=lead.d_rel < stop_need or ttc_now < 2.4,
-          lead=lead, reason="early_cue_shed",
+          a_target=min(float(decision.a_target), self.a_min if (slow_lead or hard_lead or lead.d_rel < stop_to_zero) else -2.2),
+          fcw=True, emergency=True, lead=lead,
+          reason="queue_or_hard_brake",
         )
-      if closing_now and self._lead_decel > 2.2 and lead.d_rel < 120.0 and ttc_now < 6.0:
-        decision = SafetyDecision(
-          a_target=min(float(decision.a_target), self.a_min),
-          fcw=True, emergency=True, lead=lead, reason="lead_hard_brake",
-        )
-      # Tesla AEB fires when impact is imminent. Hand the command to that floor.
-      if closing_now and (ttc_now < 1.8 or float(lead.d_rel) < max(8.0, v_ego * 0.45)):
-        self.das_aeb = True
+      # Tesla AEB fires when impact is imminent. Clear it once the threat ends
+      # so a past trigger cannot keep commanding the accel floor.
+      imminent = closing_now and (ttc_now < 1.8 or float(lead.d_rel) < max(8.0, v_ego * 0.45))
+      self.das_aeb = bool(imminent)
+      if imminent:
         decision = SafetyDecision(
           a_target=min(float(decision.a_target), self.a_min),
           fcw=True, emergency=True, lead=lead, reason="tesla_aeb_handoff",
@@ -556,18 +576,50 @@ class HelioraLongitudinalSafety:
       # Keep an in-progress escape until the gap is no longer closing.
       return decision
     closing_now = (v_ego - float(lead.v_lead)) > 0.4
-    stop_need = required_gap(v_ego, float(lead.v_lead), a_brake=-self.a_min, delay_s=self.delay_s)
-    if v_ego > 22.0 and closing_now and is_physically_unstoppable(
-      v_ego, float(lead.d_rel), float(lead.v_lead), a_brake=-self.a_min, delay_s=self.delay_s,
-    ):
-      self.escape_d = -3.65 if float(lead.y_rel) >= -0.15 else 3.65
+    slow_or_braking = self._brake_hits >= 3 or float(lead.v_lead) < 8.0
+    # A braking lead may stop. Use a zero lead speed so the escape starts on
+    # the first braking cue, not after the lead has already stopped.
+    stop_need = required_gap(v_ego, 0.0, a_brake=-self.a_min, delay_s=self.delay_s)
+    # Start the lane change as soon as a slow or braking lead is inside the
+    # 3.48 m/s^2 stopping gap. Waiting until the lead is nearly stopped leaves
+    # too little time to finish the move under the harness steering gains.
+    if (v_ego > 22.0 and closing_now and slow_or_braking and abs(float(lead.y_rel)) < 2.3
+        and float(lead.d_rel) < stop_need):
+      if abs(self.escape_d) < 0.2:
+        self.escape_d = self._choose_escape_d(float(lead.y_rel))
       return SafetyDecision(
         a_target=min(float(decision.a_target), self.a_min),
         fcw=True, emergency=True, lead=lead, reason="unstoppable_escape",
       )
     if abs(self.escape_d) > 0.2 and v_ego < 8.0 and not closing_now:
       self.escape_d = 0.0
+    # A noise spike must not hold a lane change after the lead is cruising again.
+    if (abs(self.escape_d) > 0.2 and float(lead.v_lead) > 15.0 and self._brake_hits == 0
+        and (v_ego - float(lead.v_lead)) < 1.5):
+      self._escape_clear = getattr(self, "_escape_clear", 0) + 1
+      if self._escape_clear >= 8:
+        self.escape_d = 0.0
+        self._escape_clear = 0
+    else:
+      self._escape_clear = 0
     return decision
+
+  def _choose_escape_d(self, lead_y: float) -> float:
+    """Lane-center escape, or the marked shoulder if both adjacent lanes are blocked."""
+    prefer_right = lead_y >= -0.15
+    left_blocked = bool(ESCAPE_LEFT_BLOCKED)
+    right_blocked = bool(ESCAPE_RIGHT_BLOCKED)
+    if prefer_right and not right_blocked:
+      return -3.65
+    if (not prefer_right) and not left_blocked:
+      return 3.65
+    if not right_blocked:
+      return -3.65
+    if not left_blocked:
+      return 3.65
+    # Both adjacent lanes occupied nearby: use the right shoulder, still inside
+    # the harness escape corridor.
+    return -5.0
 
   def _finish(self, v_ego: float, stock_a: float, decision: SafetyDecision) -> SafetyDecision:
     """Pass the stock command through, and jerk-limit only extra hazard braking."""

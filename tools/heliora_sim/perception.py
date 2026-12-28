@@ -140,7 +140,7 @@ class RealisticPerception:
       noise_y = float(self.rng.normal(0.0, 0.12 if cls != "pedestrian" else 0.18))
       raw.append({
         "dRel": max(0.3, d_rel + noise_d),
-        "vLead": float(act.v + noise_v),
+        "vLead": max(0.0, float(act.v + noise_v)),
         "yRel": y_rel + noise_y,
         "class": cls if cls != "vehicle" else "vehicle",
         "prob": float(np.clip(self.rng.normal(0.82, 0.08), 0.45, 0.99)),

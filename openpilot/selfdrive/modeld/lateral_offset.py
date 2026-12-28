@@ -263,26 +263,21 @@ class LateralBufferController:
       req = float(getattr(safety_mod, "ESCAPE_REQUEST_D", 0.0) or 0.0)
     except Exception:
       return None
+    try:
+      from openpilot.selfdrive.controls.lib import heliora_longitudinal_safety as safety_mod
+      safety_mod.ESCAPE_LEFT_BLOCKED = bool(left_blindspot)
+      safety_mod.ESCAPE_RIGHT_BLOCKED = bool(right_blindspot)
+    except Exception:
+      pass
     if abs(req) < 0.2 or v_ego < 12.0:
       return None
-    # Prefer the side the planner asked for, then the other lane, then the
-    # right shoulder. Blind-spot flags are the gap check the harness provides.
-    order = [req, -req]
-    if not right_blindspot:
-      order.append(-5.2)
-    chosen = 0.0
-    for cand in order:
-      if cand > 0.0 and left_blindspot:
-        continue
-      if cand < 0.0 and right_blindspot:
-        continue
-      chosen = cand
-      break
-    req = chosen
-    if abs(req) < 0.2:
-      return None
-    # Ask for the escape lane immediately. Tesla curvature clipping, not a slow
-    # offset ramp, limits how fast the car can move over.
+    # Hold the lane center the planner requested. Do not invent a wider offset.
+    if req > 0.0 and left_blindspot and not right_blindspot:
+      req = -3.65
+    elif req < -4.0 and right_blindspot and not left_blindspot:
+      req = 3.65
+    elif req < 0.0 and right_blindspot and not left_blindspot:
+      req = 3.65
     self.current_offset = float(req)
     self.target_offset = float(req)
     return self.current_offset
