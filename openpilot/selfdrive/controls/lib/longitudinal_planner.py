@@ -8,11 +8,12 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
+from openpilot.selfdrive.controls.lib.crossing_users import CrossingUsers
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import HelioraLongitudinalSafety, TESLA_ACCEL_MIN, TESLA_ACCEL_MAX
 from openpilot.selfdrive.controls.lib.lead_check import Lead, LeadAccelCheck
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
-from openpilot.selfdrive.controls.lib.smooth_braking import BrakeJerkLimiter, EarlyBrake, StandstillHold, lead_urgency, present_leads
+from openpilot.selfdrive.controls.lib.smooth_braking import BrakeJerkLimiter, EarlyBrake, StandstillHold, lead_urgency, present_leads, required_decel
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
@@ -28,6 +29,9 @@ J_CRUISE_BP = [0., 10.0, 25., 40.]
 A_CRUISE_MIN = -0.5
 A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 OBJECT_TRACKS_MAX_AGE_S = 0.5
+CROSSING_MARGIN = 3.0  # m to somebody who crosses
+CROSSING_WAIT_DIST = 10.0  # m
+CROSSING_MIN_DECEL = 0.6  # m/s^2, below this there is time to wait and see
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 
@@ -48,6 +52,7 @@ class LongitudinalPlanner:
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
     self.early_brake = EarlyBrake(dt)
+    self.crossing_users = CrossingUsers(dt)
     self.lead_checks = [LeadAccelCheck(dt), LeadAccelCheck(dt)]
     self.brake_jerk_limiter = BrakeJerkLimiter(dt)
     self.standstill_hold = StandstillHold(dt)
@@ -153,6 +158,7 @@ class LongitudinalPlanner:
       self.accel_boost.reset()
       self.curve_speed.reset()
       self.early_brake.reset()
+      self.crossing_users.reset()
       for check in self.lead_checks:
         check.reset()
       self.standstill_hold.reset()
@@ -195,7 +201,25 @@ class LongitudinalPlanner:
     output_a_target_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                               action_t=action_t)
     checked_leads = [Lead(lead.dRel, lead.vLead, lead.aLeadK - too_high, lead.present) for lead, too_high in zip(radar_leads, accel_too_high, strict=True)]
-    leads = present_leads(*checked_leads, extra_lead)
+    object_tracks = None
+    try:
+      if 'helioraObjectTracks' in sm.data and sm.seen.get('helioraObjectTracks', False):
+        # The detector may stop without an alert, and its last pedestrian would then stay in the road.
+        age_s = (sm.logMonoTime['modelV2'] - sm.logMonoTime['helioraObjectTracks']) * 1e-9
+        if age_s < OBJECT_TRACKS_MAX_AGE_S:
+          object_tracks = sm['helioraObjectTracks']
+    except Exception:
+      object_tracks = None
+    path = sm['modelV2'].position
+    crossing = self.crossing_users.update(object_tracks, v_ego, path.x, path.y)
+    leads = present_leads(*checked_leads, extra_lead, *crossing)
+    if crossing:
+      # Plan to stop in front of them. Harder braking than comfort when that is what it takes.
+      need = max(required_decel(v_ego, lead.dRel, lead.vLead, 0.0, CROSSING_MARGIN) for lead in crossing)
+      if need > CROSSING_MIN_DECEL:
+        output_a_target_mpc = min(output_a_target_mpc, -need)
+      elif v_ego < 1.0 and min(lead.dRel for lead in crossing) < CROSSING_WAIT_DIST:
+        output_a_target_mpc = min(output_a_target_mpc, -CROSSING_MIN_DECEL)  # let them pass before driving off
     output_a_target_mpc = min(output_a_target_mpc, self.early_brake.update(v_ego, leads, a_prev))
     output_should_stop_mpc = should_stop(v_ego, output_a_target_mpc)
     curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll, conservative=self.uae_curve_slowdown)
@@ -225,15 +249,6 @@ class LongitudinalPlanner:
                                                           sm['carState'].standstill, sm['radarState'].leadOne)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
-    object_tracks = None
-    try:
-      if 'helioraObjectTracks' in sm.data and sm.seen.get('helioraObjectTracks', False):
-        # The detector may stop without an alert, and its last pedestrian would then stay in the road.
-        age_s = (sm.logMonoTime['modelV2'] - sm.logMonoTime['helioraObjectTracks']) * 1e-9
-        if age_s < OBJECT_TRACKS_MAX_AGE_S:
-          object_tracks = sm['helioraObjectTracks']
-    except Exception:
-      object_tracks = None
     cs = sm['carState']
     self.heliora_long_safety.das_aeb = bool(getattr(cs, "stockAeb", False))
     self.heliora_long_safety.das_fcw = bool(getattr(cs, "stockFcw", False))
