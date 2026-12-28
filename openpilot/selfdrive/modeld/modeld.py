@@ -338,8 +338,8 @@ def main(demo=False):
   pub_socks = ["modelV2", "drivingModelData", "cameraOdometry"] + (["chestnutGpuState"] if CHESTNUT else [])
   pm = PubMaster(pub_socks + (["helioraMultiCamState"] if "helioraMultiCamState" in SERVICE_LIST else []))
   sm_socks = ["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-              "carControl", "controlsState", "lateralDelay", "can"]
-  ignore_mc: list[str] = ["can"]
+              "carControl", "controlsState", "lateralDelay"]
+  ignore_mc: list[str] = []
   if "helioraMultiCamPerception" in SERVICE_LIST:
     sm_socks.append("helioraMultiCamPerception")
     # Optional on stock logs; fusion falls back when the feed is missing or stale.
@@ -405,19 +405,6 @@ def main(demo=False):
       das_parser = None
       can_sock = None
 
-  if CP.brand == "tesla":
-    try:
-      from opendbc.can.parser import CANParser
-      from opendbc.car.tesla.values import DBC, CANBUS
-      from opendbc.car import Bus
-      das_parser = CANParser(DBC[CP.carFingerprint][Bus.party], [
-        ("DAS_status", float("nan")),
-        ("DAS_status2", float("nan")),
-        ("DAS_road", float("nan")),
-      ], CANBUS.autopilot_party)
-    except Exception:
-      das_parser = None
-
   # TODO this needs more thought, use .2s extra for now to estimate other delays
   # TODO Move smooth seconds to action function
   long_delay = CP.longitudinalActuatorDelay + LONG_SMOOTH_SECONDS
@@ -459,23 +446,13 @@ def main(demo=False):
       meta_extra = meta_main
 
     sm.update(0)
-    if das_parser is not None and sm.updated.get("can", False):
-      try:
-        from openpilot.selfdrive.pandad import can_capnp_to_list
-        parser_vl = getattr(das_parser, "vl", None)
-        update_bytes = getattr(das_parser, "update_from_capnp_bytes", None)
-        if callable(update_bytes):
-          update_bytes(sm["can"])
-        elif hasattr(das_parser, "update"):
-          das_parser.update(can_capnp_to_list(sm["can"]))
-        if parser_vl is not None:
-          last_can_cues = decode_das_laneless_cues(
-            dict(parser_vl["DAS_status"]) if "DAS_status" in parser_vl else None,
-            dict(parser_vl["DAS_status2"]) if "DAS_status2" in parser_vl else None,
-            dict(parser_vl["DAS_road"]) if "DAS_road" in parser_vl else None,
-          )
-      except Exception:
-        pass
+    if das_parser is not None and can_sock is not None:
+      last_das_vision = das_parser.update_from_capnp_bytes(messaging.drain_sock_raw(can_sock))
+      if last_das_vision.valid:
+        vl = das_parser.cp.vl
+        last_can_cues = decode_das_laneless_cues(dict(vl["DAS_status"]), dict(vl["DAS_status2"]), dict(vl["DAS_road"]))
+      else:
+        last_can_cues = CanLanelessCues()
     desire = DH.desire
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
@@ -535,11 +512,6 @@ def main(demo=False):
         perception_age_ms=last_perception_age_ms if last_perception is not None else float("inf"),
         v_ego_mps=v_ego,
       )
-      if das_parser is not None and can_sock is not None:
-        can_strs = messaging.drain_sock_raw(can_sock)
-        update_fn = getattr(das_parser, "update_from_capnp_bytes", None)
-        if callable(update_fn):
-          last_das_vision = update_fn(can_strs)
       fused_mc = fuse_can_vision(fused_mc, last_das_vision)
       last_fused_mc = fused_mc
       use_threat_scales = bool(fused_mc.multicam_active or fused_mc.can_vision_active)
@@ -562,7 +534,7 @@ def main(demo=False):
         left_side_collision=bool(fused_mc.left_side_collision),
         right_side_collision=bool(fused_mc.right_side_collision),
       )
-      buf_offset = clamp_away_from_collision(buf_offset, last_das_vision)
+      buf_offset = lateral_buffer.current_offset = clamp_away_from_collision(buf_offset, last_das_vision)
       model_transform_main, model_transform_extra = camera_offset_helper.apply(
         base_transform_main, base_transform_extra,
         camera_height, extra_offset=buf_offset + fused_mc.lane_center_correction_m,
@@ -699,6 +671,7 @@ def main(demo=False):
         st.leftLaneConf = float(last_fused_mc.lanes.left_lane_prob)
         st.rightLaneY = float(last_fused_mc.lanes.right_lane_y or 0.0)
         st.rightLaneConf = float(last_fused_mc.lanes.right_lane_prob)
+        st.lateralShiftM = float(lateral_buffer.current_offset)
         st.laneCenterCorrectionM = float(last_fused_mc.lane_center_correction_m)
         st.leftGapM = float(last_fused_mc.left_gap_m if last_fused_mc.left_gap_m is not None else -1.0)
         st.rightGapM = float(last_fused_mc.right_gap_m if last_fused_mc.right_gap_m is not None else -1.0)
