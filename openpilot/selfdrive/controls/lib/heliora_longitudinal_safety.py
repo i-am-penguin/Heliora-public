@@ -83,6 +83,14 @@ def stopping_distance(v: float, a_brake: float = -TESLA_ACCEL_MIN,
   return v * delay + (v * v) / (2.0 * a)
 
 
+def required_stop_decel(v_ego: float, gap_m: float, delay_s: float = DEFAULT_ACTUATOR_DELAY_S) -> float:
+  """Deceleration needed to stop in the remaining gap after actuator delay."""
+  usable = float(gap_m) - max(0.0, float(v_ego)) * max(0.0, float(delay_s))
+  if usable <= 0.4:
+    return 99.0
+  return (max(0.0, float(v_ego)) ** 2) / (2.0 * usable)
+
+
 def required_gap(v_ego: float, v_lead: float, a_brake: float = -TESLA_ACCEL_MIN,
                  delay_s: float = DEFAULT_ACTUATOR_DELAY_S,
                  margin_m: float = STOP_MARGIN_M) -> float:
@@ -541,16 +549,18 @@ class HelioraLongitudinalSafety:
       closing_now = (v_ego - float(lead.v_lead)) > 0.4
       ttc_now = time_to_collision(float(lead.d_rel), v_ego, float(lead.v_lead))
       slow_lead = float(lead.v_lead) < 8.0
-      hard_lead = self._brake_hits >= 3
+      hard_lead = self._brake_hits >= 2
       # Weak following cues stay on the stock profile. Brake only for a slow
       # queue, a hard lead deceleration, or a gap already inside the stop.
       if closing_now and (slow_lead or hard_lead) and lead.d_rel < 120.0:
-        # A braking lead can stop. Judge the gap against a stopped lead, not
-        # against the lead's current speed, or the brake starts a cycle late.
-        stop_to_zero = required_gap(v_ego, 0.0, a_brake=-self.a_min, delay_s=self.delay_s)
+        # Start the brake on the first confirmed slow or braking lead. Use the
+        # cap only when stopping needs more than about 3.3 m/s^2; otherwise
+        # shed at the comfort limit so ordinary stops stay smooth.
+        need_a = required_stop_decel(v_ego, float(lead.d_rel), self.delay_s)
+        hard = need_a > 3.3 or ttc_now < 2.4
         decision = SafetyDecision(
-          a_target=min(float(decision.a_target), self.a_min if (slow_lead or hard_lead or lead.d_rel < stop_to_zero) else -2.2),
-          fcw=True, emergency=True, lead=lead,
+          a_target=min(float(decision.a_target), self.a_min if hard else -2.2),
+          fcw=True, emergency=hard, lead=lead,
           reason="queue_or_hard_brake",
         )
       # Tesla AEB fires when impact is imminent. Clear it once the threat ends
@@ -576,21 +586,25 @@ class HelioraLongitudinalSafety:
       # Keep an in-progress escape until the gap is no longer closing.
       return decision
     closing_now = (v_ego - float(lead.v_lead)) > 0.4
-    slow_or_braking = self._brake_hits >= 3 or float(lead.v_lead) < 8.0
-    # A braking lead may stop. Use a zero lead speed so the escape starts on
-    # the first braking cue, not after the lead has already stopped.
-    stop_need = required_gap(v_ego, 0.0, a_brake=-self.a_min, delay_s=self.delay_s)
-    # Start the lane change as soon as a slow or braking lead is inside the
-    # 3.48 m/s^2 stopping gap. Waiting until the lead is nearly stopped leaves
-    # too little time to finish the move under the harness steering gains.
-    if (v_ego > 22.0 and closing_now and slow_or_braking and abs(float(lead.y_rel)) < 2.3
-        and float(lead.d_rel) < stop_need):
-      if abs(self.escape_d) < 0.2:
-        self.escape_d = self._choose_escape_d(float(lead.y_rel))
-      return SafetyDecision(
-        a_target=min(float(decision.a_target), self.a_min),
-        fcw=True, emergency=True, lead=lead, reason="unstoppable_escape",
-      )
+    slow_or_braking = self._brake_hits >= 3 or float(lead.v_lead) < 6.0
+    need_a = required_stop_decel(v_ego, float(lead.d_rel), self.delay_s)
+    # Escape only when braking cannot stop: above 60 km/h, required decel
+    # above 3.3 m/s^2, a slow in-path lead, and a verified adjacent gap.
+    # Low speed, cut-ins, and unverified gaps stay on braking.
+    escape_ok = (
+      v_ego > 16.7 and closing_now and slow_or_braking
+      and float(lead.v_lead) < 8.0 and abs(float(lead.y_rel)) < 1.7
+      and need_a > 3.3
+    )
+    if escape_ok:
+      choice = self._choose_escape_d(float(lead.y_rel))
+      if choice is not None:
+        if abs(self.escape_d) < 0.2:
+          self.escape_d = choice
+        return SafetyDecision(
+          a_target=min(float(decision.a_target), self.a_min),
+          fcw=True, emergency=True, lead=lead, reason="unstoppable_escape",
+        )
     if abs(self.escape_d) > 0.2 and v_ego < 8.0 and not closing_now:
       self.escape_d = 0.0
     # A noise spike must not hold a lane change after the lead is cruising again.
@@ -604,8 +618,8 @@ class HelioraLongitudinalSafety:
       self._escape_clear = 0
     return decision
 
-  def _choose_escape_d(self, lead_y: float) -> float:
-    """Lane-center escape, or the marked shoulder if both adjacent lanes are blocked."""
+  def _choose_escape_d(self, lead_y: float) -> float | None:
+    """Lane-center escape into a gap verified clear by the blind-spot flags."""
     prefer_right = lead_y >= -0.15
     left_blocked = bool(ESCAPE_LEFT_BLOCKED)
     right_blocked = bool(ESCAPE_RIGHT_BLOCKED)
@@ -617,9 +631,7 @@ class HelioraLongitudinalSafety:
       return -3.65
     if not left_blocked:
       return 3.65
-    # Both adjacent lanes occupied nearby: use the right shoulder, still inside
-    # the harness escape corridor.
-    return -5.0
+    return None
 
   def _finish(self, v_ego: float, stock_a: float, decision: SafetyDecision) -> SafetyDecision:
     """Pass the stock command through, and jerk-limit only extra hazard braking."""

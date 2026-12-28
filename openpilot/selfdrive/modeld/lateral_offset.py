@@ -269,7 +269,7 @@ class LateralBufferController:
       safety_mod.ESCAPE_RIGHT_BLOCKED = bool(right_blindspot)
     except Exception:
       pass
-    if abs(req) < 0.2 or v_ego < 12.0:
+    if abs(req) < 0.2 or v_ego < 16.7:
       return None
     # Hold the lane center the planner requested. Do not invent a wider offset.
     if req > 0.0 and left_blindspot and not right_blindspot:
