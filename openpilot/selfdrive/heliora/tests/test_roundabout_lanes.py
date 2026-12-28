@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from openpilot.selfdrive.heliora.nav_lane_change import Lane, NavLaneChangePlanner, NavLaneInputs, Phase, has_right_exit, roundabout_lane_goes, roundabout_lanes
+from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter, is_maneuver
 from openpilot.selfdrive.navigation.navd import RouteEngine
 
 THREE = (Lane(True, ("left", "straight")), Lane(True, ("straight",)), Lane(True, ("straight", "right")))
@@ -212,6 +213,82 @@ class TestNavd(unittest.TestCase):
       with patch.object(engine, "_apply_offline_route", return_value=False):
         engine.calculate_route((55.1, 25.1))
     self.assertEqual(get.call_args.kwargs["params"]["roundabout_exits"], "true")
+
+
+def offline_roundabout(split_m=12.0):
+  """Four roads into a circle with separate entry and exit arms, driven on the right. The roads start and end 300 m away."""
+  m = 1 / 111195.0
+  nodes, edges = [], []
+
+  def node(name, east, north):
+    nodes.append({"id": name, "lat": 25.0 + north * m, "lon": 55.0 + east * m / math.cos(math.radians(25.0))})
+
+  def edge(a, b, **kw):
+    pa, pb = (next(n for n in nodes if n["id"] == x) for x in (a, b))
+    bearing = math.degrees(math.atan2((pb["lon"] - pa["lon"]) * math.cos(math.radians(25.0)), pb["lat"] - pa["lat"])) % 360.0
+    edges.append({"from": a, "to": b, "bidirectional": False, "bearing": bearing, "name": f"{a}-{b}", **kw})
+
+  arms = {"e": 0.0, "n": 90.0, "w": 180.0, "s": 270.0}
+  ring = []
+  for arm, angle in arms.items():
+    a = math.radians(angle)
+    split = math.asin(split_m / RADIUS_M)
+    # Counter-clockwise, an arm's exit comes before its entry
+    for kind, at in (("out", a - split), ("in", a + split)):
+      ring.append(f"{arm}_{kind}")
+      node(ring[-1], RADIUS_M * math.cos(at), RADIUS_M * math.sin(at))
+    for name in (f"{arm}_from", f"{arm}_to"):
+      node(name, 300.0 * math.cos(a), 300.0 * math.sin(a))
+    near = (RADIUS_M + 40.0) / 300.0  # where the arm splits
+    shape = [(25.0 + (nodes[-1]["lat"] - 25.0) * near, 55.0 + (nodes[-1]["lon"] - 55.0) * near)]
+    edge(f"{arm}_from", f"{arm}_in", shape=shape)
+    edge(f"{arm}_out", f"{arm}_to", shape=shape)
+  for a, b in zip(ring, ring[1:] + ring[:1], strict=True):
+    edge(a, b, roundabout=True)
+  return UAEOfflineRouter({"nodes": nodes, "edges": edges})
+
+
+def offline_plan(router, arm):
+  with patch.object(router, "nearest_candidates", side_effect=[[router.nodes["s_from"]], [router.nodes[f"{arm}_to"]]]):
+    return router.route(0.0, 0.0, 1.0, 1.0)
+
+
+class TestOffline(unittest.TestCase):
+  def test_one_maneuver_in_and_one_out(self):
+    for split in (4.0, 12.0):
+      router = offline_roundabout(split)
+      for arm, way in (("e", "right"), ("n", "straight"), ("w", "left"), ("s", "uturn")):
+        with self.subTest(arm=arm, split=split):
+          maneuvers = [(s.node_id, s.maneuver_type, s.maneuver_modifier) for s in offline_plan(router, arm).steps if is_maneuver(s)]
+          self.assertEqual(maneuvers, [("s_in", "roundabout", way), (f"{arm}_out", "exit roundabout", "right"), (f"{arm}_to", "arrive", "straight")])
+
+  def test_navd_passes_it_on(self):
+    router = offline_roundabout()
+    plan = offline_plan(router, "w")
+    engine = RouteEngine(MagicMock(), MagicMock(), params=MagicMock(get=MagicMock(return_value=None)))
+    engine.last_position = (55.0, 25.0 - 250.0 / 111195.0)
+    with patch("openpilot.selfdrive.heliora.offline_nav.UAEOfflineRouter", return_value=MagicMock(route=MagicMock(return_value=plan))):
+      self.assertTrue(engine._apply_offline_route((54.99, 25.0)))
+    engine.send_instruction()
+    inst = engine.pm.send.call_args.args[1].navInstruction
+    self.assertEqual((inst.maneuverType, inst.maneuverModifier), ("roundabout", "left"))
+    self.assertAlmostEqual(inst.maneuverDistance, 250.0 - RADIUS_M, delta=5.0)
+    # The lane rules act on it: get in the left lane before the entry
+    planner = NavLaneChangePlanner()
+    for t in range(20):
+      plan = planner.update(NavLaneInputs(t=t * 0.05, v_ego=14.0, maneuver_type=inst.maneuverType, modifier=inst.maneuverModifier,
+                                          distance_m=180.0, lane_left=True, lane_right=False))
+    self.assertIn("left", plan.advisory.lower())
+
+  def test_real_roundabouts(self):
+    router = UAEOfflineRouter()
+    circle = {n for n, edges in router.adj.items() for e in edges if e.roundabout and 24.0 <= router.nodes[n].lat <= 24.45 and router.nodes[n].lon >= 55.45}
+    self.assertGreater(len(circle), 1000)
+    steps = router.route(24.2220, 55.7820, 24.1780, 55.7390).steps
+    entries = [s for s in steps if s.maneuver_type == "roundabout"]
+    self.assertTrue(entries)
+    self.assertTrue(all(s.node_id in circle for s in entries))
+    self.assertFalse([s for s in steps if s.maneuver_type == "turn" and s.node_id in circle])
 
 
 if __name__ == "__main__":
