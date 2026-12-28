@@ -5,6 +5,9 @@ name: heliora tests
 # Uses only free standard runners. Never download the sealed holdout or private drive clips here.
 
 on:
+  push:
+    branches:
+      - 'heliora/*-candidate'  # pull requests that pass alone can still break each other once merged
   pull_request:
   workflow_dispatch:
 
