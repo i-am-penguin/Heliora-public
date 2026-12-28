@@ -34,14 +34,19 @@ class InLanePass:
     self.seen_time = 0.0
     self.unseen_time = 0.0
 
-  def update(self, leads, path_x, path_y, v_ego: float, dt: float) -> float | None:
-    """Returns the offset to ask for in meters, + = left, or None. The leads and path use the model's y, + = right."""
+  def update(self, leads, left_line, right_line, v_ego: float, dt: float) -> float | None:
+    """
+    Returns the offset to ask for in meters, + = left, or None. The leads and lane lines use the model's y, + = right.
+
+    The stopped car is measured from the middle between the lane lines. Both come from the same image, so this also
+    works in curves and while the car is moving over. The model's path wanders too much for it.
+    """
     if v_ego < MIN_SPEED and self.distance is None:
       return None
 
     if self.distance is not None:
       self.distance -= v_ego * dt
-    stopped = self._nearest_stopped(leads, path_x, path_y)
+    stopped = self._nearest_stopped(leads, left_line, right_line)
     if stopped is not None:
       distance, side = stopped
       if self.distance is None or side * self.side < 0.0:
@@ -68,14 +73,14 @@ class InLanePass:
     return float(-np.sign(self.side) * min(needed, MAX_REQUEST))
 
   @staticmethod
-  def _nearest_stopped(leads, path_x, path_y) -> tuple[float, float] | None:
+  def _nearest_stopped(leads, left_line, right_line) -> tuple[float, float] | None:
     nearest = None
     for lead in leads:
-      if lead.prob < MIN_LEAD_PROB or not len(lead.x) or not len(lead.y) or not len(lead.v) or not len(path_x):
+      if lead.prob < MIN_LEAD_PROB or not len(lead.x) or not len(lead.y) or not len(lead.v) or not len(left_line.x) or not len(right_line.x):
         continue
       distance = float(lead.x[0])
       if lead.v[0] > MAX_STOPPED_SPEED or not 0.0 < distance < MAX_DISTANCE or (nearest is not None and distance >= nearest[0]):
         continue
-      # the path runs along the lane center, so this also works in curves and while the car is already moved over
-      nearest = distance, float(np.interp(distance, path_x, path_y)) - float(lead.y[0])
+      center = 0.5 * (np.interp(distance, left_line.x, left_line.y) + np.interp(distance, right_line.x, right_line.y))
+      nearest = distance, float(center) - float(lead.y[0])
     return nearest

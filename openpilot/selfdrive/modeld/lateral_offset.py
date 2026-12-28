@@ -32,6 +32,8 @@ MAX_OFFSET_RATE = 0.20    # meters/second max ramp-in and ramp-out rate
 MAX_OFFSET_ACCEL = 0.20   # meters/second^2, so shifts start and end gently
 CLEAR_HOLD_S = 1.5        # keep the shift this long after a side clears. Tesla sends blind-spot flags at 2 Hz
 BLINDSPOT_SCALE = 0.6     # share of MAX_BUFFER_OFFSET for a vehicle that is only alongside (0.30 m)
+PASS_OFFSET_RATE = 0.40   # meters/second, for a requested offset. It has to be ready before the obstacle
+PASS_OFFSET_ACCEL = 0.40  # meters/second^2
 MIN_SPEED_MS = 15.0 / 3.6  # urban / roundabout buffer; was 40 km/h and stayed off in slow traffic
 MIN_LANE_PROB = 0.5        # minimum opposite lane-line confidence
 MAX_ROAD_EDGE_STD = 1.0    # road-edge std threshold to treat as confident
@@ -74,6 +76,13 @@ def apply_camera_offset(model_transform: np.ndarray, model_intrinsics: np.ndarra
   return (model_transform @ shear).astype(np.float32)
 
 
+def apply_camera_yaw(model_transform: np.ndarray, model_intrinsics: np.ndarray, yaw: float) -> np.ndarray:
+  """Render the model input from a camera turned yaw (rad, small) to the right, so the model steers to the left."""
+  turn = np.eye(3, dtype=np.float32)
+  turn[0, 2] = np.float32(yaw * float(model_intrinsics[0, 0]))
+  return (model_transform @ turn).astype(np.float32)
+
+
 class CameraOffsetHelper:
   """
   Smoothly applies the CameraOffset parameter (and optional dynamic lateral offset)
@@ -96,14 +105,15 @@ class CameraOffsetHelper:
     return self.actual_offset
 
   def apply(self, base_transform_main: np.ndarray, base_transform_extra: np.ndarray,
-            height: float, extra_offset: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+            height: float, extra_offset: float = 0.0, extra_yaw: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
     total_offset = self.actual_offset + (extra_offset if math.isfinite(extra_offset) else 0.0)
     total_offset = float(np.clip(total_offset, -MAX_TOTAL_OFFSET, MAX_TOTAL_OFFSET))
-    if total_offset == 0.0:
+    extra_yaw = extra_yaw if math.isfinite(extra_yaw) else 0.0
+    if total_offset == 0.0 and extra_yaw == 0.0:
       return base_transform_main, base_transform_extra
     tfm_main = apply_camera_offset(base_transform_main, medmodel_intrinsics, height, total_offset)
     tfm_extra = apply_camera_offset(base_transform_extra, sbigmodel_intrinsics, height, total_offset)
-    return tfm_main, tfm_extra
+    return apply_camera_yaw(tfm_main, medmodel_intrinsics, extra_yaw), apply_camera_yaw(tfm_extra, sbigmodel_intrinsics, extra_yaw)
 
 
 @dataclass(frozen=True)
@@ -156,6 +166,7 @@ class LateralBufferController:
     self.current_offset: float = 0.0
     self.target_offset: float = 0.0
     self.offset_rate: float = 0.0
+    self.passing = False  # moving for a requested offset, or back from one
     self._held_scale = [0.0, 0.0]  # left, right
     self._hold_s = [0.0, 0.0]
 
@@ -176,15 +187,25 @@ class LateralBufferController:
 
   def _ramp(self, dt: float) -> None:
     """Move towards the target with limited speed and acceleration, slowing down in time to stop on it."""
+    max_rate, max_accel = (PASS_OFFSET_RATE, PASS_OFFSET_ACCEL) if self.passing else (self.max_rate, MAX_OFFSET_ACCEL)
     error = self.target_offset - self.current_offset
-    speed = min(self.max_rate, math.sqrt(MAX_OFFSET_ACCEL * abs(error)))  # brakes at half the limit, which leaves room to follow it
-    max_change = MAX_OFFSET_ACCEL * dt
+    speed = min(max_rate, math.sqrt(max_accel * abs(error)))  # brakes at half the limit, which leaves room to follow it
+    max_change = max_accel * dt
     self.offset_rate += float(np.clip(math.copysign(speed, error) - self.offset_rate, -max_change, max_change))
     step = self.offset_rate * dt
     if step * error >= 0.0 and abs(step) >= abs(error):
       self.current_offset, self.offset_rate = self.target_offset, 0.0
     else:
       self.current_offset = float(np.clip(self.current_offset + step, -self.max_offset, self.max_offset))
+
+  def image_yaw(self, v_ego: float) -> float:
+    """
+    Angle (rad, + = left) between the lane and the path that follows the moving offset.
+
+    A car that moves over is turned slightly in its lane. If the shifted image doesn't show that, the model sees
+    the turn as an error and steers back, and it needs about 5 s to follow a shift instead of about 1 s.
+    """
+    return self.offset_rate / max(v_ego, self.min_speed_ms)
 
   def _compute_target(self,
                       enabled: bool,
@@ -390,5 +411,6 @@ class LateralBufferController:
       requested_offset=requested_offset,
     )
 
+    self.passing = requested_offset is not None or (self.passing and self.current_offset != 0.0)
     self._ramp(dt_safe)
     return self.current_offset

@@ -116,6 +116,18 @@ class TestCameraOffset(unittest.TestCase):
           expected = model_k @ view_frame_from_device_frame @ [x, y - offset, height]
           np.testing.assert_allclose(seen[:2] / seen[2], expected[:2] / expected[2], atol=0.05)
 
+  def test_yaw_turns_the_camera_to_the_right(self):
+    camera, yaw = DEVICE_CAMERAS[("mici", "os04c10")], 0.01
+    rpy = np.radians([0.0, -1.4, 1.4])
+    cameras = [(camera.narrow_road.intrinsics, medmodel_intrinsics), (camera.wide_road.intrinsics, sbigmodel_intrinsics)]
+    bases = [get_warp_matrix(rpy, cam_k, i == 1) for i, (cam_k, _) in enumerate(cameras)]
+    warps = CameraOffsetHelper().apply(bases[0], bases[1], 1.3, extra_yaw=yaw)
+    for warp, (cam_k, model_k) in zip(warps, cameras, strict=True):
+      pixel = cam_k @ view_frame_from_device_frame @ rot_from_euler(rpy) @ [30.0, 0.0, 1.3]
+      seen = np.linalg.solve(warp.astype(float), pixel)
+      expected = model_k @ view_frame_from_device_frame @ [30.0, -30.0 * yaw, 1.3]
+      np.testing.assert_allclose(seen[:2] / seen[2], expected[:2] / expected[2], atol=0.05)
+
 
 class TestLateralBufferController(unittest.TestCase):
   def test_default_disabled_returns_zero(self):

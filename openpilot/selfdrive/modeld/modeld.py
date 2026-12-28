@@ -542,6 +542,7 @@ def main(demo=False):
       model_transform_main, model_transform_extra = camera_offset_helper.apply(
         base_transform_main, base_transform_extra,
         camera_height, extra_offset=buf_offset + fused_mc.lane_center_correction_m,
+        extra_yaw=lateral_buffer.image_yaw(v_ego),
       )
 
     traffic_convention = np.zeros(2)
@@ -635,7 +636,7 @@ def main(demo=False):
 
       last_lane_change_prob = float(lane_change_prob)
       mv2 = modelv2_send.modelV2
-      pass_offset = in_lane_pass.update(mv2.leadsV3, mv2.position.x, mv2.position.y, v_ego, DT_MDL)
+      pass_offset = in_lane_pass.update(mv2.leadsV3, mv2.laneLines[1], mv2.laneLines[2], v_ego, DT_MDL)
       adj_left = None
       adj_right = None
       if len(mv2.leadsV3):

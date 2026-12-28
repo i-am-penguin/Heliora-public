@@ -54,8 +54,6 @@ class RealRunSpec:
   yield_stop: bool = False
   # False scores only what the car can do: it has no way to start a lane change to escape. Braking stays the same.
   allow_lane_change_escape: bool = True
-  # Time constant of the model's answer to a shifted camera image. The real model needs about 5 s to finish a shift.
-  shift_lag_s: float = 0.0
 
   def __post_init__(self):
     if self.mount is None:
@@ -128,6 +126,8 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
   _clear_escape_request()
   in_lane_pass = stack.in_lane_pass_cls() if stack.in_lane_pass_cls is not None else None
   lead_rng = np.random.default_rng(1)
+  # like the leads, these are measured from the lane center
+  lane_lines = [SimpleNamespace(x=[0.0, 200.0], y=[side * DEFAULT_LANE_WIDTH_M / 2.0] * 2) for side in (-1.0, 1.0)]
 
   lp = stack.cereal_log.VehicleParameters.new_message()
   lp.stiffnessFactor = 1.0
@@ -249,8 +249,8 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       requested_offset = None
       if in_lane_pass is not None:
         leads = _model_leads(actors, ego, RANGE_M["vehicle"][weather_bin(spec.weather)], lead_rng)
-        requested_offset = in_lane_pass.update(leads, [0.0, 200.0], [0.0, 0.0], ego.v, DT_MODEL)
-      buffer_m = eval_lateral_buffer(
+        requested_offset = in_lane_pass.update(leads, *lane_lines, ego.v, DT_MODEL)
+      lat_bias_m = eval_lateral_buffer(
         stack, CS, DT_MODEL, road.lane_width_m, False,
         left_threat_scale=left_scale,
         right_threat_scale=right_scale,
@@ -258,7 +258,6 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
         soft_edges=spec.perception_noise_m > 0.12 or line_prob < 0.4,
         requested_offset=requested_offset,
       )
-      lat_bias_m = buffer_m if spec.shift_lag_s <= DT_MODEL else lat_bias_m + (buffer_m - lat_bias_m) * DT_MODEL / spec.shift_lag_s
       max_lateral_buffer_m = max(max_lateral_buffer_m, abs(lat_bias_m))
 
       vision_bias = 0.0

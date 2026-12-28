@@ -6,10 +6,10 @@ import numpy as np
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.in_lane_pass import CONFIRM_TIME, HALF_CAR_WIDTHS, HARD_MARGIN, MAX_REQUEST, InLanePass
-from openpilot.selfdrive.modeld.lateral_offset import MAX_OFFSET_RATE, MIN_OPPOSITE_LANE_CLEARANCE, LaneGeometry, LateralBufferController
+from openpilot.selfdrive.modeld.lateral_offset import MIN_OPPOSITE_LANE_CLEARANCE, PASS_OFFSET_ACCEL, PASS_OFFSET_RATE, LaneGeometry, LateralBufferController
 
 V_EGO = 25.0
-PATH_X = np.linspace(0.0, 150.0, 33)
+LINE_X = np.linspace(0.0, 150.0, 33)
 STRAIGHT = np.zeros(33)
 
 
@@ -21,10 +21,11 @@ class TestInLanePass(unittest.TestCase):
   def setUp(self):
     self.in_lane_pass = InLanePass()
 
-  def request(self, *leads, seconds=0.5, path_y=STRAIGHT, v_ego=V_EGO):
+  def request(self, *leads, seconds=0.5, center=STRAIGHT, v_ego=V_EGO):
+    lines = [SimpleNamespace(x=LINE_X, y=center + side * 1.825) for side in (-1.0, 1.0)]
     offset = None
     for _ in range(round(seconds / DT_MDL)):
-      offset = self.in_lane_pass.update(leads, PATH_X, path_y, v_ego, DT_MDL)
+      offset = self.in_lane_pass.update(leads, *lines, v_ego, DT_MDL)
     return offset
 
   def test_moves_away_from_either_side(self):
@@ -44,11 +45,11 @@ class TestInLanePass(unittest.TestCase):
   def test_waits_for_a_steady_detection(self):
     self.assertIsNone(self.request(stopped_car(), seconds=CONFIRM_TIME - DT_MDL))
 
-  def test_measures_from_the_path_in_a_curve(self):
-    path_y = -PATH_X ** 2 / 1000.0  # bends left, 3.6 m at 60 m
-    self.assertLess(self.request(stopped_car(left=3.6 + 2.0), path_y=path_y), -0.3)
+  def test_measures_from_the_lane_center_in_a_curve(self):
+    center = -LINE_X ** 2 / 1000.0  # bends left, 3.6 m at 60 m
+    self.assertLess(self.request(stopped_car(left=3.6 + 2.0), center=center), -0.3)
     self.in_lane_pass.reset()
-    self.assertIsNone(self.request(stopped_car(left=2.0), path_y=path_y))
+    self.assertIsNone(self.request(stopped_car(left=2.0), center=center))
 
   def test_holds_until_the_car_is_passed(self):
     self.request(stopped_car(distance=20.0))
@@ -85,8 +86,17 @@ class TestRequestedOffset(unittest.TestCase):
   def test_moves_smoothly_both_ways(self):
     controller = LateralBufferController()
     offsets = [0.0] + self.shift(0.4, controller=controller) + self.shift(None, seconds=8.0, controller=controller)
-    self.assertLessEqual(np.abs(np.diff(offsets)).max(), MAX_OFFSET_RATE * DT_MDL + 1e-9)
+    self.assertLessEqual(np.abs(np.diff(offsets)).max(), PASS_OFFSET_RATE * DT_MDL + 1e-9)
+    self.assertLessEqual(np.abs(np.diff(offsets, 2)).max(), PASS_OFFSET_ACCEL * DT_MDL ** 2 + 1e-9)
     self.assertAlmostEqual(offsets[-1], 0.0)
+
+  def test_image_turns_with_the_shift(self):
+    controller = LateralBufferController()
+    self.shift(0.4, seconds=0.5, controller=controller)
+    self.assertAlmostEqual(controller.image_yaw(V_EGO), controller.offset_rate / V_EGO)
+    self.assertGreater(controller.image_yaw(V_EGO), 0.0)
+    self.shift(0.4, controller=controller)
+    self.assertEqual(controller.image_yaw(V_EGO), 0.0)
 
   def test_never_moves_toward_a_car_beside(self):
     # the buffer alone would move right, toward the stopped car

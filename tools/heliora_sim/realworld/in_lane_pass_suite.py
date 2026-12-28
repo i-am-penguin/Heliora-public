@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Randomized stopped cars that are partly in the lane. Not the sealed holdout.
 
-Only what the car can do is scored: no lane-change escape, and a sideways shift is as slow as with the real model.
+Only what the car can do is scored: there is no lane-change escape. The car follows a shift about 1.5 s late here, and
+about 1 s late with the real model on recorded footage.
 """
 from __future__ import annotations
 
@@ -18,7 +19,6 @@ from tools.heliora_sim.physics import DEFAULT_LANE_WIDTH_M
 from tools.heliora_sim.realworld.closed_loop import RealRunSpec, run_real_scene
 from tools.heliora_sim.realworld.scene import AgentTrack, RealScene
 
-SHIFT_LAG_S = 1.5
 _STACK = None
 
 
@@ -41,7 +41,7 @@ def _spec(name: str, rng: np.random.Generator, busy: bool, sight: tuple[float, f
   scene = RealScene(name, "in_lane_pass", duration, np.column_stack((x, np.zeros_like(x))), ego_t=np.array([0.0, duration]),
                     ego_xy=np.array([[0.0, 0.0], [4.0, 0.0]]), ego_yaw=np.zeros(2), ego_v=np.array([speed, speed]), agents=agents)
   return RealRunSpec(scene, name, duration_s=duration, reactive=False, use_video=False, v_cruise_kph=speed * 3.6,
-                     allow_lane_change_escape=False, shift_lag_s=SHIFT_LAG_S)
+                     allow_lane_change_escape=False)
 
 
 KINDS: dict[str, Callable[[str, np.random.Generator], RealRunSpec]] = {
