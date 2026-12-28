@@ -68,6 +68,7 @@ class FSDRuntime:
     self.router = UAEOfflineRouter()
     self.map_index = UAEMapIndex.load()
     self._route = None
+    self._route_thread: threading.Thread | None = None
     self._dest = None
     self._nav_modifier = ""
     self._nav_lanes: tuple[Lane, ...] = ()
@@ -156,12 +157,14 @@ class FSDRuntime:
     except Exception:
       dest = None
     if not dest:
-      self._route = None
+      self._route = self._dest = None
       return desire, dist, mtype
     key = (round(float(dest["latitude"]), 5), round(float(dest["longitude"]), 5))
-    if self._route is None or self._dest != key:
-      self._route = self.router.route(lat, lon, float(dest["latitude"]), float(dest["longitude"]))
+    if self._dest != key:
       self._dest = key
+      self._start_route(key, lat, lon, float(dest["latitude"]), float(dest["longitude"]))
+    if self._route is None:
+      return desire, dist, mtype
     inst = self.router.instruction_at(self._route, lat, lon)
     if inst.get("valid"):
       self._nav_modifier = str(inst.get("maneuverModifier", ""))
@@ -439,6 +442,18 @@ class FSDRuntime:
       pass
     finally:
       self._fusion_busy = False
+
+  def _start_route(self, key: tuple[float, float], lat: float, lon: float, dest_lat: float, dest_lon: float) -> None:
+    """A route across the full graph can take seconds, and this runs in the planner loop, so work it out on the side."""
+    self._route = None
+
+    def work():
+      plan = self.router.route(lat, lon, dest_lat, dest_lon)
+      if self._dest == key:  # the destination may have changed meanwhile
+        self._route = plan
+
+    self._route_thread = threading.Thread(target=work, daemon=True)
+    self._route_thread.start()
 
   def update(self, sm) -> FSDOutputs:
     self.refresh_params()

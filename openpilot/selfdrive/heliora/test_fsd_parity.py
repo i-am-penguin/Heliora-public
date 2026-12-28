@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import math
+import threading
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from openpilot.selfdrive.heliora.fsd_parity import (
   FSDInputs,
@@ -24,6 +27,7 @@ from openpilot.selfdrive.heliora.fsd_parity import (
   stopping_accel,
   weather_speed_cap_kph,
 )
+from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime
 from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter, mapbox_steps_to_desire
 
 
@@ -320,6 +324,37 @@ class TestOfflineNav(unittest.TestCase):
     plan = r.route(25.1972, 55.2744, 24.4764, 54.3705)
     self.assertTrue(plan.valid)
     self.assertGreater(plan.distance_m, 50000.0)
+
+  def test_full_graph_is_loaded(self):
+    self.assertGreater(len(UAEOfflineRouter().nodes), 100_000)
+
+  def test_routing_does_not_block_the_planner(self):
+    release = threading.Event()
+    runtime = FSDRuntime()
+    plan = runtime.router.route(25.1972, 55.2744, 25.0805, 55.1403)
+
+    def slow_route(*_):
+      release.wait(10.0)
+      return plan
+
+    runtime.planner.enable_nav = True
+    runtime.params = SimpleNamespace(get=lambda _key: {"latitude": 25.0805, "longitude": 55.1403})
+    sm = SimpleNamespace(alive={"navInstruction": False})
+    with patch.object(runtime.router, "route", slow_route):
+      self.assertEqual(runtime._nav(sm, 25.1972, 55.2744), ("none", float("inf"), ""))  # returns while the route is worked out
+      release.set()
+      assert runtime._route_thread is not None
+      runtime._route_thread.join(10.0)
+    self.assertLess(runtime._nav(sm, 25.1972, 55.2744)[1], float("inf"))
+
+  def test_nearest_node_in_a_dead_end(self):
+    # The car park is closest to the start but no road leads out of it
+    nodes = [{"id": i, "lat": 25.0, "lon": 55.0 + x} for i, x in (("park", 0.0), ("gate", 0.001), ("road", 0.002), ("mid", 0.1), ("goal", 0.2))]
+    plan = UAEOfflineRouter({"nodes": nodes, "edges": [
+      {"from": "park", "to": "gate"}, {"from": "road", "to": "gate", "bidirectional": False},
+      {"from": "road", "to": "mid"}, {"from": "mid", "to": "goal"},
+    ]}).route(25.0, 55.0, 25.0, 55.2)
+    self.assertEqual([s.node_id for s in plan.steps], ["road", "mid", "goal"])
 
   def test_exit_maneuver_on_barsha(self):
     r = UAEOfflineRouter()
