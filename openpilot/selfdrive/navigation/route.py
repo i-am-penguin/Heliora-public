@@ -8,6 +8,8 @@ METERS_PER_DEGREE = 2 * np.pi * 6371008.8 / 360  # mean Earth radius, as Mapbox 
 PROJECTION_WINDOW = (-30.0, 100.0)  # meters around the previous progress to search; a loop cannot capture the ego
 HEADING_HALF_WINDOW = 50.0  # meters; the heading is the chord of the route this far behind and ahead
 
+ROUNDABOUT_HEADING_M = 50.0  # the road bends right before the entry and after the exit, so look past that
+
 
 def local_meters(points, origin) -> np.ndarray:
   """Equirectangular east/north meters of (longitude, latitude) points around an origin."""
@@ -38,6 +40,45 @@ def along_path(path: np.ndarray, point) -> tuple[float, float]:
   local, p = local_meters(path, path[0]), local_meters(point, path[0])
   segment, _, lateral = nearest_segment(local[:-1], local[1:], p)
   return float(cumulative_distance(path)[segment] + np.linalg.norm(local_meters(point, path[segment]))), lateral
+
+
+def _chord_heading(geometry, from_end):
+  """Compass heading in degrees over the first or last stretch of a (longitude, latitude) path."""
+  path = np.asarray(geometry, dtype=np.float64)
+  if from_end:
+    path = path[::-1]
+  local = local_meters(path, path[0])
+  reached = np.flatnonzero(np.linalg.norm(local, axis=1) >= ROUNDABOUT_HEADING_M)
+  far = local[reached[0]] if len(reached) else local[-1]
+  if not np.any(far):
+    return None
+  east, north = -far if from_end else far
+  return float(np.degrees(np.arctan2(east, north)))
+
+
+def roundabout_modifier(before, after, degrees=None):
+  """
+  Direction through a roundabout, from the roads before and after it, else from the banner's exit angle (180 is straight on).
+  Mapbox's own modifier is only the direction of the entry, which is to the right for every exit.
+  """
+  into = _chord_heading(before, True) if before is not None else None
+  out = _chord_heading(after, False) if after is not None else None
+  if into is not None and out is not None:
+    turn = (out - into + 540.0) % 360.0 - 180.0  # right is positive
+  elif degrees is not None:
+    turn = (180.0 - float(degrees) + 540.0) % 360.0 - 180.0
+  else:
+    return None
+  return roundabout_direction(turn)
+
+
+def roundabout_direction(turn: float) -> str:
+  """Way through a roundabout from the change of heading in degrees, right positive."""
+  if turn < -135.0 or turn > 160.0:  # a first exit can bend back sharply, but only a U-turn comes back on the left
+    return 'uturn'
+  if abs(turn) <= 45.0:
+    return 'straight'
+  return 'right' if turn > 0.0 else 'left'
 
 
 class RouteTracker:
