@@ -283,6 +283,21 @@ def load_branch_stack() -> BranchStack:
   return stack
 
 
+SIDE_WARNING_GAP_M = 0.7  # assumed: Tesla does not publish when its side-collision warning comes on
+
+
+def tesla_side_threat(sig: dict, side: str) -> float:
+  """Threat from what the car really gets on CAN: a blind-spot flag, and a warning when the vehicle is very close."""
+  from openpilot.selfdrive.heliora.tesla_can_vision import vision_from_signals
+  gap = sig.get(f"{side}_close_dist")
+  warn = gap is not None and gap < SIDE_WARNING_GAP_M
+  vision = vision_from_signals({
+    f"DAS_blindSpotRear{side.capitalize()}": int(sig[f"{side}_bsm"]),
+    "DAS_sideCollisionWarning": (1 if side == "left" else 2) if warn else 0,
+  })
+  return vision.left_threat_scale if side == "left" else vision.right_threat_scale
+
+
 def eval_lateral_buffer(stack: BranchStack, CS: Any, dt: float, lane_width: float = 3.65,
                         lane_change_active: bool = False,
                         left_threat_scale: float | None = None,

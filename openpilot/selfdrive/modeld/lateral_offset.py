@@ -7,7 +7,7 @@ CameraOffsetHelper is ported from sunnypilot (PR #1614, MIT License):
 
 LateralBufferController biases the lateral target away from an adjacent vehicle
 detected by Tesla's blind-spot sensors (CarState.leftBlindspot / rightBlindspot)
-while staying strictly inside lane boundaries and rate-limiting all transitions.
+while staying strictly inside lane boundaries and easing in and out of every shift.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import math
 from dataclasses import dataclass
 import numpy as np
 
+from openpilot.common.transformations.model import medmodel_intrinsics, sbigmodel_intrinsics
 from openpilot.selfdrive.heliora.laneless import fuse_corridor, opposite_clearance_m
 
 # Camera lateral offset (mount off-center compensation)
@@ -25,8 +26,12 @@ MIN_CAMERA_HEIGHT = 0.5   # meters (guard against corrupt calibration height)
 CAMERA_OFFSET_SMOOTH_ALPHA = 0.1  # matches sunnypilot's 0.9/0.1 filter
 
 # Adjacent-vehicle lateral buffer limits
-MAX_BUFFER_OFFSET = 0.25  # meters max shift away from adjacent vehicle
-MAX_OFFSET_RATE = 0.10    # meters/second max ramp-in and ramp-out rate
+MAX_BUFFER_OFFSET = 0.50  # meters max shift away from adjacent vehicle
+MAX_TOTAL_OFFSET = 0.75   # meters, CameraOffset plus buffer. mount_envelope checks mounts up to this shift
+MAX_OFFSET_RATE = 0.20    # meters/second max ramp-in and ramp-out rate
+MAX_OFFSET_ACCEL = 0.20   # meters/second^2, so shifts start and end gently
+CLEAR_HOLD_S = 1.5        # keep the shift this long after a side clears. Tesla sends blind-spot flags at 2 Hz
+BLINDSPOT_SCALE = 0.6     # share of MAX_BUFFER_OFFSET for a vehicle that is only alongside (0.30 m)
 MIN_SPEED_MS = 15.0 / 3.6  # urban / roundabout buffer; was 40 km/h and stayed off in slow traffic
 MIN_LANE_PROB = 0.5        # minimum opposite lane-line confidence
 MAX_ROAD_EDGE_STD = 1.0    # road-edge std threshold to treat as confident
@@ -48,27 +53,25 @@ def clamp_camera_offset(offset: float | None) -> float:
   return float(np.clip(val, CAMERA_OFFSET_MIN, CAMERA_OFFSET_MAX))
 
 
-def apply_camera_offset(model_transform: np.ndarray, intrinsics: np.ndarray,
+def apply_camera_offset(model_transform: np.ndarray, model_intrinsics: np.ndarray,
                         height: float, offset_m: float) -> np.ndarray:
   """
-  Apply a horizontal ground-plane shear to a model warp matrix.
+  Render the model input from a camera offset_m to the right, so the model steers offset_m to the left.
 
-  Sign convention (matching sunnypilot PR #1614):
-    - offset_m > 0: shears image right -> model shifts vehicle LEFT (toward left lane line)
-    - offset_m < 0: shears image left  -> model shifts vehicle RIGHT (toward right lane line)
-    - offset_m == 0: exact identity (returns transform unchanged)
+  The shear is applied in the model frame, where the horizon is always on row cy. In the camera frame the
+  horizon moves with the mount pitch, and a shear around the wrong row also looks like a yaw error.
   """
   if not math.isfinite(offset_m) or offset_m == 0.0:
     return model_transform.astype(np.float32, copy=False)
 
   h = float(height) if (height is not None and math.isfinite(height)) else DEFAULT_CAMERA_HEIGHT
   h = max(h, MIN_CAMERA_HEIGHT)
-  cy = float(intrinsics[1, 2])
+  cy = float(model_intrinsics[1, 2])
 
   shear = np.eye(3, dtype=np.float32)
   shear[0, 1] = np.float32(offset_m / h)
   shear[0, 2] = np.float32(-(offset_m / h) * cy)
-  return (shear @ model_transform).astype(np.float32)
+  return (model_transform @ shear).astype(np.float32)
 
 
 class CameraOffsetHelper:
@@ -93,13 +96,13 @@ class CameraOffsetHelper:
     return self.actual_offset
 
   def apply(self, base_transform_main: np.ndarray, base_transform_extra: np.ndarray,
-            intrinsics_main: np.ndarray, intrinsics_extra: np.ndarray,
             height: float, extra_offset: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
     total_offset = self.actual_offset + (extra_offset if math.isfinite(extra_offset) else 0.0)
+    total_offset = float(np.clip(total_offset, -MAX_TOTAL_OFFSET, MAX_TOTAL_OFFSET))
     if total_offset == 0.0:
       return base_transform_main, base_transform_extra
-    tfm_main = apply_camera_offset(base_transform_main, intrinsics_main, height, total_offset)
-    tfm_extra = apply_camera_offset(base_transform_extra, intrinsics_extra, height, total_offset)
+    tfm_main = apply_camera_offset(base_transform_main, medmodel_intrinsics, height, total_offset)
+    tfm_extra = apply_camera_offset(base_transform_extra, sbigmodel_intrinsics, height, total_offset)
     return tfm_main, tfm_extra
 
 
@@ -147,12 +150,41 @@ class LateralBufferController:
     self.min_road_edge_clearance = float(min_road_edge_clearance)
     self.min_lane_prob = float(min_lane_prob)
     self.max_road_edge_std = float(max_road_edge_std)
-    self.current_offset: float = 0.0
-    self.target_offset: float = 0.0
+    self.reset()
 
   def reset(self) -> None:
-    self.current_offset = 0.0
-    self.target_offset = 0.0
+    self.current_offset: float = 0.0
+    self.target_offset: float = 0.0
+    self.offset_rate: float = 0.0
+    self._held_scale = [0.0, 0.0]  # left, right
+    self._hold_s = [0.0, 0.0]
+
+  def _hold(self, l_scale: float, r_scale: float, dt: float) -> tuple[float, float]:
+    """
+    Keep a side's highest threat until CLEAR_HOLD_S after it clears, unless the other side is now occupied.
+    Moving away can end Tesla's side warning. Moving back while the vehicle is still there would start it again.
+    """
+    scales = [l_scale, r_scale]
+    for i, scale in enumerate(scales):
+      if scale > 0.0:
+        self._held_scale[i], self._hold_s[i] = max(scale, self._held_scale[i]), CLEAR_HOLD_S
+      else:
+        self._hold_s[i] -= dt
+        if self._hold_s[i] <= 0.0 or scales[1 - i] > 0.0:
+          self._held_scale[i], self._hold_s[i] = 0.0, 0.0
+    return self._held_scale[0], self._held_scale[1]
+
+  def _ramp(self, dt: float) -> None:
+    """Move towards the target with limited speed and acceleration, slowing down in time to stop on it."""
+    error = self.target_offset - self.current_offset
+    speed = min(self.max_rate, math.sqrt(MAX_OFFSET_ACCEL * abs(error)))  # brakes at half the limit, which leaves room to follow it
+    max_change = MAX_OFFSET_ACCEL * dt
+    self.offset_rate += float(np.clip(math.copysign(speed, error) - self.offset_rate, -max_change, max_change))
+    step = self.offset_rate * dt
+    if step * error >= 0.0 and abs(step) >= abs(error):
+      self.current_offset, self.offset_rate = self.target_offset, 0.0
+    else:
+      self.current_offset = float(np.clip(self.current_offset + step, -self.max_offset, self.max_offset))
 
   def _compute_target(self,
                       enabled: bool,
@@ -161,6 +193,7 @@ class LateralBufferController:
                       right_blindspot: bool,
                       lane_change_active: bool,
                       lanes: LaneGeometry,
+                      dt: float,
                       left_threat_scale: float | None = None,
                       right_threat_scale: float | None = None,
                       keep_away_during_lane_change: bool = False,
@@ -177,13 +210,15 @@ class LateralBufferController:
     l_scale = (
       float(np.clip(left_threat_scale, 0.0, 1.0))
       if (left_threat_scale is not None and math.isfinite(left_threat_scale))
-      else (1.0 if left_blindspot else 0.0)
+      else (BLINDSPOT_SCALE if left_blindspot else 0.0)
     )
     r_scale = (
       float(np.clip(right_threat_scale, 0.0, 1.0))
       if (right_threat_scale is not None and math.isfinite(right_threat_scale))
-      else (1.0 if right_blindspot else 0.0)
+      else (BLINDSPOT_SCALE if right_blindspot else 0.0)
     )
+
+    l_scale, r_scale = self._hold(l_scale, r_scale, dt)
 
     # Disabled when neither side has threat or BOTH sides are boxed in
     if l_scale <= 0.0 and r_scale <= 0.0:
@@ -212,6 +247,17 @@ class LateralBufferController:
       opp_lane_dist = -opp_lane_y if opp_lane_y is not None else -1.0
       opp_edge_dist = -opp_edge_y if opp_edge_y is not None else -1.0
 
+    # lanes come from the shifted image. Until the car has moved over, they look further away on the opposite
+    # side than they are. Distances from the lane center don't change with the shift. Without both lines,
+    # assume the car has not moved yet.
+    if (lanes.left_lane_y is not None and lanes.right_lane_y is not None and
+        min(lanes.left_lane_prob, lanes.right_lane_prob) >= self.min_lane_prob):
+      unmoved = max(0.0, -desired_sign * 0.5 * (lanes.left_lane_y + lanes.right_lane_y))
+    else:
+      unmoved = max(0.0, desired_sign * self.current_offset)
+    opp_lane_dist -= unmoved
+    opp_edge_dist -= unmoved
+
     # Painted opposite line still preferred when confident. When it is missing or
     # faded, fuse road edges and the model path so the buffer keeps working.
     painted_ok = (
@@ -237,7 +283,7 @@ class LateralBufferController:
       fused_dist, fused_conf = opposite_clearance_m(corridor, shift_right=(desired_sign < 0.0))
       if not math.isfinite(fused_dist) or fused_conf < 0.25:
         fused_dist = 1.825
-      max_mag = max(0.0, fused_dist - self.min_lane_clearance)
+      max_mag = max(0.0, fused_dist - unmoved - self.min_lane_clearance)
 
     # Also guard against a confident opposite road edge / barrier
     if opp_edge_y is not None and math.isfinite(opp_edge_dist) and opp_edge_std < self.max_road_edge_std:
@@ -305,6 +351,7 @@ class LateralBufferController:
     if escape is not None:
       return escape
 
+    dt_safe = max(0.0, float(dt)) if math.isfinite(dt) else 0.0
     self.target_offset = self._compute_target(
       enabled=enabled,
       v_ego=v_ego,
@@ -312,6 +359,7 @@ class LateralBufferController:
       right_blindspot=right_blindspot,
       lane_change_active=lane_change_active,
       lanes=lanes,
+      dt=dt_safe,
       left_threat_scale=left_threat_scale,
       right_threat_scale=right_threat_scale,
       keep_away_during_lane_change=keep_away_during_lane_change,
@@ -319,10 +367,5 @@ class LateralBufferController:
       right_side_collision=right_side_collision,
     )
 
-    dt_safe = max(0.0, float(dt)) if math.isfinite(dt) else 0.0
-    max_delta = self.max_rate * dt_safe
-    delta = float(np.clip(self.target_offset - self.current_offset, -max_delta, max_delta))
-    self.current_offset = float(np.clip(self.current_offset + delta, -self.max_offset, self.max_offset))
-    if self.target_offset == 0.0 and abs(self.current_offset) < 1e-6:
-      self.current_offset = 0.0
+    self._ramp(dt_safe)
     return self.current_offset
