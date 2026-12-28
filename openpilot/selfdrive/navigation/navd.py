@@ -52,6 +52,69 @@ def set_lanes(instruction, sub):
   instruction.lanes = lanes
 
 
+ROUNDABOUT_TYPES = ('roundabout', 'rotary')
+ROUNDABOUT_EXIT_TYPES = ('exit roundabout', 'exit rotary')
+ROUNDABOUT_HEADING_M = 50.0  # the road bends right before the entry and after the exit, so look past that
+
+
+def _chord_heading(geometry, from_end):
+  """Compass heading in degrees over the first or last stretch of a (longitude, latitude) path."""
+  path = np.asarray(geometry, dtype=np.float64)
+  if from_end:
+    path = path[::-1]
+  local = local_meters(path, path[0])
+  reached = np.flatnonzero(np.linalg.norm(local, axis=1) >= ROUNDABOUT_HEADING_M)
+  far = local[reached[0]] if len(reached) else local[-1]
+  if not np.any(far):
+    return None
+  east, north = -far if from_end else far
+  return float(np.degrees(np.arctan2(east, north)))
+
+
+def roundabout_modifier(before, after, degrees=None):
+  """
+  Direction through a roundabout, from the roads before and after it, else from the banner's exit angle (180 is straight on).
+  Mapbox's own modifier is only the direction of the entry, which is to the right for every exit.
+  """
+  into = _chord_heading(before, True) if before is not None else None
+  out = _chord_heading(after, False) if after is not None else None
+  if into is not None and out is not None:
+    turn = (out - into + 540.0) % 360.0 - 180.0  # right is positive
+  elif degrees is not None:
+    turn = (180.0 - float(degrees) + 540.0) % 360.0 - 180.0
+  else:
+    return None
+  if turn < -135.0 or turn > 160.0:  # a first exit can bend back sharply, but only a U-turn comes back on the left
+    return 'uturn'
+  if abs(turn) <= 45.0:
+    return 'straight'
+  return 'right' if turn > 0.0 else 'left'
+
+
+def set_roundabout(instruction, route, geometry, step_idx, banners):
+  """Correct the banner for a roundabout ahead, or for the exit when the car is inside one."""
+  if step_idx + 1 >= len(route):
+    return
+  upcoming = route[step_idx + 1]
+  mtype = (upcoming.get('maneuver') or {}).get('type')
+  if mtype in ROUNDABOUT_EXIT_TYPES:
+    instruction.maneuverType, instruction.maneuverModifier = mtype, 'right'
+    instruction.lanes = []
+    return
+  if mtype not in ROUNDABOUT_TYPES:
+    return
+  has_exit = step_idx + 2 < len(route) and (route[step_idx + 2].get('maneuver') or {}).get('type') in ROUNDABOUT_EXIT_TYPES
+  degrees = next((b['primary']['degrees'] for b in banners if b['primary'].get('degrees') is not None), None)
+  modifier = roundabout_modifier(geometry[step_idx], geometry[step_idx + 2] if has_exit else None, degrees)
+  instruction.maneuverType = mtype
+  if modifier is not None:
+    instruction.maneuverModifier = modifier
+  if not len(instruction.lanes):
+    # The banner lists the lanes only shortly before the roundabout. The car needs them early enough to change lane.
+    lanes = (upcoming.get('intersections') or [{}])[0].get('lanes') or []
+    set_lanes(instruction, {'components': [{'type': 'lane', 'active': ln.get('valid'), 'directions': ln.get('indications')} for ln in lanes]})
+
+
 class RouteEngine:
   def __init__(self, sm, pm, params=None):
     self.sm = sm
@@ -130,6 +193,7 @@ class RouteEngine:
       'overview': 'full',
       'steps': 'true',
       'banner_instructions': 'true',
+      'roundabout_exits': 'true',  # a step of its own for the exit, to signal for it
       'alternatives': 'false',
       'language': lang,
     }
@@ -222,6 +286,7 @@ class RouteEngine:
     # Current instruction
     msg.navInstruction.maneuverDistance = distance_to_maneuver_along_geometry
     set_banner(msg.navInstruction, banners, distance_to_maneuver_along_geometry)
+    set_roundabout(msg.navInstruction, self.route, self.route_geometry, self.step_idx, banners)
 
     # Total remaining distance and time: the rest of this step, then every step after it
     remaining = 1.0 - along_geometry / max(float(step['distance']), 1.0)
