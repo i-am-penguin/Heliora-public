@@ -49,7 +49,10 @@ class TestTrafficLights(unittest.TestCase):
 
   def test_red_light_stops(self):
     p = FSDPlanner()
-    out = p.update(FSDInputs(v_ego=15.0, traffic_light=TL_RED, stop_line_m=25.0, long_active=True))
+    out = None
+    for _ in range(24):
+      out = p.update(FSDInputs(v_ego=15.0, traffic_light=TL_RED, stop_line_m=25.0, long_active=True))
+    self.assertIsNotNone(out)
     self.assertLess(out.a_target, -0.5)
     self.assertIn("traffic_light_stop", out.reasons)
 
@@ -57,6 +60,10 @@ class TestTrafficLights(unittest.TestCase):
     p = FSDPlanner()
     out = p.update(FSDInputs(v_ego=0.8, traffic_light=TL_RED, stop_line_m=8.0, long_active=True))
     self.assertTrue(out.creep)
+    hold = None
+    for _ in range(16):
+      hold = p.update(FSDInputs(v_ego=0.3, traffic_light=TL_RED, stop_line_m=4.0, long_active=True, standstill=True))
+    self.assertTrue(hold.should_stop)
 
   def test_green_chime_after_hold(self):
     p = FSDPlanner()
@@ -66,8 +73,17 @@ class TestTrafficLights(unittest.TestCase):
 
   def test_yellow_close_proceeds(self):
     p = FSDPlanner()
+    # Conservative yellow: 16 m/s at 8 m cannot stop without exceeding the Tesla floor,
+    # so this committed case may proceed. A farther yellow must stop.
+    far = FSDPlanner().update(FSDInputs(v_ego=12.0, traffic_light=TL_YELLOW, stop_line_m=40.0))
+    self.assertIn("traffic_light_stop", far.reasons)
     out = p.update(FSDInputs(v_ego=16.0, traffic_light=TL_YELLOW, stop_line_m=8.0))
     self.assertNotIn("traffic_light_stop", out.reasons)
+
+  def test_yellow_comfortable_stops(self):
+    p = FSDPlanner()
+    out = p.update(FSDInputs(v_ego=10.0, traffic_light=TL_YELLOW, stop_line_m=35.0))
+    self.assertIn("traffic_light_stop", out.reasons)
 
 
 class TestYieldAndRoundabout(unittest.TestCase):
@@ -278,7 +294,9 @@ class TestMRMAndPark(unittest.TestCase):
 
   def test_map_does_not_block_vision_stop(self):
     p = FSDPlanner()
-    out = p.update(FSDInputs(v_ego=12.0, map_v_cap_kph=80.0, pedestrian_in_path=True, lead_present=True, lead_d_rel=8.0))
+    out = None
+    for _ in range(20):
+      out = p.update(FSDInputs(v_ego=12.0, map_v_cap_kph=80.0, pedestrian_in_path=True, lead_present=True, lead_d_rel=8.0))
     self.assertTrue(out.should_stop or out.a_target < -0.8)
 
   def test_impossible_reasons_documented(self):

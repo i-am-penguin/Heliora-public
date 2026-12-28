@@ -33,6 +33,9 @@ class CarState(CarStateBase):
     self.das_cross_left = False
     self.das_cross_right = False
     self.das_long_warning = 0
+    self.das_acc_report = 0
+    self.das_stop_sign = False
+    self.das_traffic_light_ahead = False
     self.stalk_left = False
     self.stalk_right = False
     # Heliora laneless CAN cues (DAS_status / DAS_status2 / DAS_road). Python-only; not on CarState capnp.
@@ -155,6 +158,12 @@ class CarState(CarStateBase):
       # MCVL / MCVL2 and MCVR / MCVR2: Tesla DAS moving-cross-vehicle warnings
       self.das_cross_left = long_w in (8, 9)
       self.das_cross_right = long_w in (10, 11)
+      acc_report = int(cp_ap_party.vl["DAS_status2"].get("DAS_ACC_report", 0) or 0)
+      self.das_acc_report = acc_report
+      # tesla_model3_party.dbc: LCW 4 = STOPSIGN_STOPLINE, 5 = TFL_STOPLINE
+      # DAS_ACC_report 6 = STOP_SIGN, 7 = TRAFFIC_LIGHT
+      self.das_stop_sign = long_w == 4 or acc_report == 6
+      self.das_traffic_light_ahead = long_w == 5 or acc_report == 7
     except (KeyError, TypeError, ValueError):
       self.das_cross_left = False
       self.das_cross_right = False

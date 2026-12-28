@@ -223,7 +223,7 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | Param | Default | Meaning |
 |---|---|---|
 | `HelioraFSD` | 1 | Master |
-| `HelioraFSDTrafficControl` | 1 | Lights, stop lines, creep, green chime |
+| `HelioraFSDTrafficControl` | 1 | Lights, stop lines, stop signs, creep, green chime. Default ON after the 47-scene non-holdout traffic suite (`scripts/holdout_gate.sh traffic`) |
 | `HelioraFSDYield` | 1 | Stop / yield / roundabout |
 | `HelioraFSDAutoLaneChange` | 1 | Propose LC; execute after indicator |
 | `HelioraFSDNav` | 1 | Nav desires + offline router; also starts `navd` |
