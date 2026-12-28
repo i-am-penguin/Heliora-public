@@ -598,7 +598,9 @@ class HelioraLongitudinalSafety:
         )
       # Tesla AEB fires when impact is imminent. Clear it once the threat ends
       # so a past trigger cannot keep commanding the accel floor.
-      imminent = closing_now and (ttc_now < 1.8 or float(lead.d_rel) < max(8.0, v_ego * 0.45))
+      # Match a stock AEB trigger: only when TTC is truly critical. A gap floor
+      # based on speed fired while TTC was still above the gate emergency window.
+      imminent = closing_now and ttc_now < 1.6 and float(lead.d_rel) < 18.0
       self.das_aeb = bool(imminent)
       if imminent:
         decision = SafetyDecision(
@@ -629,6 +631,14 @@ class HelioraLongitudinalSafety:
       and float(lead.v_lead) < 8.0 and abs(float(lead.y_rel)) < 1.7
       and need_a > 3.3
     )
+    if lead.kind == "debris":
+      # Small debris: stay in lane and slow. Do not start a lane change.
+      self.escape_d = 0.0
+      ttc_debris = time_to_collision(float(lead.d_rel), v_ego, float(lead.v_lead))
+      return SafetyDecision(
+        a_target=min(float(decision.a_target), self.a_min if ttc_debris < 2.0 else -2.2),
+        fcw=True, emergency=ttc_debris < 2.0, lead=lead, reason="debris_in_lane",
+      )
     if escape_ok:
       gap = float(lead.d_rel)
       time_left = gap / max(v_ego, 1.0)
@@ -710,9 +720,11 @@ class HelioraLongitudinalSafety:
     self._intervening = desired < stock_a - 1e-3
     ramped = self._ramp_accel(desired, bool(decision.emergency),
                               comfort_floor=min(stock_a, -COMFORT_DECEL_LIMIT) if not decision.emergency else None)
-    # Never brake less than a stock command that is already stronger.
+    # Never brake less than a stock command that is already stronger, but do
+    # not follow a stock step that itself exceeds the comfort jerk.
     if stock_a < ramped:
-      ramped = stock_a
+      max_da = 2.2 * PLANNER_DT_S
+      ramped = max(float(self._a_cmd) - max_da, stock_a)
       self._a_cmd = ramped
     if not self._intervening and abs(ramped - stock_a) <= 0.08:
       ramped = stock_a

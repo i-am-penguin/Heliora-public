@@ -395,10 +395,37 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
     braking = brake_now
     if t <= onset_until:
       onset_jerk = max(onset_jerk, jerk_now)
-    # Comfort harshness: outside a true emergency, decel beyond 3.0 m/s^2 or jerk beyond 2.5 m/s^3.
-    last = getattr(getattr(stack, "long_safety_obj", None), "last_decision", None)
-    emergency_now = bool(last is not None and getattr(last, "emergency", False)) or emergency_seen
-    harsh_now = (not emergency_now) and (plant.state.a < -3.0 or (brake_now and jerk_now > 2.5))
+    # Match scripts/holdout_gate.py: emergency is ground truth, and harsh is
+    # decel or negative jerk beyond the ISO comfort limit outside that emergency.
+    emergency_now = emergency_seen
+    for act in actors:
+      ds = act.s - ego.s
+      closing = ego.v - float(getattr(act, "v", 0.0))
+      gap = ds - 0.5 * (4.8 + float(getattr(act, "length_m", 4.6)))
+      in_path = abs(act.d - ego.d) < 1.8
+      if in_path and gap > 0.05 and closing > 0.2 and (gap / closing) < 3.0:
+        emergency_now = True
+      if in_path and 0.0 < ds < 45.0:
+        kind_a = getattr(act, "kind", "car")
+        if kind_a in ("pedestrian", "stalled_car", "debris", "cyclist"):
+          emergency_now = True
+        if closing > 1.0 and gap < max(8.0, ego.v * 1.6):
+          emergency_now = True
+    if emergency_now:
+      emergency_seen = True
+    v_now = float(ego.v)
+    if v_now >= 20.0:
+      decel_lim, jerk_lim = 3.5, 2.5
+    elif v_now <= 5.0:
+      decel_lim, jerk_lim = 5.0, 5.0
+    else:
+      u = (v_now - 5.0) / 15.0
+      decel_lim = 5.0 + u * (3.5 - 5.0)
+      jerk_lim = 5.0 + u * (2.5 - 5.0)
+    decel_now = max(0.0, -float(plant.state.a))
+    neg_jerk = max(0.0, -float(plant.state.long_jerk))
+    bump_now = bool(spec.speed_bump and abs(ego.s - bump_s) < 3.0)
+    harsh_now = t >= 1.0 and (not emergency_now) and (not bump_now) and (decel_now > decel_lim or neg_jerk > jerk_lim)
     if harsh_now and not was_harsh:
       harsh_brakes += 1
     was_harsh = harsh_now

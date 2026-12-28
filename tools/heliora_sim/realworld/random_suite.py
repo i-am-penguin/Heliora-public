@@ -73,6 +73,9 @@ def build(seed: int = 17, n_each: int = 2) -> list[tuple[str, RealRunSpec]]:
       elif kind == "debris_crest":
         speed = float(rng.uniform(16.0, 26.0))
         debris = _car("debris", duration, float(rng.uniform(42.0, 62.0)), float(rng.uniform(42.0, 62.0)), 0.2, 0.2, 0.0)
+        debris.kind = "debris"
+        debris.width_m = 0.6
+        debris.length_m = 0.7
         debris.reveal_s = float(rng.uniform(16.0, 28.0))
         agents.append(debris)
       elif kind == "close_range":
