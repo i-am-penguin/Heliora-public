@@ -77,6 +77,7 @@ class FSDRuntime:
   def __init__(self, params=None):
     self.params = params
     self.planner = FSDPlanner()
+    self._engaged = False
     self.router = shared_router()
     self.map_index = UAEMapIndex.load()
     self.roundabout = RoundaboutMonitor()
@@ -353,7 +354,7 @@ class FSDRuntime:
       ctx = self.map_index.query(lat, lon)
       inp.toll_gantry = bool(ctx.near_toll_gate)
       inp.no_lane_change_zone = bool(ctx.in_no_lane_change_zone)
-      # Mapped roundabouts slow the car whether or not they are a route manoeuvre (as in v5).
+      # Mapped roundabouts slow the car whether or not they are a route maneuver (as in v5).
       inp.roundabout = bool(ctx.near_roundabout)
       if ctx.near_roundabout:
         # Left blind spot only. A lead ahead near a roundabout is not traffic from the left.
@@ -464,7 +465,7 @@ class FSDRuntime:
     advice = self.roundabout.update(time.monotonic(), inp.v_ego, distance_m, actors, posted_kph=inp.posted_limit_kph)
     inp.roundabout_advisory = advice.advisory
     # Always on while HelioraUAE is on. The shipped libparams still carries HelioraUAERoundaboutYield default "0",
-    # so reading that key would leave mapped roundabouts that are not route manoeuvres with no monitor braking.
+    # so reading that key would leave mapped roundabouts that are not route maneuvers with no monitor braking.
     if self.params is not None and _pbool(self.params, "HelioraUAE", True):
       inp.roundabout_a_max, inp.roundabout_should_stop = advice.a_max, advice.should_stop
 
@@ -476,6 +477,13 @@ class FSDRuntime:
       pass
     finally:
       self._fusion_busy = False
+
+  @staticmethod
+  def _is_engaged(sm) -> bool:
+    try:
+      return bool(sm["selfdriveState"].enabled)
+    except (KeyError, AttributeError):
+      return False
 
   def _start_route(self, key: tuple[float, float], lat: float, lon: float, dest_lat: float, dest_lon: float) -> None:
     """A route across the full graph can take seconds, and this runs in the planner loop, so work it out on the side."""
@@ -494,6 +502,10 @@ class FSDRuntime:
     if not self.enabled:
       self.last_outputs = FSDOutputs()
       return self.last_outputs
+    engaged = self._is_engaged(sm)
+    if self._engaged and not engaged:
+      self.planner.on_disengage()
+    self._engaged = engaged
     self.last_outputs = self.planner.update(self.build_inputs(sm))
     if self.params is not None:
       try:
