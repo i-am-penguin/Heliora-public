@@ -25,6 +25,9 @@ LEAD_ACCEL_DEADZONE = 0.3  # m/s^2, noise in a cruising lead's acceleration
 EARLY_BRAKE_BP = [0.6, 1.2]  # m/s^2 needed: ignore below, act fully above
 EARLY_BRAKE_CLOSING_BP = [0.2, 1.0]  # m/s, a braking car that still pulls away needs no response
 EARLY_BRAKE_SPEED_BP = [5.0, 10.0]  # m/s, fades out in stop-and-go, where the MPC is already smooth
+HIGHWAY_BP = [22.0, 30.0]  # m/s
+HIGHWAY_LEAD_MARGIN = 1.35  # traffic ahead of a braking lead often stops harder than the lead does so far
+LOST_LEAD_T = 1.0  # s to keep braking for a lead that vanished while we braked for it
 EARLY_BRAKE_JERK = 1.5  # m/s^3
 EARLY_BRAKE_MIN = 0.05  # m/s^2
 EARLY_BRAKE_MAX = 2.5  # m/s^2, harder braking is left to the MPC
@@ -82,7 +85,7 @@ def settle_decel(v_ego: float, leads) -> float:
   """Steady deceleration that settles behind the most demanding lead."""
   need = 0.0
   for lead in leads:
-    a_lead = min(0.0, lead.aLeadK + LEAD_ACCEL_DEADZONE)
+    a_lead = min(0.0, lead.aLeadK + LEAD_ACCEL_DEADZONE) * float(np.interp(v_ego, HIGHWAY_BP, [1.0, HIGHWAY_LEAD_MARGIN]))
     # Behind a braking or stopped lead, plan for the stop. Otherwise settle at a moving headway.
     stopping = a_lead < 0.0 or lead.vLead < 1.0
     margin = SETTLE_GAP + (0.0 if stopping else SETTLE_T * lead.vLead)
@@ -99,15 +102,23 @@ class EarlyBrake:
   def __init__(self, dt=DT_MDL):
     self.dt = dt
     self.need = FirstOrderFilter(0.0, 0.3, dt)
-    self.a = math.inf
+    self.reset()
 
   def reset(self):
     self.need.x = 0.0
     self.a = math.inf
+    self.lost_t = math.inf
 
   def update(self, v_ego: float, leads, a_prev: float) -> float:
     """Upper bound on acceleration, infinite when no early braking is wanted."""
-    if self.need.update(settle_decel(v_ego, leads)) < EARLY_BRAKE_MIN:
+    need = settle_decel(v_ego, leads)
+    if leads:
+      self.lost_t = 0.0 if need > EARLY_BRAKE_BP[0] else math.inf
+    elif self.lost_t < LOST_LEAD_T:
+      # It may have swerved around something that we can't see yet
+      self.lost_t += self.dt
+      need = self.need.x
+    if self.need.update(need) < EARLY_BRAKE_MIN:
       self.a = math.inf
     else:
       # Ease off the gas from where we are, without a step

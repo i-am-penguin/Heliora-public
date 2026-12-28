@@ -35,6 +35,14 @@ class TestBrakingSmoothness(unittest.TestCase):
         self.assertEqual(row["collisions"], 0)
         self.assertLessEqual(row["min_accel_mps2"], -3.4)
 
+  def test_highway_congestion(self):
+    for name in ("congestion_stops_120", "congestion_crawls_140"):
+      with self.subTest(name):
+        row = run_scene(self.scenes[name], self.stack)
+        self.assertEqual((row["collisions"], row["harsh_brakes"]), (0, 0))
+    # The lead swerves and shows a stopped queue 105 m ahead. From 120 km/h that was a hit at 30 km/h.
+    self.assertLess(run_scene(self.scenes["congestion_reveal_120"], self.stack)["impact_mps"], 3.0)
+
 
 if __name__ == "__main__":
   unittest.main()
