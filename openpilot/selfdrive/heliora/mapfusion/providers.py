@@ -11,6 +11,7 @@ from typing import Any
 from openpilot.selfdrive.heliora.mapfusion.cache import MapCache
 from openpilot.selfdrive.heliora.mapfusion.schema import Incident, Maneuver, MapSnapshot, SpeedCamera
 from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
+from openpilot.selfdrive.heliora.route_progress import RouteFollower, upcoming_maneuvers
 from openpilot.selfdrive.heliora.tesla_fleet_nav import (
   FLEET_API_EU,
   TELEMETRY_ROUTE_FIELDS,
@@ -103,6 +104,7 @@ class TeslaFleetNavProvider(MapProvider):
     self.params = params
     self.cache = cache or MapCache(ttl_s=6 * 3600.0)
     self.router = router if router is not None else UAEOfflineRouter()
+    self.follower = RouteFollower(self.router)
     self.fixture = fixture
     self.budget = budget or FleetBudget(params)
     self.vehicle_fetch = vehicle_fetch or fetch_vehicle_drive_state
@@ -299,10 +301,10 @@ class TeslaFleetNavProvider(MapProvider):
     geom: list[tuple[float, float]] = []
     maneuvers: list[Maneuver] = []
     if state.geometry:
-      geom, maneuvers = map_match_route(self.router, state.geometry)
+      geom, maneuvers = map_match_route(self.router, state.geometry, lat, lon)
       snap.raw["route_source"] = "RouteLine"
     elif self.last_dest is not None:
-      geom, maneuvers = route_to_destination(self.router, lat, lon, self.last_dest[0], self.last_dest[1])
+      geom, maneuvers = route_to_destination(self.follower, lat, lon, self.last_dest[0], self.last_dest[1])
       snap.raw["route_source"] = "destination_fallback"
     snap.geometry = geom
     snap.maneuvers = maneuvers
@@ -347,16 +349,16 @@ class OsmProvider(MapProvider):
 
   def __init__(self, cameras: list[SpeedCamera] | None = None, router: UAEOfflineRouter | None = None):
     self.router = router if router is not None else UAEOfflineRouter()
+    self.follower = RouteFollower(self.router)
     self.cameras = cameras if cameras is not None else load_osm_cameras()
 
   def fetch(self, lat: float, lon: float, dest: tuple[float, float] | None, now: float) -> MapSnapshot:
     snap = MapSnapshot(source=self.name, timestamp_s=now, confidence=0.55)
     if dest is not None:
-      plan = self.router.route(lat, lon, dest[0], dest[1])
+      plan = self.follower.route(lat, lon, dest[0], dest[1])
       if plan.valid:
         snap.geometry = plan.geometry
-        for step in plan.steps[:8]:
-          snap.maneuvers.append(Maneuver(step.distance_m, step.maneuver_type, step.maneuver_modifier, step.instruction))
+        snap.maneuvers = upcoming_maneuvers(plan, lat, lon)[:8]
     for cam in self.cameras:
       d = haversine_m(lat, lon, cam.lat, cam.lon)
       if d < 800.0:
