@@ -44,7 +44,7 @@ class SignText:
   exit_number: str = ""
 
 
-def fold(text: str) -> str:
+def fold(text: str | None) -> str:
   """Lower-case, Western digits, and one spelling per Arabic letter."""
   text = unicodedata.normalize("NFKC", text or "").translate(_DIGITS)
   text = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
@@ -85,8 +85,8 @@ _TRUCK = _words("trucks?", "lorry", "lorries", "heavy vehicles", "شاحنات",
 _CAR = _words("cars?", "light vehicles", "سيارات", "مركبات خفيفة")
 
 _SPEED_UNIT = r"(?:km ?/ ?h|kmh|kph|كم ?/ ?س(?:اعه)?)"
-_METERS = r"(?:meters?|metres?|m|متر|م)"
-_KILOMETERS = r"(?:kilometers?|kilometres?|km|كيلومتر|كم)"
+_METERS = r"(?:meters?|meters?|m|متر|م)"
+_KILOMETERS = r"(?:kilometers?|kilometers?|km|كيلومتر|كم)"
 _SPEED = re.compile(rf"(\d+) ?{_SPEED_UNIT}")
 _DISTANCE = re.compile(rf"(\d+(?:[.,٫]\d+)?) ?(?:({_KILOMETERS})(?! ?/)|({_METERS}))(?!\w)")
 _EXIT_NUMBER = re.compile(r"(?:exit|مخرج) ?(?:no\.? ?)?(\d+[a-z]?)\b|\b(\d+[a-z]?) ?(?:exit|مخرج)(?!\w)")
@@ -94,7 +94,7 @@ _NOT_A_VALUE = re.compile(r"\b\d{1,2}:\d{2}\b|\b[ed][ -]?\d{1,3}\b")  # school h
 _NUMBER = re.compile(r"(?<![\d.])(\d{2,3})(?![\d.])")
 
 
-def read_sign_text(text: str) -> SignText:
+def read_sign_text(text: str | None) -> SignText:
   """Interpret one sign. When a sign states several car limits, the lowest one counts."""
   t = fold(text)
   if not t:

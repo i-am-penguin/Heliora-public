@@ -97,7 +97,7 @@ class Maneuver:
     return {
       'radarState': radar,
       'modelV2': model,
-      'carState': car.CarState(vEgo=v_ego, standstill=v_ego < 0.01, vCruise=float(self.v_cruise[i] * CV.MS_TO_KPH)),
+      'carState': car.CarState(vEgo=v_ego, gearShifter='drive', standstill=v_ego < 0.01, vCruise=float(self.v_cruise[i] * CV.MS_TO_KPH)),
       'controlsState': log.ControlsState(longControlState=LongCtrlState.pid if self.enabled else LongCtrlState.off, forceDecel=self.force_decel),
       'selfdriveState': log.SelfdriveState(personality=self.personality),
       'vehicleParameters': log.VehicleParameters(),
@@ -121,6 +121,9 @@ class Maneuver:
     self.track = Track(0, float(self.v_lead[0]), KalmanParams(DT_MDL))
     for i in range(len(self.t) - 1):
       self._step(i)
+
+    # The maneuver list outlives each test and a planner holds the offline map (300+ MB).
+    del self.planner
 
     x_lead, v_lead = self.x_lead[:len(self.t)], self.v_lead[:len(self.t)]
     d_rel = x_lead - self.x_ego

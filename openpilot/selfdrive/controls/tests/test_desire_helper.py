@@ -152,7 +152,7 @@ def test_switching_the_indicator_switches_the_side():
   assert helper.lane_change_state == State.preLaneChange, "a left proposal is not a yes to the right"
 
 
-@pytest.mark.parametrize("cs", [car(), car("both")], ids=["cancelled", "hazards"])
+@pytest.mark.parametrize("cs", [car(), car("both")], ids=["canceled", "hazards"])
 def test_cancelling_the_indicator_cancels_a_waiting_change(cs):
   helper = run(DesireHelper(), car("left"), 2)
   run(helper, cs, auto_lane_change_dir="left")
