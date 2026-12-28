@@ -42,6 +42,7 @@ class BranchStack:
   long_safety_obj: Any = None
   long_safety_supported: bool = False
   perception_mode: str = "realistic"
+  lane_memory_cls: Any = None
   car_planner: Any = None  # set by car_planner.use_car_planner
 
 
@@ -234,6 +235,11 @@ def load_branch_stack() -> BranchStack:
   else:
     curve_speed = CurveSpeed(0.05)
 
+  try:
+    lane_memory_cls = importlib.import_module("openpilot.selfdrive.controls.lib.lane_memory").LaneMemory
+  except ImportError:
+    lane_memory_cls = None
+
   stack = BranchStack(
     CP=CP,
     CI=CI,
@@ -264,6 +270,7 @@ def load_branch_stack() -> BranchStack:
     long_safety_obj=long_safety_obj,
     long_safety_supported=long_safety_supported,
     perception_mode="realistic",
+    lane_memory_cls=lane_memory_cls,
   )
   # HELIORA_SIM_PLANNER=car brakes with the car's LongitudinalPlanner in every suite.
   # car+safety also turns the HelioraLongitudinalSafety option on.
