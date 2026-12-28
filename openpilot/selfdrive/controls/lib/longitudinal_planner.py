@@ -11,6 +11,7 @@ from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import HelioraLongitudinalSafety, TESLA_ACCEL_MIN, TESLA_ACCEL_MAX
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
+from openpilot.selfdrive.controls.lib.smooth_braking import BrakeJerkLimiter, EarlyBrake, StandstillHold, lead_urgency, present_leads
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
@@ -46,6 +47,9 @@ class LongitudinalPlanner:
     self.dt = dt
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
+    self.early_brake = EarlyBrake(dt)
+    self.brake_jerk_limiter = BrakeJerkLimiter(dt)
+    self.standstill_hold = StandstillHold(dt)
 
     # Heliora UAE (speed-affecting options default OFF)
     self.params = Params()
@@ -148,6 +152,8 @@ class LongitudinalPlanner:
       self.a_cruise = self.output_a_target
       self.accel_boost.reset()
       self.curve_speed.reset()
+      self.early_brake.reset()
+      self.standstill_hold.reset()
       self.heliora_long_safety.reset()
 
     self.heliora_long_safety.refresh_param(self._heliora_params)
@@ -184,6 +190,8 @@ class LongitudinalPlanner:
     action_t =  self.CP.longitudinalActuatorDelay + DT_MDL
     output_a_target_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                               action_t=action_t)
+    leads = present_leads(sm['radarState'].leadOne, sm['radarState'].leadTwo, extra_lead)
+    output_a_target_mpc = min(output_a_target_mpc, self.early_brake.update(v_ego, leads, a_prev))
     output_should_stop_mpc = should_stop(v_ego, output_a_target_mpc)
     curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll, conservative=self.uae_curve_slowdown)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
@@ -202,7 +210,14 @@ class LongitudinalPlanner:
     if rear_cross_decel < 0.0:
       # Rear-cross awareness may only add braking, never raise accel above stock
       output_a_target = min(output_a_target, rear_cross_decel)
-    self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
+    # The model and the driver-unresponsive slowdown can see hazards that are not leads, so take their word on urgency
+    urgency = max(lead_urgency(v_ego, leads), -self.a_cruise, -output_a_target_e2e, -rear_cross_decel)
+    if self.mpc.crash_cnt > 0:
+      urgency = float('inf')
+    if not reset_state:
+      output_a_target = self.brake_jerk_limiter.update(output_a_target, a_prev, v_ego, urgency)
+    self.output_should_stop = self.standstill_hold.update(any(should_stop for _, _, should_stop in candidates),
+                                                          sm['carState'].standstill, sm['radarState'].leadOne)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     object_tracks = None
