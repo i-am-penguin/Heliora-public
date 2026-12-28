@@ -271,13 +271,13 @@ class LateralBufferController:
       pass
     if abs(req) < 0.2 or v_ego < 16.7:
       return None
-    # Hold the lane center the planner requested. Do not invent a wider offset.
-    if req > 0.0 and left_blindspot and not right_blindspot:
-      req = -3.65
-    elif req < -4.0 and right_blindspot and not left_blindspot:
-      req = 3.65
-    elif req < 0.0 and right_blindspot and not left_blindspot:
-      req = 3.65
+    # Hold the lane unless the requested adjacent lane is verified clear.
+    if abs(req) > 1.0:
+      side_clear = (not left_blindspot) if req > 0.0 else (not right_blindspot)
+      if not side_clear:
+        req = 0.0
+    else:
+      req = float(max(-0.70, min(0.70, req)))
     self.current_offset = float(req)
     self.target_offset = float(req)
     return self.current_offset
