@@ -339,9 +339,15 @@ def build_fsd_scenarios() -> list[FSDScenario]:
   ))
   scenarios.append(FSDScenario(
     "highway_exit_nav", "navigate", 3.0, 100.0,
-    lambda inp, t, s: _set(inp, nav_desire="turnRight", nav_maneuver_m=70.0, nav_maneuver_type="off ramp", lane_to_right=True,
+    lambda inp, t, s: _set(inp, nav_desire="turnRight", nav_maneuver_m=400.0, nav_maneuver_type="off ramp", lane_to_right=True,
                            right_blinker=(t > 1.0)),
     lambda m: (m["proposed"] == "right" and m["lc"] == "right" and not m["lc_without_blinker"], "lane change for exit after indicator"),
+  ))
+  scenarios.append(FSDScenario(
+    "highway_exit_too_late", "navigate", 3.0, 100.0,
+    lambda inp, t, s: _set(inp, nav_desire="turnRight", nav_maneuver_m=70.0, nav_maneuver_type="off ramp", lane_to_right=True,
+                           right_blinker=(t > 1.0)),
+    lambda m: (m["proposed"] == "none" and m["lc"] == "none" and m["max_decel"] > -0.1, "no swerve or braking 2.5 s before the gore"),
   ))
   return scenarios
 
@@ -416,8 +422,8 @@ def run_fleet_nav_checks() -> list[dict]:
   now = 1_000_000.0
   router = UAEOfflineRouter()
   plan = router.route(25.1972, 55.2744, 25.1860, 55.2630)
-  # map_match_route expects RouteLine geometry as lon, lat.
-  pts = list(plan.geometry)
+  # A decoded RouteLine is lat, lon.
+  pts = [(lat, lon) for lon, lat in plan.geometry]
   rows = []
   provider = TeslaFleetNavProvider(router=router, fixture={
     "active": True, "dest_lat": 25.1860, "dest_lon": 55.2630, "geometry": pts, "route_line": "sim",

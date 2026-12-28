@@ -57,6 +57,12 @@ def _finite(x) -> bool:
     return False
 
 
+def snap_to_posted_kph(kph: float) -> float:
+  """UAE limits are multiples of 10 km/h. Undo mph rounding (75 mph = 120.7), but leave other values alone."""
+  posted = round(kph / 10.0) * 10.0
+  return posted if abs(kph - posted) <= 1.0 else kph
+
+
 def decode_tesla_speed_limit(value, units_kph: bool | None) -> float:
   """
   Convert one Tesla DAS speed-limit signal (already scaled by the DBC factor of 5) to km/h.
@@ -72,7 +78,7 @@ def decode_tesla_speed_limit(value, units_kph: bool | None) -> float:
   if v < TESLA_SL_MIN or v > TESLA_SL_MAX:
     return 0.0
   if units_kph is False:
-    v *= MPH_TO_KPH
+    v = snap_to_posted_kph(v * MPH_TO_KPH)
   return v
 
 
@@ -275,7 +281,7 @@ def tesla_limit_to_kph(raw_scaled: float, distance_units: int | None) -> float |
     return None
   kph = float(raw_scaled)
   if distance_units == DAS_UNITS_MILES:
-    kph *= 1.609344
+    kph = snap_to_posted_kph(kph * MPH_TO_KPH)
   if kph < UAE_SPEED_LIMIT_MIN_KPH or kph > UAE_SPEED_LIMIT_MAX_KPH:
     return None
   return kph
@@ -302,7 +308,7 @@ def resolve_uae_speed_limit_kph(
     # DAS_accSpeedLimit SNA is 1023 after scaling? DBC factor 0.4, SNA raw 1023.
     # Parser returns physical mph. Treat > 160 mph as SNA/NONE.
     if acc_raw < 200.0:
-      acc_kph = float(acc_raw) * 1.609344
+      acc_kph = snap_to_posted_kph(float(acc_raw) * MPH_TO_KPH)
       if UAE_SPEED_LIMIT_MIN_KPH <= acc_kph <= UAE_SPEED_LIMIT_MAX_KPH:
         candidates.append(acc_kph)
 

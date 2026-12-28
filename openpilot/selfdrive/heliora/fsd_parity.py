@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any
 
+from openpilot.selfdrive.heliora.nav_lane_change import Lane, NavLaneChangePlanner, NavLaneInputs
+
 TESLA_ACCEL_MIN = -3.48
 TESLA_ACCEL_MAX = 2.0
 KPH_TO_MS = 1.0 / 3.6
@@ -235,11 +237,15 @@ class FSDInputs:
   sand: bool = False
   night: bool = False
   school_zone: bool = False
+  school_zone_kph: float = 30.0
   school_bus: bool = False
   give_way: bool = False
   stop_sign: bool = False
   roundabout: bool = False
   roundabout_left_occupied: bool = False
+  roundabout_a_max: float = float("inf")  # from RoundaboutMonitor
+  roundabout_should_stop: bool = False
+  roundabout_advisory: str = ""
   pedestrian_in_path: bool = False
   cyclist_in_path: bool = False
   animal_in_path: bool = False
@@ -272,6 +278,13 @@ class FSDInputs:
   nav_desire: str = "none"  # none, turnLeft, turnRight, keepLeft, keepRight, laneChangeLeft, laneChangeRight
   nav_maneuver_m: float = float("inf")
   nav_maneuver_type: str = ""
+  nav_modifier: str = ""
+  nav_lanes: tuple[Lane, ...] = ()
+  nav_lane_left_ok: bool = True  # neighbor space is wide enough to be a lane, not a shoulder
+  nav_lane_right_ok: bool = True
+  lane_change_active: bool = False
+  driver_steer: str = "none"  # side the driver is pushing the wheel towards
+  t_s: float = float("nan")  # planner clock, falls back to one 20 Hz step per update
   map_v_cap_kph: float = 0.0
   map_incident: str = ""
   map_camera_ahead: bool = False
@@ -306,6 +319,7 @@ class FSDOutputs:
   advisory: str = ""
   follow_s: float = FOLLOW_STANDARD_S
   accel_max: float = TESLA_ACCEL_MAX
+  nav_phase: str = "idle"
   reasons: list[str] = field(default_factory=list)
 
 
@@ -343,6 +357,8 @@ class FSDPlanner:
   _held_stop_m: float = float("inf")
   _stop_dwell_s: float = 0.0
   _stop_sign_done: bool = False
+  _nav_lanes: NavLaneChangePlanner = field(default_factory=NavLaneChangePlanner)
+  _t: float = 0.0
 
   def reset(self) -> None:
     self._prev_light = TL_NONE
@@ -356,6 +372,23 @@ class FSDPlanner:
     self._held_stop_m = float("inf")
     self._stop_dwell_s = 0.0
     self._stop_sign_done = False
+    self._nav_lanes.reset()
+
+  def _plan_nav_lanes(self, inp: FSDInputs, v: float):
+    self._t = inp.t_s if math.isfinite(inp.t_s) else self._t + 0.05
+    return self._nav_lanes.update(NavLaneInputs(
+      t=self._t, v_ego=v,
+      maneuver_type=inp.nav_maneuver_type, modifier=inp.nav_modifier, desire=inp.nav_desire,
+      distance_m=inp.nav_maneuver_m, lanes=inp.nav_lanes,
+      lane_left=inp.lane_to_left and inp.nav_lane_left_ok,
+      lane_right=inp.lane_to_right and inp.nav_lane_right_ok,
+      left_occupied=inp.left_blindspot or inp.side_cam_left_threat or inp.das_side_left,
+      right_occupied=inp.right_blindspot or inp.side_cam_right_threat or inp.das_side_right,
+      no_lane_change=inp.no_lane_change_zone or (self.enable_toll and inp.toll_gantry),
+      left_indicator=inp.left_blinker or inp.stalk_left,
+      right_indicator=inp.right_blinker or inp.stalk_right,
+      driver_steer=inp.driver_steer, lane_change_active=inp.lane_change_active,
+    ))
 
   def on_disengage(self) -> None:
     """The driver has taken over. A stop that was under way must not come back when they engage again."""
@@ -511,6 +544,12 @@ class FSDPlanner:
           out.v_cap_ms = min(out.v_cap_ms, 25.0 * KPH_TO_MS)
           out.advisory = "Roundabout: yield to traffic from the left"
 
+      if math.isfinite(inp.roundabout_a_max):
+        a_candidates.append((clip_accel(inp.roundabout_a_max), "roundabout"))
+      if inp.roundabout_advisory:
+        out.should_stop = out.should_stop or inp.roundabout_should_stop
+        out.advisory = inp.roundabout_advisory
+
     # --- VRU / animals ---
     if self.enable_vru and (inp.pedestrian_in_path or inp.cyclist_in_path or inp.animal_in_path):
       dist = inp.lead_d_rel if inp.lead_present else 20.0
@@ -531,8 +570,9 @@ class FSDPlanner:
     # --- School zone / bus ---
     if self.enable_school:
       if inp.school_zone:
-        out.v_cap_ms = min(out.v_cap_ms, 30.0 * KPH_TO_MS)
-        out.advisory = out.advisory or "School zone"
+        out.v_cap_ms = min(out.v_cap_ms, inp.school_zone_kph * KPH_TO_MS)
+        map_only = True  # the zone edge is a circle on a map, so slow gently
+        out.advisory = out.advisory or f"School zone {inp.school_zone_kph:.0f} km/h"
       if inp.school_bus:
         out.v_cap_ms = min(out.v_cap_ms, SCHOOL_BUS_CAP_KPH * KPH_TO_MS)
         a_candidates.append((stopping_accel(v, inp.lead_d_rel if inp.lead_present else 25.0, stop_gap_m=12.0), "school_bus"))
@@ -623,21 +663,36 @@ class FSDPlanner:
 
     # --- Navigation desires / lane selection / turns ---
     nav_desire = inp.nav_desire
-    if (not nav_desire or nav_desire == "none") and inp.map_lane_desire and inp.map_lane_desire != "none":
-      nav_desire = inp.map_lane_desire
-    if self.enable_nav and nav_desire and nav_desire != "none":
-      out.desire = nav_desire
-      if nav_desire in ("turnLeft", "laneChangeLeft", "keepLeft") and inp.nav_maneuver_m < 180.0:
-        if inp.lane_to_left and not inp.left_blindspot and self.enable_auto_lc and not inp.no_lane_change_zone:
-          out.proposed_lane_change = "left"
-      if nav_desire in ("turnRight", "laneChangeRight", "keepRight") and inp.nav_maneuver_m < 180.0:
-        if inp.lane_to_right and not inp.right_blindspot and self.enable_auto_lc and not inp.no_lane_change_zone:
-          out.proposed_lane_change = "right"
-      turning = nav_desire in ("turnLeft", "turnRight") or inp.nav_maneuver_type in (
-        "turn", "roundabout", "fork", "off ramp", "exit roundabout",
-      )
-      if turning and inp.nav_maneuver_m < JUNCTION_SLOW_M:
-        # Ease down well before the junction so the turn itself stays gentle.
+    route_nav = bool(self.enable_nav and nav_desire and nav_desire != "none") or bool(self.enable_nav and inp.nav_lanes)
+    nav = self._plan_nav_lanes(inp, v) if route_nav else None
+    nav_proposed = False
+    if nav is not None:
+      out.nav_phase = nav.phase.value
+      out.desire = nav.desire
+      out.advisory = out.advisory or nav.advisory
+      # Emergency, construction and pass-around proposals were made above and keep priority.
+      if self.enable_auto_lc and nav.proposal != "none" and out.proposed_lane_change == "none":
+        out.proposed_lane_change = nav.proposal
+        nav_proposed = True
+      if math.isfinite(nav.a_approach):
+        a_candidates.append((clip_accel(nav.a_approach), "nav_approach"))
+    else:
+      self._nav_lanes.reset()
+      # Lane hints from map fusion (closures) have no tracked route behind them.
+      if self.enable_nav and inp.map_lane_desire and inp.map_lane_desire != "none":
+        nav_desire = inp.map_lane_desire
+        out.desire = nav_desire
+        if nav_desire in ("turnLeft", "laneChangeLeft", "keepLeft") and inp.nav_maneuver_m < 180.0:
+          if inp.lane_to_left and not inp.left_blindspot and self.enable_auto_lc and not inp.no_lane_change_zone:
+            out.proposed_lane_change = "left"
+        if nav_desire in ("turnRight", "laneChangeRight", "keepRight") and inp.nav_maneuver_m < 180.0:
+          if inp.lane_to_right and not inp.right_blindspot and self.enable_auto_lc and not inp.no_lane_change_zone:
+            out.proposed_lane_change = "right"
+    if self.enable_nav and nav_desire and nav_desire != "none" and not (nav is not None and nav.missed):
+      # On a tracked route nav_approach slows the car. Without one, ease down well before the junction so the turn itself
+      # stays gentle. Ramps and forks have no fixed low cap.
+      turning = nav_desire in ("turnLeft", "turnRight") or inp.nav_maneuver_type in ("turn", "roundabout", "exit roundabout")
+      if nav is None and turning and inp.nav_maneuver_m < JUNCTION_SLOW_M:
         cap_kph = 40.0 if inp.nav_maneuver_m > 50.0 else 28.0
         if inp.unprotected_turn or inp.u_turn:
           cap_kph = min(cap_kph, 22.0 if inp.nav_maneuver_m > 35.0 else 14.0)
@@ -646,7 +701,7 @@ class FSDPlanner:
           a_junc = stopping_accel(v, max(inp.nav_maneuver_m, 8.0), stop_gap_m=4.0, comfort=1.6)
           a_candidates.append((max(a_junc, -1.45), "junction_slow"))
         out.advisory = out.advisory or "Junction ahead"
-      if inp.nav_maneuver_type in ("turn", "roundabout", "fork", "off ramp", "exit roundabout") and inp.nav_maneuver_m < 80.0:
+      if nav is None and inp.nav_maneuver_type in ("turn", "roundabout", "exit roundabout") and inp.nav_maneuver_m < 80.0:
         out.v_cap_ms = min(out.v_cap_ms, 30.0 * KPH_TO_MS)
       if inp.unprotected_turn and inp.nav_maneuver_m < 40.0:
         # Creep and yield to conflicting traffic from DAS cross-traffic, leads, side cams
@@ -675,11 +730,13 @@ class FSDPlanner:
         out.advisory = "Unprotected turn"
       if inp.u_turn and inp.nav_maneuver_m < 50.0:
         out.v_cap_ms = min(out.v_cap_ms, 12.0 * KPH_TO_MS)
-        out.desire = "turnLeft"
+        if (inp.left_blinker or inp.stalk_left) and not (inp.right_blinker or inp.stalk_right):
+          out.desire = "turnLeft"
         out.advisory = "U-turn"
 
     # --- Auto lane change for speed (keep-right UAE: pass on the left) ---
-    if self.enable_auto_lc and out.proposed_lane_change == "none" and not inp.no_lane_change_zone:
+    route_owns_lane = nav is not None and nav.hold_other_changes
+    if self.enable_auto_lc and out.proposed_lane_change == "none" and not inp.no_lane_change_zone and not route_owns_lane:
       if inp.slower_lead and inp.lane_to_left and not inp.left_blindspot and v > 12.0:
         out.proposed_lane_change = "left"
 
@@ -708,6 +765,11 @@ class FSDPlanner:
         out.advisory = "Lane change right: tap right indicator"
         out.lane_change_chime = self._prev_proposal != "right"
     self._prev_proposal = out.proposed_lane_change
+    if nav is not None and (nav_proposed or out.proposed_lane_change == "none"):
+      # The route planner knows why it wants the lane and paces its own reminders.
+      if nav_proposed:
+        out.advisory = nav.advisory
+      out.lane_change_chime = nav.chime
 
     # Blinker-commanded LC still blocked by BSM
     if inp.left_blinker and inp.left_blindspot:

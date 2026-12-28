@@ -13,13 +13,14 @@ Supported UAE sign classes:
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from collections.abc import Iterable, Sequence
 
 import numpy as np
+
+from openpilot.selfdrive.heliora.uae_sign_text import POSTED_LIMITS_KPH, read_sign_text
 
 
 # Eastern Arabic (Arabic-Indic) and Persian/Urdu digit translation table
@@ -29,9 +30,7 @@ _ARABIC_DIGIT_MAP = str.maketrans(
 )
 
 # Valid posted speed limits on UAE roads (km/h)
-VALID_UAE_SPEEDS_KPH = frozenset({
-  20, 25, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 160,
-})
+VALID_UAE_SPEEDS_KPH = POSTED_LIMITS_KPH
 
 
 class UAESignClass(StrEnum):
@@ -116,19 +115,11 @@ def normalize_arabic_digits(text: str) -> str:
 
 def parse_bilingual_speed_text(text: str) -> float | None:
   """
-  Parse a speed value (km/h) from bilingual Arabic/English OCR text such as:
+  Speed limit for this car (km/h) from bilingual Arabic/English sign text such as:
     '120 / ١٢٠', 'السرعة القصوى ٨٠', 'FOG 80 km/h', '٣٠ منطقة مدارس'.
-  Returns None if no valid UAE posted speed is found.
+  Returns None if the sign sets none. Minimum speeds, truck limits, exit numbers and distances do not count.
   """
-  if not text:
-    return None
-  norm = normalize_arabic_digits(text)
-  nums = [int(m) for m in re.findall(r"\b(\d{2,3})\b", norm)]
-  valid = [n for n in nums if n in VALID_UAE_SPEEDS_KPH]
-  if not valid:
-    return None
-  # If both Arabic and English numerals were read, they normally match; take the lowest valid speed for safety.
-  return float(min(valid))
+  return read_sign_text(text).limit_kph or None
 
 
 @dataclass(frozen=True)
