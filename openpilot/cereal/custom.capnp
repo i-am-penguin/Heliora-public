@@ -75,6 +75,7 @@ struct HelioraObjectTracks @0xaedffd8f31e7b55d {
     pedestrian @1;
     cyclist @2;
     vehicle @3;
+    animal @4;
   }
 
   enum Camera {

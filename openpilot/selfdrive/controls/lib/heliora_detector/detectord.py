@@ -26,7 +26,7 @@ from openpilot.selfdrive.controls.lib.heliora_detector.geometry import (
 from openpilot.selfdrive.controls.lib.heliora_detector.tracker import ObjectTracker, wide_camera_turn
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import YoloxNano
 
-CLASS_TO_CAPNP = {"pedestrian": "pedestrian", "cyclist": "cyclist", "vehicle": "vehicle"}
+CLASS_TO_CAPNP = {"pedestrian": "pedestrian", "cyclist": "cyclist", "vehicle": "vehicle", "animal": "animal"}
 CAM_TO_CAPNP = {"road": "road", "wideRoad": "wideRoad"}
 
 

@@ -83,6 +83,11 @@ class TestCrossingUsers(unittest.TestCase):
     self.assertGreater(fooled[False], 50)
     self.assertLess(fooled[True], fooled[False] / 2)
 
+  def test_brakes_for_animals(self):
+    self.assertTrue(drive(20.0, 60.0, -2.0, 0.0, cls="animal")[-1])  # its head may be in our way
+    self.assertTrue(drive(20.0, 60.0, -7.0, 1.4, cls="animal", seconds=2.0)[-1])
+    self.assertFalse(any(drive(20.0, 60.0, -4.0, 0.0, cls="animal")))
+
   def test_one_look_is_not_enough(self):
     users = CrossingUsers()
     self.assertFalse(any(users.update(tracks(30.0, 0.0), 10.0, (), ()) for _ in range(10)))  # the detector repeats it

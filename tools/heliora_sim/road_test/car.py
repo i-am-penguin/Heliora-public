@@ -6,7 +6,7 @@ LatControlAngle, LateralBufferController and the Tesla CarController.
 Modelled: the camera. The driving model itself does not run, so it is given no credit for slowing down by itself: its
 own acceleration request is always a little above the present one. The 2026 Model Y sends no radar tracks to openpilot,
 so leads come from vision alone. Pedestrians are not leads for the driving model here. The car sees them only through
-the object detector, which is one of the options that are off by default. The detector has no class for animals or debris.
+the object detector, which is one of the options that are off by default. The detector has no class for debris.
 """
 from __future__ import annotations
 
@@ -136,7 +136,9 @@ class Detector:
   repeats it in between. Distance comes from where the object meets the road, so it jumps about more than the driving model's.
   """
   ROAD_SIDE = math.tan(math.radians(20.0))  # half the width of the road camera's view
-  WIDE_RANGE_M = {"pedestrian": 15.0, "cyclist": 15.0, "vehicle": 35.0}  # smaller than this in the picture is not found
+  CLASSES = {"pedestrian": "pedestrian", "bicycle": "cyclist", "animal": "animal"}
+  ANIMAL_FOUND = 0.6  # YOLOX-Nano found 56% of the small and 74% of the medium sized camels in Open Images photos
+  WIDE_RANGE_M = {"pedestrian": 15.0, "animal": 15.0, "cyclist": 15.0, "vehicle": 35.0}  # smaller than this in the picture is not found
 
   def __init__(self, seed: int) -> None:
     self.rng = np.random.default_rng(seed)
@@ -151,7 +153,9 @@ class Detector:
       before = {t["trackId"]: t for t in self.tracks[camera]}
       self.tracks[camera] = []
       for obj in objects:
-        cls = "pedestrian" if obj["kind"] == "pedestrian" else "cyclist" if obj["kind"] == "bicycle" else "vehicle"
+        cls = self.CLASSES.get(obj["kind"], "vehicle")
+        if cls == "animal" and self.rng.random() > self.ANIMAL_FOUND:
+          continue
         distance, side = obj["gap"] + RADAR_TO_CAMERA, obj["d"] - ego_d
         if abs(side) > self.ROAD_SIDE * distance if camera == "road" else distance > self.WIDE_RANGE_M[cls]:
           continue
@@ -252,7 +256,7 @@ class Car:
 
   def _tracks(self, ego: EgoState, vehicles: list[dict], small: list[dict]) -> custom.HelioraObjectTracks:
     msg = custom.HelioraObjectTracks.new_message(available=True)
-    found = [o for o in vehicles + small if o["kind"] not in ("animal", "debris")]
+    found = [o for o in vehicles + small if o["kind"] != "debris"]
     self.reported.update(o["name"] for o in found)
     msg.tracks = self.detector.update(found, ego.d, ego.v)
     return msg
