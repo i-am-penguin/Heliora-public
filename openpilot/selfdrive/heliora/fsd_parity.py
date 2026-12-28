@@ -275,7 +275,7 @@ class FSDInputs:
   nav_maneuver_type: str = ""
   nav_modifier: str = ""
   nav_lanes: tuple[Lane, ...] = ()
-  nav_lane_left_ok: bool = True  # neighbour space is wide enough to be a lane, not a shoulder
+  nav_lane_left_ok: bool = True  # neighbor space is wide enough to be a lane, not a shoulder
   nav_lane_right_ok: bool = True
   lane_change_active: bool = False
   driver_steer: str = "none"  # side the driver is pushing the wheel towards

@@ -37,6 +37,9 @@ class NavScenario:
   occupied: tuple[tuple[float, float], ...] = ()  # (from_m, to_m) before the maneuver: target side occupied
   no_change: tuple[tuple[float, float], ...] = ()
   guidance: tuple[bool, ...] = ()
+  markings: tuple[tuple[str, ...], ...] = ()  # arrows per lane, with guidance
+  arc_m: float = 0.0           # roundabouts: length of the circle between entry and exit
+  expect_exit_signal: bool = True
   slow_lead: bool = False
   steer_without_indicator: bool = False
   expect_lanes: tuple[int, ...] = ()   # acceptable final lanes
@@ -50,8 +53,15 @@ class NavResult:
   missed: bool = False
   chimes: int = 0
   min_accel: float = 0.0
+  exit_signal_m: float | None = None  # distance before the exit at which the right indicator came on
+  entry_indicator: str = "none"
   desires: set[str] = field(default_factory=set)
   violations: list[str] = field(default_factory=list)
+
+
+def previous_exit_m(sc: NavScenario) -> float:
+  """Distance from the exit before ours to ours, with exits a quarter turn apart."""
+  return sc.arc_m / {"right": 1, "left": 3, "uturn": 4}.get(sc.modifier, 2)
 
 
 def run(sc: NavScenario) -> NavResult:
@@ -66,13 +76,18 @@ def run(sc: NavScenario) -> NavResult:
   starting = log.LaneChangeState.laneChangeStarting
   final_side = "left" if "left" in sc.modifier or "uturn" in sc.modifier else "right"
 
-  while dist > 0.0:
+  maneuver, modifier, inside = sc.maneuver, sc.modifier, False
+  while dist > 0.0 or (sc.arc_m > 0.0 and not inside):
+    if dist <= 0.0:
+      # Into the circle: from here the route's next maneuver is the exit
+      res.entry_indicator = indicator
+      maneuver, modifier, inside, dist, final_side = "exit roundabout", "right", True, sc.arc_m, "right"
     side_blocked = any(b <= dist <= a for a, b in sc.occupied)
     zone = any(b <= dist <= a for a, b in sc.no_change)
     out = planner.update(FSDInputs(
       t_s=t, v_ego=v, long_active=True, lat_active=True, posted_limit_kph=sc.v_kph,
-      nav_desire=desire_to_nav(sc.maneuver, sc.modifier), nav_maneuver_type=sc.maneuver, nav_modifier=sc.modifier, nav_maneuver_m=dist,
-      nav_lanes=tuple(Lane(a) for a in sc.guidance),
+      nav_desire=desire_to_nav(maneuver, modifier), nav_maneuver_type=maneuver, nav_modifier=modifier, nav_maneuver_m=dist,
+      nav_lanes=() if inside else tuple(Lane(a, sc.markings[i] if sc.markings else ()) for i, a in enumerate(sc.guidance)),
       lane_to_left=lane > 0, lane_to_right=lane < sc.lanes - 1,
       left_blindspot=side_blocked, right_blindspot=side_blocked, no_lane_change_zone=zone,
       left_blinker=indicator == "left", right_blinker=indicator == "right",
@@ -93,6 +108,13 @@ def run(sc: NavScenario) -> NavResult:
     want = out.proposed_lane_change
     if want == "none" and out.advisory.endswith("indicator") and sc.driver_signals_final:
       want = final_side
+    if out.advisory.endswith("indicator off"):
+      indicator = "none"
+    if inside and want == "right" and indicator == "left" and asked_side == "right" and asked_since is not None \
+       and t - asked_since >= sc.driver_delay_s:
+      indicator = "none"  # the stalk goes straight from left to right
+    if inside and indicator == "right" and res.exit_signal_m is None:
+      res.exit_signal_m = dist
     if want != asked_side:
       asked_side, asked_since = want, t if want != "none" else None
     if indicator == "none" and asked_since is not None and t - asked_since >= sc.driver_delay_s:
@@ -114,6 +136,8 @@ def run(sc: NavScenario) -> NavResult:
         res.violations.append(f"crossing {crossing} without indicator at {dist:.0f} m")
       if dist < commit_distance_m(v):
         res.violations.append(f"late change at {dist:.0f} m")
+      if inside:
+        res.violations.append("lane change inside the roundabout")
       if zone or side_blocked:
         res.violations.append(f"change into a blocked side at {dist:.0f} m")
     if crossing != "none":
@@ -134,6 +158,12 @@ def run(sc: NavScenario) -> NavResult:
   res.final_lane = lane
   return res
 
+
+THREE_LANES = (("left", "straight"), ("straight",), ("straight", "right"))
+THREE_RIGHT_EXIT = (("left", "straight"), ("straight",), ("straight",))  # a separate exit takes the right turns
+TWO_LANES = (("left", "straight"), ("straight", "right"))
+TWO_RIGHT_EXIT = (("left", "straight"), ("straight",))
+THREE_INTO_TWO = (("left", "straight"), ("straight",), ("right",))
 
 SCENARIOS = [
   NavScenario("exit_from_left_lane", "off ramp", "right", start_lane=0, expect_lanes=(3,)),
@@ -160,6 +190,35 @@ SCENARIOS = [
   NavScenario("roundabout_straight_keeps_lane", "roundabout", "straight", v_kph=45.0, start_m=600.0, lanes=2, start_lane=0, expect_lanes=(0,)),
   NavScenario("roundabout_left_exit", "roundabout", "left", v_kph=45.0, start_m=600.0, lanes=2, start_lane=1, expect_lanes=(0,)),
   NavScenario("roundabout_u_turn", "roundabout", "uturn", v_kph=45.0, start_m=600.0, lanes=3, start_lane=2, expect_lanes=(0,)),
+  *(NavScenario(f"roundabout3_{name}_from_lane{start}", "roundabout", modifier, v_kph=60.0, start_m=700.0, lanes=3, start_lane=start,
+                guidance=guidance, markings=markings, arc_m=arc_m, expect_lanes=(goal[start],))
+    for name, modifier, guidance, markings, arc_m, goal in (
+      ("right", "right", (False, False, True), THREE_LANES, 45.0, (2, 2, 2)),
+      ("left", "left", (True, True, False), THREE_LANES, 200.0, (0, 0, 0)),  # guidance alone would allow the center lane
+      ("u_turn", "uturn", (True, False, False), THREE_LANES, 260.0, (0, 0, 0)),
+      ("straight", "straight", (True, True, True), THREE_LANES, 130.0, (0, 1, 2)),
+      ("straight_into_two", "straight", (True, True, False), THREE_INTO_TWO, 130.0, (0, 1, 1)),
+      ("straight_into_two_marked", "straight", (True, True, True), THREE_INTO_TWO, 130.0, (0, 1, 1)),
+    ) for start in range(3)),
+  *(NavScenario(f"roundabout2_{name}_from_lane{start}", "roundabout", modifier, v_kph=50.0, start_m=600.0, lanes=2, start_lane=start,
+                guidance=(True, True), markings=markings, arc_m=arc_m, expect_lanes=(goal[start],))
+    for name, modifier, markings, arc_m, goal in (
+      ("right", "right", TWO_LANES, 35.0, (1, 1)),
+      ("left", "left", TWO_LANES, 140.0, (0, 0)),
+      ("u_turn", "uturn", TWO_LANES, 180.0, (0, 0)),
+      ("straight", "straight", TWO_LANES, 90.0, (0, 1)),
+      ("straight_beside_right_exit", "straight", TWO_RIGHT_EXIT, 90.0, (0, 1)),
+      ("left_beside_right_exit", "left", TWO_RIGHT_EXIT, 140.0, (0, 0)),
+    ) for start in range(2)),
+  # Right turns that use the separate exit never enter the circle
+  *(NavScenario(f"right_exit{len(markings)}_from_lane{start}", "roundabout", "right", v_kph=50.0, start_m=600.0, lanes=len(markings), start_lane=start,
+                guidance=(True,) * len(markings), markings=markings, expect_lanes=(len(markings) - 1,))
+    for markings in (TWO_RIGHT_EXIT, THREE_RIGHT_EXIT) for start in range(len(markings))),
+  *(NavScenario(f"right_exit_as_own_step_from_lane{start}", "turn", "slight right", v_kph=50.0, start_m=600.0, lanes=2, start_lane=start, expect_lanes=(1,))
+    for start in range(2)),
+  NavScenario("roundabout3_into_two_forgot_indicator", "roundabout", "straight", v_kph=60.0, start_m=700.0, lanes=3, start_lane=2,
+              driver_delay_s=NEVER, guidance=(True, True, False), markings=THREE_INTO_TWO, arc_m=130.0, expect_lanes=(2,), expect_missed=True,
+              expect_exit_signal=False),
 ]
 
 
@@ -169,6 +228,16 @@ def check(sc: NavScenario, res: NavResult) -> list[str]:
     problems.append(f"ended in lane {res.final_lane}, expected {sc.expect_lanes}")
   if res.missed != sc.expect_missed:
     problems.append(f"missed={res.missed}")
+  if sc.arc_m > 0.0:
+    if not sc.expect_exit_signal:
+      if res.exit_signal_m is not None:
+        problems.append("signaled an exit this lane may not take")
+    elif res.exit_signal_m is None:
+      problems.append("left the roundabout without signaling")
+    elif sc.modifier != "right" and res.exit_signal_m > previous_exit_m(sc):
+      problems.append(f"signaled {res.exit_signal_m:.0f} m before the exit, ahead of the previous one")
+    if sc.expect_exit_signal and res.entry_indicator != {"right": "right", "left": "left", "uturn": "left"}.get(sc.modifier, "none"):
+      problems.append(f"entered with indicator {res.entry_indicator}")
   if sc.modifier != "uturn" and res.min_accel < -APPROACH_DECEL_MAX - 1e-6:
     problems.append(f"braked at {res.min_accel:.2f} for the route")
   return problems
