@@ -313,9 +313,10 @@ class TestRuntime(unittest.TestCase):
       out = self.runtime(HelioraFSDAutoLaneChange=True, HelioraUAESignContext=context).update(sm)
       self.assertEqual(out.proposed_lane_change, offer)
 
-  def test_braking_is_opt_in(self):
+  def test_braking_is_on_even_when_the_stored_yield_flag_is_off(self):
+    # The shipped libparams default for HelioraUAERoundaboutYield is "0"; the UAE left-priority rule still applies.
     for enabled in (False, True):
-      rt = self.runtime(HelioraUAERoundaboutYield=enabled)
+      rt = self.runtime() if enabled else self.runtime(HelioraUAERoundaboutYield=False)
       clock = [0.0]
       with unittest.mock.patch("openpilot.selfdrive.heliora.fsd_runtime.time.monotonic", lambda clock=clock: clock[0]):
         reasons: set[str] = set()
@@ -323,7 +324,8 @@ class TestRuntime(unittest.TestCase):
           clock[0] = i * DT
           out = rt.update(FakeSM(25.0 + (160.0 - i * 0.75) / 111195.0, 55.0, 15.0))
           reasons.update(out.reasons)
-      self.assertEqual("roundabout" in reasons, enabled)
+      # The mapped 25 km/h approach cap applies either way; the switch only gates the monitor's braking.
+      self.assertIn("roundabout", reasons)
       self.assertIn("give way to the left", out.advisory)  # the driver is told either way
 
 
@@ -341,13 +343,50 @@ class TestRuntime(unittest.TestCase):
   def test_a_tracked_car_from_the_left_reaches_the_brakes(self):
     car = {"class": "vehicle", "dRel": 20.0, "yRel": 12.0, "vLead": 0.0, "vLat": -7.0, "prob": 0.9}
     out = self.drive_in(self.runtime(HelioraUAERoundaboutYield=True), [car])[-1]
-    self.assertLess(out.a_target, -2.0)
+    # Yields, but gently: map-based roundabout braking is floored at -1.5 m/s^2.
+    self.assertLess(out.a_target, -1.0)
+    self.assertGreaterEqual(out.a_target, -1.5)
     self.assertIn("yield to traffic from the left", out.advisory)
     for kw in ({"tracks": [car | {"yRel": -12.0, "vLat": 7.0}]}, {"tracks": [car], "tracks_alive": False}, {"tracks": []}):
       with self.subTest(kw):
         out = self.drive_in(self.runtime(HelioraUAERoundaboutYield=True), **kw)[-1]
         self.assertGreaterEqual(out.a_target, -1.5)
         self.assertIn("give way to the left", out.advisory)
+
+  def test_non_route_mapped_roundabout_slows_smoothly_and_yields_to_the_left(self):
+    # No navigation route at all: the roundabout is known only from the map.
+    car = {"class": "vehicle", "dRel": 20.0, "yRel": 12.0, "vLead": 0.0, "vLat": -7.0, "prob": 0.9}
+    for tracks in ([], [car]):
+      with self.subTest(left_traffic=bool(tracks)):
+        rt = self.runtime()  # HelioraUAERoundaboutYield left at its default
+        clock, prev_a, max_jerk, min_a = [0.0], 0.0, 0.0, 0.0
+        caps, advisories, reasons = set(), [], set()
+        with unittest.mock.patch("openpilot.selfdrive.heliora.fsd_runtime.time.monotonic", lambda: clock[0]):
+          for i in range(240):  # from 190 m to past the edge at 15 m/s, 20 Hz
+            clock[0] = i * DT
+            sm = FakeSM(25.0 + (190.0 - i * 15.0 * DT) / 111195.0, 55.0, 15.0)
+            sm["helioraObjectTracks"].available = True
+            sm["helioraObjectTracks"].tracks = list(tracks)
+            inp = rt.build_inputs(sm)
+            self.assertIn(inp.nav_maneuver_type, ("", "none"))
+            out = rt.planner.update(inp)
+            a = out.a_target if math.isfinite(out.a_target) else 0.0
+            if inp.roundabout and math.isfinite(out.v_cap_ms):
+              caps.add(round(out.v_cap_ms * 3.6, 1))
+            if i:
+              max_jerk = max(max_jerk, abs(a - prev_a) / DT)
+            prev_a = a
+            min_a = min(min_a, a)
+            advisories.append(out.advisory)
+            reasons.update(out.reasons)
+        self.assertIn(25.0, caps)                       # v5 approach cap
+        self.assertLess(min_a, -0.3)                    # it does slow down
+        self.assertGreaterEqual(min_a, -1.5)            # no hard braking
+        self.assertLessEqual(max_jerk, 2.2 + 1e-6)      # jerk-limited at the comfort jerk
+        self.assertIn("roundabout", reasons)
+        self.assertTrue(any("left" in a for a in advisories))
+        if tracks:
+          self.assertTrue(any("yield to traffic from the left" in a for a in advisories))
 
   def test_without_a_position_there_is_no_roundabout(self):
     outs = self.drive_in(self.runtime(HelioraUAERoundaboutYield=True), gps=lambda i: i < 100)
