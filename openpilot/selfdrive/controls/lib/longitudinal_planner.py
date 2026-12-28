@@ -10,6 +10,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import HelioraLongitudinalSafety, TESLA_ACCEL_MIN, TESLA_ACCEL_MAX
+from openpilot.selfdrive.controls.lib.lead_check import Lead, LeadAccelCheck
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.smooth_braking import BrakeJerkLimiter, EarlyBrake, StandstillHold, lead_urgency, present_leads
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
@@ -47,6 +48,7 @@ class LongitudinalPlanner:
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
     self.early_brake = EarlyBrake(dt)
+    self.lead_checks = [LeadAccelCheck(dt), LeadAccelCheck(dt)]
     self.brake_jerk_limiter = BrakeJerkLimiter(dt)
     self.standstill_hold = StandstillHold(dt)
 
@@ -151,6 +153,8 @@ class LongitudinalPlanner:
       self.accel_boost.reset()
       self.curve_speed.reset()
       self.early_brake.reset()
+      for check in self.lead_checks:
+        check.reset()
       self.standstill_hold.reset()
       self.heliora_long_safety.reset()
 
@@ -165,13 +169,15 @@ class LongitudinalPlanner:
 
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     extra_lead = getattr(self, "extra_lead", None)
+    radar_leads = (sm['radarState'].leadOne, sm['radarState'].leadTwo)
+    accel_too_high = tuple(check.update(lead) for check, lead in zip(self.lead_checks, radar_leads, strict=True))
     rear_cross_decel = getattr(self, "rear_cross_decel", 0.0)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
-      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality, extra_lead=extra_lead)
+      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality, extra_lead=extra_lead, leads_accel_too_high=accel_too_high)
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
-      self.mpc.update(None, sm['radarState'], personality=personality, extra_lead=extra_lead)
+      self.mpc.update(None, sm['radarState'], personality=personality, extra_lead=extra_lead, leads_accel_too_high=accel_too_high)
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
@@ -188,7 +194,8 @@ class LongitudinalPlanner:
     action_t =  self.CP.longitudinalActuatorDelay + DT_MDL
     output_a_target_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                               action_t=action_t)
-    leads = present_leads(sm['radarState'].leadOne, sm['radarState'].leadTwo, extra_lead)
+    checked_leads = [Lead(lead.dRel, lead.vLead, lead.aLeadK - too_high, lead.present) for lead, too_high in zip(radar_leads, accel_too_high, strict=True)]
+    leads = present_leads(*checked_leads, extra_lead)
     output_a_target_mpc = min(output_a_target_mpc, self.early_brake.update(v_ego, leads, a_prev))
     output_should_stop_mpc = should_stop(v_ego, output_a_target_mpc)
     curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll, conservative=self.uae_curve_slowdown)
