@@ -56,6 +56,8 @@ make_prebuilt_tree() {
   printf '#!/usr/bin/env bash\nexec ./launch_chffrplus.sh\n' > "${dest}/launch_openpilot.sh"
   printf '#!/usr/bin/env bash\necho launch\n' > "${dest}/launch_chffrplus.sh"
   chmod +x "${dest}/launch_openpilot.sh" "${dest}/launch_chffrplus.sh"
+  # shellcheck disable=SC2016
+  printf 'if [ -z "$AGNOS_VERSION" ]; then\n  export AGNOS_VERSION="20.8"\nfi\n' > "${dest}/launch_env.sh"
   : > "${dest}/prebuilt"
   printf '%s\n' "${src_commit}" > "${dest}/git_src_commit"
   # Fake ELF-like files; architecture checks are skipped in this test.
@@ -96,7 +98,11 @@ if bash "${INSTALL_DIR}/heliora_install.sh" --dry-run --no-wait --repo "file://$
 else
   fail "dry-run failed"
 fi
-assert_file "${DATA_ROOT}/heliora_deploy/id_ed25519.pub"
+if [[ -e "${DATA_ROOT}/heliora_deploy/id_ed25519" ]]; then
+  fail "a public repository does not need a deploy key"
+else
+  pass "no deploy key for a public repository"
+fi
 if grep -q stock "${DATA_ROOT}/openpilot/STOCK"; then
   pass "dry-run left the live tree unchanged"
 else
@@ -135,17 +141,107 @@ else
 fi
 
 echo "=== reject bad git_src_commit ==="
-git -C "${WORKDIR}/src" checkout -q release-candidate
+git -C "${WORKDIR}/src" checkout -q -b bad device
 printf '%s\n' "deadbeef" > "${WORKDIR}/src/git_src_commit"
 git -C "${WORKDIR}/src" add git_src_commit
 git -C "${WORKDIR}/src" -c user.email=test@heliora.local -c user.name=HelioraTest commit -q -m "bad commit"
-git -C "${WORKDIR}/src" push -q "${FAKE_REMOTE}" release-candidate
-if bash "${INSTALL_DIR}/heliora_install.sh" --no-wait --no-reboot --repo "file://${FAKE_REMOTE}" --branch release-candidate; then
+git -C "${WORKDIR}/src" push -q "${FAKE_REMOTE}" bad:device
+if bash "${INSTALL_DIR}/heliora_install.sh" --no-wait --no-reboot --repo "file://${FAKE_REMOTE}" --branch device; then
   fail "install accepted a mismatched git_src_commit"
 else
   pass "install rejected a mismatched git_src_commit"
 fi
 assert_file "${DATA_ROOT}/openpilot/STOCK"
+
+git -C "${WORKDIR}/src" push -q -f "${FAKE_REMOTE}" device
+
+echo "=== run from the deploy directory ==="
+printf '20.8-sunnypilot.1' > "${WORKDIR}/installed_version"
+export HELIORA_AGNOS_VERSION_FILE="${WORKDIR}/installed_version"
+if bash "${DATA_ROOT}/heliora_deploy/heliora_install.sh" --no-wait --no-reboot --branch device; then
+  pass "install from the deploy directory exited 0"
+else
+  fail "install from the deploy directory failed"
+fi
+assert_file "${DATA_ROOT}/openpilot/prebuilt"
+assert_file "${DATA_ROOT}/openpilot.heliora.bak/STOCK"
+
+echo "=== installing over an install that never passed its health check keeps the working backup ==="
+if bash "${DATA_ROOT}/heliora_deploy/heliora_install.sh" --no-wait --no-reboot --branch device; then
+  pass "second install exited 0"
+else
+  fail "second install failed"
+fi
+assert_file "${DATA_ROOT}/openpilot.heliora.bak/STOCK"
+
+echo "=== one command, piped into bash ==="
+mkdir -p "${WORKDIR}/raw/device/scripts"
+cp -R "${INSTALL_DIR}" "${WORKDIR}/raw/device/scripts/install"
+if HELIORA_DATA_ROOT="${WORKDIR}/data2" HELIORA_RAW_URL="file://${WORKDIR}/raw" \
+   bash -s -- --no-wait --no-reboot --branch device < "${INSTALL_DIR}/heliora_install.sh"; then
+  pass "piped install exited 0"
+else
+  fail "piped install failed"
+fi
+assert_file "${WORKDIR}/data2/openpilot/prebuilt"
+assert_file "${WORKDIR}/data2/heliora_deploy/heliora_verify_release.py"
+
+echo "=== architecture check without the file command ==="
+if grep -nE '(^|[^_[:alnum:]])file -b|need_cmd file' "${INSTALL_DIR}"/heliora_*.sh; then
+  fail "a script needs the file command, which AGNOS does not have"
+else
+  pass "no script needs the file command"
+fi
+# shellcheck source=heliora_common.sh
+source "${INSTALL_DIR}/heliora_common.sh"
+set +e
+elf_header() { printf '\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0%b' "$1"; }
+elf_header '\xb7\0' > "${WORKDIR}/arm"
+elf_header '\x3e\0' > "${WORKDIR}/x86"
+heliora_is_aarch64_elf "${WORKDIR}/arm"; assert_eq "$?" "0" "aarch64 binary accepted"
+heliora_is_aarch64_elf "${WORKDIR}/x86"; assert_eq "$?" "1" "x86 binary refused"
+heliora_is_aarch64_elf "${INSTALL_DIR}/heliora_install.sh"; assert_eq "$?" "1" "script refused"
+heliora_is_aarch64_elf "${WORKDIR}/missing"; assert_eq "$?" "1" "missing file refused"
+
+echo "=== a clock jump at boot does not end the wait for manager ==="
+mkdir -p "${WORKDIR}/bin"
+cat > "${WORKDIR}/bin/date" << 'EOF'
+#!/usr/bin/env bash
+# every call is a month later
+n="$(cat "${CLOCK}" 2>/dev/null || echo 1)"
+echo "$((n + 1))" > "${CLOCK}"
+if [[ "$1" == "+%s" ]]; then echo "$((n * 2600000))"; else echo "2026-10-15T00:00:00Z"; fi
+EOF
+cat > "${WORKDIR}/bin/pgrep" << 'EOF'
+#!/usr/bin/env bash
+# manager.py starts on the third look
+n="$(cat "${LOOKS}" 2>/dev/null || echo 1)"
+echo "$((n + 1))" > "${LOOKS}"
+(( n >= 3 ))
+EOF
+chmod +x "${WORKDIR}/bin/date" "${WORKDIR}/bin/pgrep"
+log="$(CLOCK="${WORKDIR}/clock" LOOKS="${WORKDIR}/looks" HELIORA_FORCE_HEALTHCHECK=1 PATH="${WORKDIR}/bin:${PATH}" \
+  bash "${INSTALL_DIR}/heliora_healthcheck.sh" --boot --dry-run --wait 60 --timeout 1 2>&1)"
+if [[ "${log}" == *"manager.py is running"* ]]; then
+  pass "waited for manager through the clock jump"
+else
+  fail "gave up on manager: ${log}"
+fi
+
+echo "=== AGNOS version ==="
+agnos_version_for() {
+  printf '%s' "$1" > "${WORKDIR}/VERSION"
+  sed "s#/VERSION#${WORKDIR}/VERSION#g" "${ROOT}/launch_env.sh" > "${WORKDIR}/launch_env.sh"
+  # shellcheck disable=SC2016
+  env -u AGNOS_VERSION bash -c 'source "$1"; echo "$AGNOS_VERSION"' _ "${WORKDIR}/launch_env.sh"
+}
+assert_eq "$(agnos_version_for 20.8)" "20.8" "20.8 needs no update"
+assert_eq "$(agnos_version_for 20.8-sunnypilot.1)" "20.8-sunnypilot.1" "20.8-sunnypilot.1 needs no update"
+assert_eq "$(agnos_version_for 20.80)" "20.8" "20.80 is another version"
+assert_eq "$(agnos_version_for 19.1-sunnypilot.1)" "20.8" "19.1-sunnypilot.1 is another version"
+
+# shellcheck disable=SC2016
+assert_eq "$(cd "${DATA_ROOT}/openpilot" && env -u AGNOS_VERSION bash -c 'source ./launch_env.sh; echo "$AGNOS_VERSION"')" "20.8-sunnypilot.1" "the fallback branch does not reflash a rebuilt AGNOS"
 
 echo
 echo "Results: ${PASS} passed, ${FAIL} failed"

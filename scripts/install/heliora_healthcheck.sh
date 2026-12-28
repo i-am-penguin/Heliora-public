@@ -9,8 +9,8 @@ source "${SCRIPT_DIR}/heliora_common.sh"
 
 BOOT_MODE=0
 AUTO_ROLLBACK=0
-WAIT_S=90
-TIMEOUT_S=45
+WAIT_S=180
+TIMEOUT_S=120
 
 usage() {
   cat << 'EOF'
@@ -22,8 +22,8 @@ Usage:
 Options:
   --boot             Wait for openpilot to come up after boot
   --auto-rollback    If the check fails, restore backup or reinstall device
-  --wait SEC         Seconds to wait for manager in --boot mode (default: 90)
-  --timeout SEC      Seconds to wait for cereal messages (default: 45)
+  --wait SEC         Seconds to wait for manager in --boot mode (default: 180)
+  --timeout SEC      Seconds to wait until everything is healthy (default: 120)
   --dry-run          Run checks only; never roll back
   -h, --help         Show this help
 EOF
@@ -68,13 +68,13 @@ heliora_log "health check starting (boot=${BOOT_MODE}, auto_rollback=${AUTO_ROLL
 
 wait_for_manager() {
   local deadline now
-  deadline=$(( $(date +%s) + WAIT_S ))
+  deadline=$(( $(heliora_uptime_s) + WAIT_S ))
   while true; do
     if pgrep -f "manager.py" >/dev/null 2>&1; then
       heliora_log "manager.py is running"
       return 0
     fi
-    now="$(date +%s)"
+    now="$(heliora_uptime_s)"
     if (( now >= deadline )); then
       heliora_log "manager.py did not start within ${WAIT_S}s"
       return 1
@@ -90,11 +90,7 @@ run_python_check() {
   [[ -f "${py}" ]] || heliora_die "heliora_healthcheck.py not found"
 
   export PYTHONPATH="${openpilot}${PYTHONPATH:+:${PYTHONPATH}}"
-  if [[ -x "${openpilot}/.venv/bin/python3" ]]; then
-    "${openpilot}/.venv/bin/python3" "${py}" --timeout "${TIMEOUT_S}" --allow-pgrep-fallback
-  else
-    python3 "${py}" --timeout "${TIMEOUT_S}" --allow-pgrep-fallback
-  fi
+  heliora_python "${py}" --timeout "${TIMEOUT_S}" --allow-pgrep-fallback
 }
 
 rollback_count() {

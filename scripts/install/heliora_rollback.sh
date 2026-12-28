@@ -64,7 +64,7 @@ heliora_log "Heliora rollback starting (dry_run=${HELIORA_DRY_RUN:-0}, force_dev
 restore_backup() {
   local live="${HELIORA_OPENPILOT_DIR}"
   local backup="${HELIORA_BACKUP_DIR}"
-  local failed="${HELIORA_DATA_ROOT}/openpilot.heliora.failed"
+  local failed="${HELIORA_FAILED_DIR}"
 
   [[ -d "${backup}" ]] || return 1
   [[ -f "${backup}/launch_openpilot.sh" ]] || heliora_die "backup exists but is not a valid openpilot tree: ${backup}"
