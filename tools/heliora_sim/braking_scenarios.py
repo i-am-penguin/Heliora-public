@@ -92,6 +92,23 @@ def build_scenes() -> list[BrakingScene]:
   for kph, gap in ((60, 100.0), (80, 105.0), (90, 108.0)):
     add("stopped_queue", f"{kph}", kph * KPH, lambda gap=gap: [
       _car("queue0", gap, [(0, 0.0)]), _car("queue1", gap + 8.0, [(0, 0.0)])], duration_s=18)
+
+  # Highway traffic that stops. The lead's lead brakes a second before the lead.
+  for kph in (120, 130, 140):
+    v = kph * KPH
+    gap = STOP_GAP_M + FOLLOW_S * v
+    for label, decel, v_end in (("stops", 3.0, 0.0), ("crawls", 2.0, 20 * KPH)):
+      t_brake = (v - v_end) / decel
+      add("congestion", f"{label}_{kph}", v, lambda v=v, gap=gap, v_end=v_end, t_brake=t_brake: [
+        _car("lead", gap, [(0, v), (3, v), (3 + t_brake, v_end)]),
+        _car("leads_lead", 2 * gap, [(0, v), (2, v), (2 + t_brake, v_end)])], duration_s=t_brake + 12)
+    # The lead brakes for 4 s, then swerves and shows a stopped queue 70 m ahead of it.
+    add("congestion", f"reveal_{kph}", v, lambda v=v, gap=gap: [
+      _car("lead", gap, [(0, v), (3, v), (7, v - 8), (12, v - 8)], d_fn=_slide(0.0, LANE_M, 6.5, 1.5)),
+      _car("queue", gap + 7.5 * v - 20 + 70, [(0, 0.0)])], duration_s=20)
+    add("congestion", f"queue_{kph}", v, lambda: [_car("queue0", 160.0, [(0, 0.0)]), _car("queue1", 168.0, [(0, 0.0)])], duration_s=14)
+    add("congestion", f"slow_queue_{kph}", v, lambda: [_car("queue0", 160.0, [(0, 30 * KPH)]), _car("queue1", 175.0, [(0, 30 * KPH)])], duration_s=20)
+
   add("night", "slowing_lead", 25.0, lambda: [_car("lead", 42.0, [(0, 25), (3, 25), (8, 10), (12, 10), (18, 20)])], weather="night")
   add("night", "cut_in", 25.0, lambda: [_car("cutter", 26.0, [(0, 20)], d=LANE_M, d_fn=_slide(LANE_M, 0.0, 2.0, 2.5))], weather="night")
   return out
