@@ -50,6 +50,8 @@ class RealRunSpec:
   require_right_signal: bool = False
   exit_s: float | None = None
   yield_stop: bool = False
+  # Slow for curves with the car's own CurveSpeed only, without the simulator's extra braking.
+  car_curve_speed: bool = False
 
   def __post_init__(self):
     if self.mount is None:
@@ -69,6 +71,17 @@ def apply_stock_baseline(stack: BranchStack) -> None:
     stack.curve_speed = CurveSpeed(0.05)
   except Exception:
     pass
+
+
+def _curve_preview_msg(stack: BranchStack, road, s: float, v_ego: float):
+  """modelV2 fields CurveSpeed reads, for a model that sees the road ahead and holds its speed."""
+  msg = stack.cereal_log.ModelDataV2.new_message()
+  t_idxs = [10.0 * (i / 32.0) ** 2 for i in range(33)]
+  msg.position.t = t_idxs
+  msg.position.x = [v_ego * t for t in t_idxs]
+  msg.velocity.x = [float(v_ego)] * len(t_idxs)
+  msg.orientationRate.z = [-float(v_ego * road.curvature_at(s + v_ego * t)) for t in t_idxs]
+  return msg
 
 
 def _cruise_kph(scene: RealScene, override: float | None) -> float:
@@ -277,21 +290,30 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       d_err = lat_bias_m - d_perceived
       raw_desired_curvature = -(k_ff + kp_d * d_err - kp_psi * psi_perceived)
 
-      m_v2 = _make_model_v2_msg(stack, ego.v, k_ahead)
+      if spec.car_curve_speed:
+        m_v2 = _curve_preview_msg(stack, road, ego.s, ego.v)
+      else:
+        m_v2 = _make_model_v2_msg(stack, ego.v, k_ahead)
       curve_offset = stack.curve_speed.update(m_v2, lp.roll)
       # Stock CurveSpeed only trims 0.5 m/s^2. Tight exits and roundabouts need
       # a real slowdown so lateral accel stays inside the tire/steer envelope.
       preview_k = max(abs(road.curvature_at(ego.s + ds)) for ds in (8.0, 16.0, 28.0, 40.0, 55.0, 70.0, 90.0))
       lat_preview = (ego.v ** 2) * preview_k
-      if lat_preview > 2.4:
+      if lat_preview > 2.4 and not spec.car_curve_speed:
         # IDM free-accel clips cruise gain at +1.5, which cancels a small curve trim.
         curve_offset = min(curve_offset, -min(2.8, 0.55 * (lat_preview - 2.0)))
-      a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, curve_offset)
-      if preview_k > 1e-4:
+      if spec.car_curve_speed:
+        # The planner takes the lower of the cruise plan and the model's plan plus the curve offset.
+        a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, 0.0)
+        if curve_offset < 0.0:
+          a_target = min(a_target, curve_offset)
+      else:
+        a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, curve_offset)
+      if preview_k > 1e-4 and not spec.car_curve_speed:
         safe_v = math.sqrt(1.7 / preview_k)
         if ego.v > safe_v + 0.3:
           a_target = min(a_target, -min(3.0, 0.55 * (ego.v - safe_v) + 1.4))
-      if curve_offset < -0.2:
+      if curve_offset < -0.2 and not spec.car_curve_speed:
         a_target = min(a_target, curve_offset)
       # Roundabout yield: hold at the line while a circulating vehicle occupies the entry gap.
       if spec.yield_stop and long_on:
@@ -314,7 +336,7 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
         from tools.heliora_sim.perception import RANGE_M, weather_bin
         stack.long_safety_obj.visibility_range_m = float(RANGE_M["vehicle"][weather_bin(spec.weather)])
         k_sight = abs(road.curvature_at(ego.s + 25.0))
-        if k_sight > 1e-4:
+        if k_sight > 1e-4 and not spec.car_curve_speed:  # the car never sets a curve sight distance
           stack.long_safety_obj.curve_sight_m = math.sqrt(max(8.0, 7.3 / k_sight))
         else:
           stack.long_safety_obj.curve_sight_m = 1e6
