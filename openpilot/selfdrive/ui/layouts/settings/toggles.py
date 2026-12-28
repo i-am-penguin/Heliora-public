@@ -35,7 +35,8 @@ DESCRIPTIONS = {
   ),
   "HelioraObjectDetector": tr_noop(
     "Run the Apache-2.0 YOLOX-Nano detector on the road and wide cameras for pedestrians, " +
-    "cyclists, and vehicles. Falls back to stock lead vehicles if the detector is unavailable."
+    "cyclists, and vehicles. The car then also brakes for people in its path or about to step into it. " +
+    "Falls back to stock lead vehicles if the detector is unavailable."
   ),
   "HelioraFSD": tr_noop(
     "Master switch for Heliora FSD-parity overlays (traffic lights, navigate-on-route, auto lane change). " +

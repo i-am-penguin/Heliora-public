@@ -23,7 +23,7 @@ from openpilot.selfdrive.controls.lib.heliora_detector.geometry import (
   WIDE_FOV_DEG,
   box_to_range_bearing,
 )
-from openpilot.selfdrive.controls.lib.heliora_detector.tracker import ObjectTracker
+from openpilot.selfdrive.controls.lib.heliora_detector.tracker import ObjectTracker, wide_camera_turn
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import YoloxNano
 
 CLASS_TO_CAPNP = {"pedestrian": "pedestrian", "cyclist": "cyclist", "vehicle": "vehicle"}
@@ -104,7 +104,7 @@ def main() -> None:
 
   rk = Ratekeeper(10.0, print_delay_threshold=None)
   last_t = time.monotonic()
-  use_wide = False
+  frame_count = 0
 
   while True:
     sm.update(0)
@@ -124,8 +124,9 @@ def main() -> None:
       rk.keep_time()
       continue
 
-    cam_name = "wideRoad" if use_wide else "road"
-    use_wide = not use_wide
+    v_ego = float(sm["carState"].vEgo) if sm.seen["carState"] else 0.0
+    cam_name = "wideRoad" if wide_camera_turn(frame_count, v_ego) else "road"
+    frame_count += 1
     client = clients.get(cam_name)
     frame = None
     width = height = 0
@@ -164,7 +165,6 @@ def main() -> None:
     now = time.monotonic()
     dt = max(0.05, now - last_t)
     last_t = now
-    v_ego = float(sm["carState"].vEgo) if sm.seen["carState"] else 0.0
     tracks = tracker.update(ranged, dt, v_ego, source_camera=cam_name)
     _publish(pm, True, "", inference_ms, tracks, "yolox-nano")
     rk.keep_time()

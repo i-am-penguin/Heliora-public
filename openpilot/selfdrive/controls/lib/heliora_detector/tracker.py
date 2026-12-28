@@ -35,6 +35,13 @@ class Track:
 
 
 MAX_UNSEEN_S = 1.0
+FAST_V = 30.0 / 3.6  # m/s
+
+
+def wide_camera_turn(frame: int, v_ego: float) -> bool:
+  """Whether this frame goes to the wide camera. It finds people within about 15 m only, which is of little use when driving
+  faster, while more looks through the road camera show sooner whether somebody is stepping out."""
+  return frame % 4 == 3 if v_ego > FAST_V else frame % 2 == 1
 
 
 @dataclass

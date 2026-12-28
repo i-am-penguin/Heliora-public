@@ -1,8 +1,11 @@
 import unittest
 
+import numpy as np
+
 from openpilot.cereal import custom
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.crossing_users import CrossingUsers
+from openpilot.selfdrive.controls.lib.heliora_detector.tracker import wide_camera_turn
 
 
 def tracks(d, y, cls="pedestrian", v=0.0, prob=0.85, occluded=False):
@@ -20,6 +23,19 @@ def drive(v_ego, d, y, vy, seconds=1.0, **kw):
   return out
 
 
+def noisy_drive(v_ego, d, y, vy, seed, seconds=3.0):
+  """With the noise of a real detector, and new positions only when the road camera had its turn."""
+  users, rng, out, msg = CrossingUsers(), np.random.default_rng(seed), [], None
+  for i in range(int(seconds / DT_MDL)):
+    d -= v_ego * DT_MDL
+    y += vy * DT_MDL
+    if i % 2 == 0 and not wide_camera_turn(i // 2, v_ego) and d > 1.0:
+      scale = 1.0 + 0.02 * rng.normal()
+      msg = tracks(d * scale, y * scale + 0.1 * rng.normal())
+    out.append((users.update(msg, v_ego, (), ()), users.maybe))
+  return out
+
+
 class TestCrossingUsers(unittest.TestCase):
   def test_sees_somebody_who_will_step_into_our_path(self):
     for y, vy in ((-4.5, 1.4), (4.5, -1.4)):
@@ -34,8 +50,42 @@ class TestCrossingUsers(unittest.TestCase):
       with self.subTest(name):
         self.assertFalse(any(drive(14.0, 60.0, y, vy)[10:]))
 
-  def test_keeps_the_speed_of_a_cyclist_ahead(self):
-    self.assertAlmostEqual(drive(10.0, 40.0, 0.3, 0.0, cls="cyclist", v=5.0)[-1][0].vLead, 5.0)
+  def test_leaves_a_cyclist_ahead_to_the_driving_model(self):
+    self.assertFalse(any(drive(10.0, 40.0, 0.3, 0.0, cls="cyclist", v=5.0)))
+    self.assertTrue(drive(10.0, 40.0, -9.0, 3.0, cls="cyclist")[-1])
+
+  def test_noise_does_not_make_somebody_at_the_kerb_walk(self):
+    sure, maybe = 0, 0
+    for seed in range(200):
+      for y in (-2.8, 3.5):
+        out = noisy_drive(14.0, 52.0, y, 0.0, seed)
+        sure += any(s for s, _ in out)
+        maybe += any(m for _, m in out)
+    self.assertLess(sure, 8)  # of 400
+    self.assertGreater(maybe, sure)
+
+  def test_noise_does_not_hide_somebody_who_steps_out(self):
+    late = 0
+    for seed in range(100):
+      out = noisy_drive(14.0, 45.0, -4.5, 1.4, seed)
+      late += not any(s for s, _ in out[:int(1.0 / DT_MDL)])
+    self.assertLess(late, 15)
+
+  def test_one_look_is_not_enough(self):
+    users = CrossingUsers()
+    self.assertFalse(any(users.update(tracks(30.0, 0.0), 10.0, (), ()) for _ in range(10)))  # the detector repeats it
+    self.assertTrue(users.update(tracks(25.0, 0.0), 10.0, (), ()))
+
+  def test_forgets_who_is_no_longer_seen(self):
+    users = CrossingUsers()
+    for d in (30.0, 29.5):
+      out = users.update(tracks(d, 0.0), 10.0, (), ())
+    self.assertTrue(out)
+    self.assertFalse([users.update(tracks(29.5, 0.0), 10.0, (), ()) for _ in range(15)][-1])
+
+  def test_the_road_camera_gets_more_looks_at_speed(self):
+    self.assertEqual([wide_camera_turn(i, 5.0) for i in range(4)], [False, True, False, True])
+    self.assertEqual([wide_camera_turn(i, 15.0) for i in range(4)], [False, False, False, True])
 
   def test_crossing_car_but_not_a_lane_change_or_a_car_ahead(self):
     self.assertTrue(drive(14.0, 45.0, -20.0, 8.0, cls="vehicle")[-1])

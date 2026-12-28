@@ -2,89 +2,109 @@
 
 Works from helioraObjectTracks, so it only acts while the object detector option is on. Each track's movement across our
 path is measured, and it counts when it will be in our way around the time that we get there.
+
+The detector sees each camera about five times a second, repeats tracks in between, and works out distance from where the
+object meets the road. Its own speeds are the difference between two such looks, so they are mostly noise. Speeds here
+come from a line through the last second of looks, and count for as much as the scatter allows.
 """
-from dataclasses import dataclass
+import math
+from collections import deque
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.lead_check import Lead
+from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 
 MIN_PROB = 0.55  # same as the longitudinal safety overlay
 IN_WAY_M = 1.6  # m from our path to the middle of a person: half the car and a bit of room
 BEFORE_T = 1.0  # s, still in the way if they leave our path this long before we arrive
 AFTER_T = 1.5  # s, or step into it this long after
-MIN_LAT_V = 0.5  # m/s, slower is noise or somebody waiting
-VEHICLE_MIN_LAT_V = 2.0  # m/s, faster than a lane change
-VEHICLE_MAX_LONG_V = 3.0  # m/s, a crossing vehicle hardly moves along our road
-MIN_AGE_T = 0.25  # s
-MAX_GONE_T = 0.3  # s
+MIN_LAT_V = {"pedestrian": 0.5, "cyclist": 1.0, "vehicle": 2.0}  # m/s: slower is waiting, riding along or changing lanes
 MAX_RANGE_T = 6.0  # s
-Y_GAIN, VY_GAIN = 0.25, 0.04  # alpha-beta filter at 20 Hz
+HISTORY_T = 1.0  # s
+MAX_GONE_T = 0.6  # s
+MIN_LOOKS = 2  # one may be a false detection
+SIDE_NOISE_M = 0.13  # m, of one look
+SIDE_NOISE_RATIO = 0.02  # of the distance to the side, because an error in range moves it too
+MAYBE_SIGMAS = 2.0  # sure enough of the movement to ease off
+SURE_SIGMAS = 2.5  # sure enough to brake as hard as it takes
 
 
 @dataclass
 class _Crosser:
-  y: float  # m from our path
-  vy: float = 0.0
-  age: float = 0.0
-  gone: float = 0.0
+  looks: deque = field(default_factory=deque)  # time, position along the road, position left of our path
+  raw: tuple[float, float] = (0.0, 0.0)
+
+  def speeds(self) -> tuple[float, float, float]:
+    """Along the road, across it, and the standard error of the latter."""
+    t, x, y = np.array(self.looks).T
+    if len(t) < 3 or t[-1] - t[0] < 0.3:
+      return 0.0, 0.0, math.inf
+    noise = SIDE_NOISE_M + SIDE_NOISE_RATIO * float(np.mean(np.abs(y)))
+    t = t - t.mean()
+    return float(t @ x / (t @ t)), float(t @ y / (t @ t)), noise / math.sqrt(t @ t)
+
+
+def _in_way(y: float, vy: float, t_arrive: float) -> bool:
+  if vy == 0.0:
+    return abs(y) < IN_WAY_M
+  enter, leave = sorted(((-IN_WAY_M - y) / vy, (IN_WAY_M - y) / vy))
+  return leave > max(0.0, t_arrive - BEFORE_T) and enter < t_arrive + AFTER_T
 
 
 class CrossingUsers:
   def __init__(self, dt=DT_MDL):
     self.dt = dt
-    self.seen: dict[int, _Crosser] = {}
+    self.reset()
 
   def reset(self):
-    self.seen = {}
-
-  def _track(self, track_id: int, y: float) -> _Crosser:
-    c = self.seen.setdefault(track_id, _Crosser(y))
-    dt = self.dt + c.gone
-    y_pred = c.y + c.vy * dt
-    c.y = y_pred + Y_GAIN * (y - y_pred)
-    c.vy += VY_GAIN * (y - y_pred) / self.dt
-    c.age += dt
-    c.gone = 0.0
-    return c
-
-  @staticmethod
-  def _in_way(c: _Crosser, t_arrive: float, min_lat_v: float) -> bool:
-    if abs(c.y) < IN_WAY_M and abs(c.vy) < MIN_LAT_V:
-      return True
-    if abs(c.vy) < min_lat_v:
-      return False
-    enter, leave = sorted(((-IN_WAY_M - c.y) / c.vy, (IN_WAY_M - c.y) / c.vy))
-    return leave > max(0.0, t_arrive - BEFORE_T) and enter < t_arrive + AFTER_T
+    self.seen: dict[tuple[int, str], _Crosser] = {}
+    self.maybe: list[Lead] = []  # who seems to start crossing, but it may still be noise
+    self.t = 0.0
+    self.travelled = 0.0
 
   def update(self, object_tracks, v_ego: float, path_x, path_y) -> list[Lead]:
-    """Everyone who will be in our way, as stopped leads."""
-    out: list[Lead] = []
-    found = set()
+    """Everyone who will be in our way, as leads."""
+    self.t += self.dt
+    self.travelled += v_ego * self.dt
     for tr in object_tracks.tracks if object_tracks is not None and object_tracks.available else []:
-      if tr.prob < MIN_PROB or tr.occluded or tr.dRel <= 0.4:
-        continue
       cls = str(getattr(tr, "class"))
-      person = cls in ("pedestrian", "cyclist")
-      if not person and cls != "vehicle":
+      if tr.prob < MIN_PROB or tr.occluded or tr.dRel <= 0.4 or cls not in MIN_LAT_V:
         continue
+      c = self.seen.setdefault((tr.trackId, cls), _Crosser())
+      raw = (tr.dRel, tr.yRel)
+      if raw == c.raw:
+        continue  # it was the other camera's turn, or the track is no longer seen
+      c.raw = raw
       # yRel is positive to the left, the model's path to the right
       y = tr.yRel + (float(np.interp(tr.dRel, path_x, path_y)) if len(path_x) and len(path_x) == len(path_y) else 0.0)
-      found.add(tr.trackId)
-      c = self._track(tr.trackId, y)
-      t_arrive = tr.dRel / max(v_ego, 1.0)
-      if c.age < MIN_AGE_T or t_arrive > MAX_RANGE_T:
-        continue
-      if person:
-        # Somebody who moves along with us is not crossing: keep their speed.
-        if self._in_way(c, t_arrive, MIN_LAT_V):
-          out.append(Lead(tr.dRel, max(0.0, tr.vLead), 0.0))
-      elif tr.vLead < VEHICLE_MAX_LONG_V and abs(c.vy) > VEHICLE_MIN_LAT_V and self._in_way(c, t_arrive, VEHICLE_MIN_LAT_V):
-        out.append(Lead(tr.dRel, 0.0, 0.0))
-    for track_id in list(self.seen):
-      if track_id not in found:
-        self.seen[track_id].gone += self.dt
-        if self.seen[track_id].gone > MAX_GONE_T:
-          del self.seen[track_id]
+      c.looks.append((self.t, self.travelled + tr.dRel - RADAR_TO_CAMERA, y))
+
+    out: list[Lead] = []
+    self.maybe = []
+    for key, c in list(self.seen.items()):
+      while c.looks and self.t - c.looks[0][0] > HISTORY_T:
+        c.looks.popleft()
+      if not c.looks or self.t - c.looks[-1][0] > MAX_GONE_T:
+        del self.seen[key]
+      elif len(c.looks) >= MIN_LOOKS:
+        self._judge(key[1], c, v_ego, out)
     return out
+
+  def _judge(self, cls: str, c: _Crosser, v_ego: float, out: list[Lead]) -> None:
+    vx, vy, error = c.speeds()
+    if cls != "pedestrian" and (abs(vy) < vx or abs(vy) < MIN_LAT_V[cls]):
+      return  # moves along the road, so the driving model has it as a lead
+    if abs(vy) < max(MIN_LAT_V[cls], MAYBE_SIGMAS * error):
+      vy = 0.0
+    recent = np.array(c.looks)[-3:]
+    age = self.t - recent[:, 0]
+    d = float(np.mean(recent[:, 1])) - self.travelled
+    y = float(np.mean(recent[:, 2] + vy * age))
+    t_arrive = max(d, 0.0) / max(v_ego, 1.0)
+    if d <= -1.0 or t_arrive > MAX_RANGE_T or not _in_way(y, vy, t_arrive):
+      return
+    sure = abs(y) < IN_WAY_M or abs(vy) > SURE_SIGMAS * error
+    (out if sure else self.maybe).append(Lead(max(d, 0.0), 0.0, 0.0))
