@@ -838,7 +838,7 @@ class FSDPlanner:
       ))
       emergency = bool(inp.das_fcw or inp.pedestrian_in_path or "vru_stop" in out.reasons)
       if trafficish or emergency:
-        # Closing the last metres of a stop needs a firmer ramp than the cruise jerk.
+        # Closing the last meters of a stop needs a firmer ramp than the cruise jerk.
         closing = v < 3.0 and out.a_target < -0.4
         jerk = EMERGENCY_JERK if emergency or closing else (RELEASE_JERK if out.a_target > self._a_prev else COMFORT_JERK)
         out.a_target = clip_accel(jerk_limit(out.a_target, self._a_prev, PLANNER_DT_S, jerk))

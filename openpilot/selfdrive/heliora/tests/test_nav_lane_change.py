@@ -188,7 +188,7 @@ class TestLaneRequests(unittest.TestCase):
       base = {"modifier": side, f"lane_{side}": True, f"lane_{other}": True}
       for name, kw, phase, text in (
         ("free", {}, Phase.WAIT_INDICATOR, f"tap {side} indicator"),
-        ("signalled", {f"{side}_indicator": True}, Phase.READY, f"changing lane {side}"),
+        ("signaled", {f"{side}_indicator": True}, Phase.READY, f"changing lane {side}"),
         ("occupied", {f"{side}_occupied": True, f"{side}_indicator": True}, Phase.BLOCKED, "occupied"),
         ("other side occupied", {f"{other}_occupied": True}, Phase.WAIT_INDICATOR, f"tap {side} indicator"),
         ("solid line", {"no_lane_change": True, f"{side}_indicator": True}, Phase.BLOCKED, "no lane change here"),
@@ -437,7 +437,7 @@ class TestApproach(unittest.TestCase):
     for kind in ("fork", "merge"):
       self.assertEqual(self.slow_down(V120, 500.0, maneuver_type=kind, right_indicator=True)[1], 0.0)
 
-  def test_desire_only_when_signalled_close_and_slow_enough(self):
+  def test_desire_only_when_signaled_close_and_slow_enough(self):
     for kind, side, kw, expected in (
       ("off ramp", "right", {"distance_m": 125.0}, "keepRight"), ("off ramp", "left", {"distance_m": 125.0}, "keepLeft"),
       ("off ramp", "right", {"distance_m": 200.0}, "none"), ("fork", "slight left", {"distance_m": 125.0}, "keepLeft"),
@@ -466,7 +466,7 @@ class TestPlannerIntegration(unittest.TestCase):
       out = FSDPlanner().update(FSDInputs(v_ego=V120, nav_desire=desire, nav_maneuver_type=mtype, nav_maneuver_m=5000.0, posted_limit_kph=120.0))
       self.assertEqual((out.desire, out.a_target), ("none", float("inf")))
 
-  def test_passing_an_exit_unsignalled_does_not_brake(self):
+  def test_passing_an_exit_unsignaled_does_not_brake(self):
     p = FSDPlanner()
     for d in range(600, 0, -2):
       out = p.update(FSDInputs(v_ego=V120, nav_desire="turnRight", nav_maneuver_type="off ramp", nav_maneuver_m=float(d), posted_limit_kph=120.0))
@@ -567,7 +567,7 @@ class TestOverlay(unittest.TestCase):
     p.enable_auto_lc = False
     self.assertEqual(p.update(FSDInputs(**slow)).proposed_lane_change, "none")
 
-  def test_signalled_exit_reaches_the_model(self):
+  def test_signaled_exit_reaches_the_model(self):
     for signal, desire in (({"right_blinker": True}, "keepRight"), ({}, "none")):
       self.assertEqual(FSDPlanner().update(exit_inputs(nav_maneuver_m=90.0, lane_to_right=False, **signal)).desire, desire)
 
