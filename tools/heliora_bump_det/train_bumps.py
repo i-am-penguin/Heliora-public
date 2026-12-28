@@ -89,16 +89,16 @@ def split(samples: list[Sample], val_fraction: float = 0.2, seed: int = 0) -> tu
   return [s for s in samples if s.group not in val_groups], [s for s in samples if s.group in val_groups]
 
 
-def crop_at(image: np.ndarray, boxes: np.ndarray, scale: float, centre: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
-  """Scale the image, then cut SIZE x SIZE around ``centre`` (source pixels). Boxes keep their visible part."""
-  m = np.array([[scale, 0.0, SIZE / 2 - scale * centre[0]], [0.0, scale, SIZE / 2 - scale * centre[1]]])
+def crop_at(image: np.ndarray, boxes: np.ndarray, scale: float, center: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
+  """Scale the image, then cut SIZE x SIZE around ``center`` (source pixels). Boxes keep their visible part."""
+  m = np.array([[scale, 0.0, SIZE / 2 - scale * center[0]], [0.0, scale, SIZE / 2 - scale * center[1]]])
   if scale < 0.6:  # warpAffine does not average, so shrink first
     image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     m[:, :2] = np.eye(2)
   crop = cv2.warpAffine(image, m, (SIZE, SIZE), borderValue=(114, 114, 114))
   out = []
   for x1, y1, x2, y2 in boxes:
-    full = np.array([x1, y1, x2, y2]) * scale + np.tile(SIZE / 2 - scale * np.array(centre), 2)
+    full = np.array([x1, y1, x2, y2]) * scale + np.tile(SIZE / 2 - scale * np.array(center), 2)
     seen = np.clip(full, 0, SIZE)
     if (seen[2] - seen[0]) > 0.4 * (full[2] - full[0]) and (seen[3] - seen[1]) > 0.6 * (full[3] - full[1]):
       out.append(seen)
@@ -118,8 +118,8 @@ def augment(sample: Sample, rng: np.random.Generator) -> tuple[np.ndarray, np.nd
   box = sample.boxes[rng.integers(len(sample.boxes))]
   scale = float(np.exp(rng.uniform(*np.log(BUMP_WIDTH_PX)))) / (box[2] - box[0])
   cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-  centre = (cx + rng.uniform(-90, 90) / scale, cy + rng.uniform(-150, 60) / scale)
-  image, boxes = crop_at(sample.image, sample.boxes, scale, centre)
+  center = (cx + rng.uniform(-90, 90) / scale, cy + rng.uniform(-150, 60) / scale)
+  image, boxes = crop_at(sample.image, sample.boxes, scale, center)
   if rng.random() < 0.5:
     image, boxes = image[:, ::-1], boxes.copy()
     boxes[:, [0, 2]] = SIZE - boxes[:, [2, 0]]
@@ -200,8 +200,19 @@ def export(model, out: Path) -> None:
   from yolox.utils import replace_module
   model = replace_module(model.cpu().eval(), torch.nn.SiLU, SiLU)
   model.head.decode_in_inference = False
+
+  class ChannelsFirst(torch.nn.Module):
+    """tinygrad can't compile a graph that ends in YOLOX's transpose, so undo it. BumpNet turns the output back."""
+
+    def __init__(self):
+      super().__init__()
+      self.model = model
+
+    def forward(self, images):
+      return self.model(images).permute(0, 2, 1)
+
   out.parent.mkdir(parents=True, exist_ok=True)
-  torch.onnx.export(model, torch.zeros(1, 3, SIZE, SIZE), str(out), input_names=["images"], output_names=["output"],
+  torch.onnx.export(ChannelsFirst().eval(), torch.zeros(1, 3, SIZE, SIZE), str(out), input_names=["images"], output_names=["output"],
                     opset_version=11, dynamo=False)
 
 
@@ -218,8 +229,8 @@ def evaluate(onnx_path: Path, val: list[Sample], backgrounds: list[np.ndarray]) 
       hits = 0
       for s in rows:
         box = s.boxes[0]
-        centre = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
-        crop, truth = crop_at(s.image, s.boxes[:1], width / (box[2] - box[0]), centre)
+        center = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+        crop, truth = crop_at(s.image, s.boxes[:1], width / (box[2] - box[0]), center)
         hits += any(_overlaps(d.box, truth[0]) for d in net.infer(crop))
       line.append(f"{label} {hits}/{len(rows)}")
     print(f"recall {subset:<9}" + "  ".join(line))
@@ -240,20 +251,25 @@ def main() -> int:
   parser.add_argument("--data", type=Path, required=True, help="folder with images/ and labels/ in YOLO format")
   parser.add_argument("--background", type=Path, help="bump-free road camera frames to train on")
   parser.add_argument("--val-background", type=Path, help="bump-free frames from other drives, for the false detection count")
-  parser.add_argument("--weights", type=Path, required=True, help="yolox_nano.pth")
-  parser.add_argument("--yolox-root", type=Path, required=True)
+  parser.add_argument("--weights", type=Path, help="yolox_nano.pth")
+  parser.add_argument("--yolox-root", type=Path)
   parser.add_argument("--out", type=Path, required=True, help="where to write the .onnx")
+  parser.add_argument("--evaluate-only", action="store_true", help="only measure the model at --out")
   parser.add_argument("--epochs", type=int, default=100)
   parser.add_argument("--batch", type=int, default=32)
   parser.add_argument("--lr", type=float, default=1e-3)
   parser.add_argument("--seed", type=int, default=0)
   args = parser.parse_args()
 
-  import torch
-  torch.manual_seed(args.seed)
   samples = load_yolo_folder(args.data)
   train_set, val_set = split(samples, seed=args.seed)
   print(f"{len(train_set)} training and {len(val_set)} validation images")
+  if args.evaluate_only:
+    evaluate(args.out, val_set, load_backgrounds(args.val_background))
+    return 0
+
+  import torch
+  torch.manual_seed(args.seed)
   model = build_model(args.weights, args.yolox_root)
   train(model, train_set, load_backgrounds(args.background), args.epochs, args.batch, args.lr, args.seed)
   torch.save({"model": model.state_dict()}, args.out.with_suffix(".pth"))

@@ -43,14 +43,14 @@ class BumpScene:
   kind: str  # "bump", "false" or "traffic"
   kph: float
   light: str = "day"
-  bumps: tuple[float, ...] = ()  # real bumps, metres from the start
+  bumps: tuple[float, ...] = ()  # real bumps, meters from the start
   false: Callable[[float, float, np.random.Generator], list[float]] | None = None  # (t, s, rng) -> distances
   actors: Callable[[], list[TrafficActor]] = list
   duration_s: float = 25.0
 
 
 def _shadow(at: float, gone_at: float) -> Callable[[float, float, np.random.Generator], list[float]]:
-  """Looks like a bump from afar and stops looking like one when ``gone_at`` metres are left."""
+  """Looks like a bump from afar and stops looking like one when ``gone_at`` meters are left."""
   return lambda _t, s, _rng: [at - s] if gone_at < at - s < 38.0 else []
 
 

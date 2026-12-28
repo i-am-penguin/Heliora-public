@@ -10,7 +10,7 @@ from openpilot.selfdrive.controls.plannerd import new_bumps
 from openpilot.selfdrive.heliora.bumpd import make_message
 from openpilot.selfdrive.heliora.speed_bump_vision import MODEL_PATH, REFERENCE_FOCAL_PX, ROWS_ABOVE_HORIZON, BumpNet, SeenBump, crop_road, locate
 from openpilot.selfdrive.heliora.speed_bumps import BUMP_SPEED, FALSE_ALARM_PAUSE_M, SURE_DECEL, SpeedBumpPlanner
-from openpilot.selfdrive.test.driving_chain import KPH, Drive
+from openpilot.selfdrive.test.driving_chain import KPH, Drive, FakeSM
 
 
 def bump(distance, y=0.0, prob=0.8):
@@ -118,7 +118,7 @@ class TestVision(unittest.TestCase):
     self.assertAlmostEqual(found.y_left, -1.75, places=3)
     self.assertAlmostEqual(found.y_right, 1.75, places=3)
 
-  def test_crop_is_centred_on_the_horizon(self):
+  def test_crop_is_centered_on_the_horizon(self):
     width, height, stride = 1344, 760, 1408
     y = np.zeros((height, stride), np.uint8)
     y[400, 700] = 200
@@ -141,17 +141,16 @@ class TestVision(unittest.TestCase):
 
 class TestPlannerInput(unittest.TestCase):
   def _sm(self, msg, updated=True):
-    class SM(dict):
-      pass
-    sm = SM(helioraSpeedBumps=msg.helioraSpeedBumps)
-    sm.updated = {"helioraSpeedBumps": updated}
-    sm.logMonoTime = {"modelV2": 1_200_000_000}
+    sm = FakeSM(helioraSpeedBumps=msg.helioraSpeedBumps)
+    sm.updated["helioraSpeedBumps"] = updated
+    sm.logMonoTime["modelV2"] = 1_200_000_000
     return sm
 
   def test_message_round_trip(self):
     seen = [bump(20.0)]
     bumps, age = new_bumps(self._sm(make_message(seen, sof=1_000_000_000)))
     self.assertAlmostEqual(age, 0.2)
+    assert bumps is not None
     np.testing.assert_allclose([bumps[0].distance, bumps[0].y_left, bumps[0].y_right, bumps[0].prob], [20.0, -2.0, 2.0, 0.8], rtol=1e-6)
 
   def test_missing_detector_is_not_an_empty_road(self):

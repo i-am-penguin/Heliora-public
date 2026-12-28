@@ -61,12 +61,12 @@ class BumpTracker:
 
   @property
   def distance(self) -> float | None:
-    """Metres from the camera to a confirmed bump. Negative once the camera has passed it."""
+    """Meters from the camera to a confirmed bump. Negative once the camera has passed it."""
     return self.position - self.odometer if self.confirmed and self.position is not None else None
 
-  def ignore_for(self, metres: float) -> None:
+  def ignore_for(self, meters: float) -> None:
     self._drop()
-    self.pause_until = self.odometer + metres
+    self.pause_until = self.odometer + meters
 
   def update(self, dt: float, v_ego: float, bumps: list[SeenBump] | None, age: float = 0.0,
              path: tuple[np.ndarray, np.ndarray] | None = None) -> None:
@@ -106,7 +106,7 @@ class BumpTracker:
     else:
       expected = self.position - taken_at
       distance = min(seen, key=lambda d: abs(d - expected))
-      # A nodding car moves far bumps by metres, near ones hardly at all.
+      # A nodding car moves far bumps by meters, near ones hardly at all.
       if abs(distance - expected) > 1.5 + 0.004 * max(expected, distance) ** 2:
         return
       self.position += 0.3 * (distance - expected)
@@ -121,8 +121,8 @@ class BumpTracker:
 
   @staticmethod
   def _in_path(bump: SeenBump, path: tuple[np.ndarray, np.ndarray] | None) -> bool:
-    centre = float(np.interp(bump.distance, *path)) if path is not None and len(path[0]) == len(path[1]) > 0 else 0.0
-    return bump.y_left < centre - LANE_HALF_M and bump.y_right > centre + LANE_HALF_M
+    center = float(np.interp(bump.distance, *path)) if path is not None and len(path[0]) == len(path[1]) > 0 else 0.0
+    return bump.y_left < center - LANE_HALF_M and bump.y_right > center + LANE_HALF_M
 
   def _agree(self) -> bool:
     travelled, distance = np.array(self.sightings).T
@@ -130,7 +130,7 @@ class BumpTracker:
       return False
     if len(self.sightings) < MIN_HIT_RATIO * self.frames:
       return False
-    # A real bump comes 1 m closer per metre driven. A reflection, or a frozen detection, does not.
+    # A real bump comes 1 m closer per meter driven. A reflection, or a frozen detection, does not.
     offset = travelled - travelled.mean()
     slope = float(offset @ (distance - distance.mean()) / (offset @ offset))
     return -1.6 < slope < -0.5

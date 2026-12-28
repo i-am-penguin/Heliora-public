@@ -14,6 +14,7 @@ import numpy as np
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import INPUT_SIZE, Detection, YoloxNano
 
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "heliora_speed_bumps.onnx"
+COMPILED_PATH = Path(__file__).resolve().parents[1] / "modeld" / "models" / "heliora_speed_bumps_tinygrad.safetensors"
 SCORE = 0.5
 REFERENCE_FOCAL_PX = 1141.5  # comma four road camera
 ROWS_ABOVE_HORIZON = 100
@@ -60,9 +61,8 @@ class BumpNet(YoloxNano):
     super().__init__(model_path, score_thr)
 
   def _load(self) -> None:
-    from openpilot.selfdrive.modeld.helpers import model_path
     try:
-      if self.model_path == MODEL_PATH and Path(model_path(MODEL_PATH.stem)).exists():
+      if self.model_path == MODEL_PATH and COMPILED_PATH.exists():
         self.session = _TinygradSession(MODEL_PATH.stem)
       elif self.model_path.exists():
         import importlib
@@ -76,6 +76,10 @@ class BumpNet(YoloxNano):
       self.available = True
     except Exception as exc:
       self.fallback_reason = f"speed bump model failed to load: {exc}"
+
+  def decode(self, raw: np.ndarray, scale: float, pad_x: int, pad_y: int, image_w: int, image_h: int) -> list[Detection]:
+    # Exported as 1 x 6 x boxes, see train_bumps.py
+    return super().decode(np.asarray(raw).transpose(0, 2, 1), scale, pad_x, pad_y, image_w, image_h)
 
 
 def crop_road(buf, horizon: tuple[float, float], focal: float) -> tuple[np.ndarray, tuple[float, float], float]:
