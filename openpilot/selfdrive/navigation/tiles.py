@@ -1,4 +1,4 @@
-"""Byte ranges of the hosted PMTiles basemap, cached on disk."""
+"""Byte ranges of a PMTiles basemap: the hosted one, cached on disk, or one that ships with the software."""
 import re
 import time
 from pathlib import Path
@@ -13,6 +13,22 @@ from openpilot.selfdrive.navigation.pmtiles import HEADER_LENGTH
 
 CACHE_LIMIT = 64 * 1024 * 1024
 MERGE_GAP = 256 * 1024  # tiles this close together in the archive are fetched in one range request
+
+
+class LocalTiles:
+  """A PMTiles archive that ships with the software."""
+  def __init__(self, path: Path):
+    self.data = path.read_bytes()
+    self.size = len(self.data)
+
+  def read(self, offset: int, length: int) -> bytes:
+    return self.data[offset:offset + length]
+
+  def prefetch(self, ranges):
+    pass
+
+  def close(self):
+    pass
 
 
 class RemoteTiles:

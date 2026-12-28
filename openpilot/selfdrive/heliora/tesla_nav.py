@@ -135,11 +135,8 @@ def tesla_nav_desire(st: TeslaNavState) -> tuple[str, float, str]:
   if st.next_left_offramp and not st.next_right_offramp:
     return "turnLeft", dist, "off ramp"
   if st.street_count >= 2:
-    if st.next_right_offramp:
-      return "keepRight", dist, "fork"
-    if st.next_left_offramp:
-      return "keepLeft", dist, "fork"
-    return "keepRight", dist, "fork"
+    # The frame flags no side, or both, so it does not say which branch the route takes. Never guess one.
+    return "none", dist, "fork"
   if st.nav_route_active:
     return "none", dist, "continue"
   return "none", float("inf"), ""

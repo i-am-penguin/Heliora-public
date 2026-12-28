@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Build a compact routable UAE driving graph from a Geofabrik GCC OSM PBF.
+"""Build a compact routable UAE driving graph from an OSM PBF extract that covers the UAE.
+
+  curl -Lo uae.osm.pbf https://download.openstreetmap.fr/extracts/asia/united_arab_emirates-latest.osm.pbf
+  curl -Lo uae_border.osm https://api.openstreetmap.org/api/0.6/relation/307763/full
+  build_uae_graph.py --pbf uae.osm.pbf --border uae_border.osm --out openpilot/selfdrive/heliora/data/uae_nav_graph.json.gz
 
 Licence: © OpenStreetMap contributors, ODbL 1.0.
 https://www.openstreetmap.org/copyright
@@ -7,6 +11,7 @@ https://www.openstreetmap.org/copyright
 from __future__ import annotations
 
 import argparse
+import gzip
 import itertools
 import json
 import math
@@ -24,8 +29,11 @@ MOTORABLE = {
 }
 # Residential / unclassified are added only inside the dense city boxes below
 # so the comma four graph stays compact while still routing real city turns.
+ROUNDABOUT = ("roundabout", "circular")
 CITY_LOCAL = {"unclassified", "residential", "living_street"}
+AL_AIN_BOX = (24.00, 55.45, 24.45, 55.95)
 CITY_BOXES = (
+  AL_AIN_BOX,
   (24.95, 55.05, 25.35, 55.55),  # Dubai
   (24.30, 54.30, 24.60, 54.75),  # Abu Dhabi
   (25.28, 55.35, 25.42, 55.55),  # Sharjah
@@ -45,6 +53,50 @@ def _in_uae(lat: float, lon: float) -> bool:
 
 def _in_city(lat: float, lon: float) -> bool:
   return any(a <= lat <= c and b <= lon <= d for a, b, c, d in CITY_BOXES)
+
+
+def _in_box(box: tuple[float, float, float, float], lat: float, lon: float) -> bool:
+  return box[0] <= lat <= box[2] and box[1] <= lon <= box[3]
+
+
+def _simplify(points: list[tuple[float, float]], tolerance_m: float = 3.0) -> list[tuple[float, float]]:
+  """The bends between the first and last point that a straight line would miss by more than the tolerance."""
+  (lat0, lon0), (lat1, lon1) = points[0], points[-1]
+  kx = 111320.0 * math.cos(math.radians(lat0))
+  dx, dy = (lon1 - lon0) * kx, (lat1 - lat0) * 111320.0
+  worst, index = tolerance_m, 0
+  for i, (lat, lon) in enumerate(points[1:-1], 1):
+    x, y = (lon - lon0) * kx, (lat - lat0) * 111320.0
+    t = min(1.0, max(0.0, (x * dx + y * dy) / max(dx * dx + dy * dy, 1e-9)))
+    off = math.hypot(x - t * dx, y - t * dy)
+    if off > worst:
+      worst, index = off, i
+  if not index:
+    return []
+  return [*_simplify(points[:index + 1], tolerance_m), points[index], *_simplify(points[index:], tolerance_m)]
+
+
+class BorderHandler(osmium.SimpleHandler):
+  """The outline of the UAE. Al Ain runs into Al Buraimi in Oman, and a route must not cross that border."""
+
+  def __init__(self):
+    super().__init__()
+    self.rings: list[list[tuple[float, float]]] = []  # outer and inner alike, for the even-odd rule
+
+  def area(self, a):
+    if a.tags.get("ISO3166-1") != "AE":
+      return
+    for outer in a.outer_rings():
+      for ring in (outer, *a.inner_rings(outer)):
+        self.rings.append([(n.lat, n.lon) for n in ring])
+
+  def contains(self, lat: float, lon: float) -> bool:
+    inside = False
+    for ring in self.rings:
+      for (lat0, lon0), (lat1, lon1) in itertools.pairwise(ring):
+        if (lat0 > lat) != (lat1 > lat) and lon < lon0 + (lat - lat0) * (lon1 - lon0) / (lat1 - lat0):
+          inside = not inside
+    return inside
 
 
 def _speed(tags) -> float:
@@ -89,8 +141,9 @@ def _bearing(lat1, lon1, lat2, lon2) -> float:
 
 
 class WayHandler(osmium.SimpleHandler):
-  def __init__(self):
+  def __init__(self, border: BorderHandler):
     super().__init__()
+    self.border = border
     self.ways: list[tuple[int, list[tuple[int, float, float]], dict]] = []
     self.restrictions: list[dict] = []
 
@@ -110,8 +163,17 @@ class WayHandler(osmium.SimpleHandler):
       return
     if hw in CITY_LOCAL and not any(_in_city(lat, lon) for _i, lat, lon in pts):
       return
+    if hw in CITY_LOCAL and w.tags.get("access") in ("no", "private") and any(_in_box(AL_AIN_BOX, lat, lon) for _i, lat, lon in pts):
+      return  # farm, palace and compound streets
     tags = {k: w.tags.get(k) for k in ("highway", "name", "maxspeed", "oneway", "junction") if k in w.tags}
-    self.ways.append((w.id, pts, tags))
+    # Cut the way where it leaves the country
+    runs: list[list[tuple[int, float, float]]] = [[]]
+    for p in pts:
+      if _in_box(AL_AIN_BOX, p[1], p[2]) and not self.border.contains(p[1], p[2]):
+        runs.append([])
+      else:
+        runs[-1].append(p)
+    self.ways.extend((w.id, run, tags) for run in runs if len(run) >= 2)
 
   def relation(self, r):
     if r.tags.get("type") != "restriction":
@@ -131,8 +193,12 @@ class WayHandler(osmium.SimpleHandler):
       self.restrictions.append({"from_way": int(frm), "via": int(via), "to_way": int(to)})
 
 
-def build(pbf: Path) -> dict:
-  h = WayHandler()
+def build(pbf: Path, border_file: Path) -> dict:
+  border = BorderHandler()
+  border.apply_file(str(border_file))
+  if not border.rings:
+    raise ValueError("No UAE outline in the border file")
+  h = WayHandler(border)
   h.apply_file(str(pbf), locations=True)
 
   uses: dict[int, int] = defaultdict(int)
@@ -153,34 +219,41 @@ def build(pbf: Path) -> dict:
 
   edges = []
   way_kept: dict[int, list[int]] = {}
+  # Roundabouts need the direction of the roads into and out of them
+  circles = {nid for _wid, pts, tags in h.ways if tags.get("junction") in ROUNDABOUT for nid, _lat, _lon in pts}
   for wid, pts, tags in h.ways:
-    refs = [p[0] for p in pts]
-    kept = [nid for nid in refs if nid in keep]
+    at = [i for i, p in enumerate(pts) if p[0] in keep]  # by position, since a roundabout has its first node twice
+    kept = [pts[i][0] for i in at]
     if len(kept) < 2:
       continue
     way_kept[wid] = kept
-    idx = {nid: i for i, nid in enumerate(refs)}
     speed = _speed(tags)
     name = tags.get("name") or ""
     hw = tags.get("highway") or ""
     ow = _oneway(tags)
-    for a, b in itertools.pairwise(kept):
-      ia, ib = idx[a], idx[b]
+    for ia, ib in itertools.pairwise(at):
+      a, b = pts[ia][0], pts[ib][0]
       dist = 0.0
       for i in range(ia, ib):
         dist += _haversine(pts[i][1], pts[i][2], pts[i + 1][1], pts[i + 1][2])
-      if dist < 1.0:
+      if a == b:
         continue
       brg = _bearing(coords[a][0], coords[a][1], coords[b][0], coords[b][1])
       mtype, mmod = ("off ramp", "slight right") if str(hw).endswith("_link") else ("continue", "straight")
       base = {
-        "distance_m": round(dist, 1),
+        "distance_m": max(0.1, round(dist, 1)),
         "speed_kph": speed,
         "name": name,
         "maneuver_type": mtype,
         "maneuver_modifier": mmod,
         "bearing": round(brg, 1),
       }
+      if tags.get("junction") in ROUNDABOUT:
+        base["roundabout"] = True
+      if a in circles or b in circles or any(_in_box(AL_AIN_BOX, lat, lon) for _i, lat, lon in (pts[ia], pts[ib])):
+        shape = [(round(lat, 6), round(lon, 6)) for lat, lon in _simplify([(lat, lon) for _i, lat, lon in pts[ia:ib + 1]])]
+        if shape:
+          base["shape"] = shape if ow >= 0 else shape[::-1]
       if ow >= 0:
         edges.append({"from": str(a), "to": str(b), "bidirectional": ow == 0, **base})
       if ow < 0:
@@ -208,7 +281,7 @@ def build(pbf: Path) -> dict:
     "metadata": {
       "licence": "ODbL-1.0",
       "attribution": "© OpenStreetMap contributors (https://www.openstreetmap.org/copyright)",
-      "source": "Geofabrik gcc-states-latest.osm.pbf, UAE bbox extract",
+      "source": f"{pbf.name}, {osmium.io.Reader(str(pbf)).header().get('osmosis_replication_timestamp') or 'undated'}",
       "nodes": len(nodes),
       "edges": len(edges),
       "restrictions": len(restrictions),
@@ -222,12 +295,14 @@ def build(pbf: Path) -> dict:
 def main() -> int:
   ap = argparse.ArgumentParser()
   ap.add_argument("--pbf", required=True)
-  ap.add_argument("--out", default="openpilot/selfdrive/heliora/data/uae_nav_graph.json")
+  ap.add_argument("--border", required=True)
+  ap.add_argument("--out", default="openpilot/selfdrive/heliora/data/uae_nav_graph.json.gz")
   args = ap.parse_args()
-  graph = build(Path(args.pbf))
+  graph = build(Path(args.pbf), Path(args.border))
   out = Path(args.out)
   out.parent.mkdir(parents=True, exist_ok=True)
-  out.write_text(json.dumps(graph, separators=(",", ":")), encoding="utf-8")
+  data = json.dumps(graph, separators=(",", ":")).encode("utf-8")
+  out.write_bytes(gzip.compress(data, mtime=0) if out.suffix == ".gz" else data)
   print(
     f"wrote {out} nodes={graph['metadata']['nodes']} edges={graph['metadata']['edges']} "
     + f"restrictions={graph['metadata']['restrictions']} bytes={out.stat().st_size}"
