@@ -98,6 +98,7 @@ _services: dict[str, tuple] = {
   "helioraMultiCamState": (True, 20., None, QueueSize.MEDIUM),
   "helioraObjectTracks": (True, 20., None, QueueSize.MEDIUM),
   "helioraMultiCamPerception": (True, 20., None, QueueSize.MEDIUM),
+  "helioraSpeedBumps": (True, 10.),
 }
 SERVICE_LIST = {name: Service(*vals) for
                 idx, (name, vals) in enumerate(_services.items())}

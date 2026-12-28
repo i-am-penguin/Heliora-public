@@ -5,7 +5,17 @@ from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.ldw import LaneDepartureWarning
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+from openpilot.selfdrive.heliora.speed_bump_vision import SeenBump
 import openpilot.cereal.messaging as messaging
+
+
+def new_bumps(sm) -> tuple[list[SeenBump] | None, float]:
+  """The bumps in a camera result that arrived since the last cycle, and how long ago its frame was taken."""
+  if not sm.updated['helioraSpeedBumps'] or not sm['helioraSpeedBumps'].available:
+    return None, 0.0
+  msg = sm['helioraSpeedBumps']
+  age = max(0.0, (sm.logMonoTime['modelV2'] - msg.timestampSof) * 1e-9)
+  return [SeenBump(b.distance, b.yLeft, b.yRight, b.prob) for b in msg.bumps], age
 
 
 def main():
@@ -22,8 +32,8 @@ def main():
   # Detector tracks, multicam, nav, and GPS are optional on stock logs and replay.
   sm_socks = ['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState',
               'vehicleParameters', 'helioraObjectTracks', 'navInstruction', 'gpsLocation',
-              'gpsLocationExternal', 'driverMonitoringState']
-  ignore_opt = ['helioraObjectTracks', 'navInstruction', 'gpsLocation', 'gpsLocationExternal', 'driverMonitoringState']
+              'gpsLocationExternal', 'driverMonitoringState', 'helioraSpeedBumps']
+  ignore_opt = ['helioraObjectTracks', 'navInstruction', 'gpsLocation', 'gpsLocationExternal', 'driverMonitoringState', 'helioraSpeedBumps']
   try:
     from openpilot.cereal.services import SERVICE_LIST
     if 'helioraMultiCamState' in SERVICE_LIST:
@@ -82,6 +92,7 @@ def main():
       longitudinal_planner.extra_lead = extra_lead
       longitudinal_planner.rear_cross_decel = rear_cross_decel
       longitudinal_planner.speed_limit_mps = speed_limit_mps
+      longitudinal_planner.seen_bumps, longitudinal_planner.seen_bumps_age = new_bumps(sm)
       longitudinal_planner.update(sm)
       longitudinal_planner.publish(sm, pm)
 

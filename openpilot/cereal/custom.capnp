@@ -103,7 +103,20 @@ struct HelioraObjectTracks @0xaedffd8f31e7b55d {
   }
 }
 
-struct CustomReserved2 @0xf35cc4560bbf6ec2 {
+# Speed bumps seen by the road camera in one frame, nearest first. Written by bumpd.
+struct HelioraSpeedBumps @0xf35cc4560bbf6ec2 {
+  available @0 :Bool;           # false when no model is loaded or no frame arrived
+  fallbackReason @1 :Text;
+  timestampSof @2 :UInt64;      # when the camera frame was taken
+  inferenceMs @3 :Float32;
+  bumps @4 :List(Bump);
+
+  struct Bump {
+    distance @0 :Float32;       # m ahead of the camera
+    yLeft @1 :Float32;          # m, positive to the right, like modelV2.position.y
+    yRight @2 :Float32;
+    prob @3 :Float32;
+  }
 }
 
 struct CustomReserved3 @0xda96579883444c35 {
