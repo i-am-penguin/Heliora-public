@@ -158,6 +158,11 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack,
     valid=True,
   )
 
+  car_planner = getattr(stack, "car_planner", None)
+  plan_should_stop = False
+  if car_planner is not None:
+    car_planner.reset(plant.state.v, spec.env.weather, seed=spec.seed)
+
   n_steps = int(round(spec.duration_s / DT_SIM))
 
   lat_devs: list[float] = []
@@ -267,8 +272,12 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack,
 
       m_v2 = _make_model_v2_msg(stack, ego.v, k_ahead)
       curve_offset = stack.curve_speed.update(m_v2, lp.roll)
+      if car_planner is not None:
+        perceived_dist = perceived_v = None  # the car's planner handles traffic below
       a_target = _compute_idm_accel(ego.v, v_cruise, perceived_dist, perceived_v, curve_offset)
-      if getattr(stack, "long_safety_obj", None) is not None:
+      if car_planner is not None:
+        a_target, plan_should_stop = car_planner.update(ego, actors, v_cruise, a_target)
+      elif getattr(stack, "long_safety_obj", None) is not None:
         decision = stack.long_safety_obj.apply_lead(
           ego.v, a_target, perceived_dist, perceived_v, kind=perceived_kind, y_rel=perceived_y,
         )
@@ -291,7 +300,7 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack,
     )
 
     pid_accel_limits = stack.CI.get_pid_accel_limits(stack.CP, CS.vEgo, v_cruise)
-    should_stop = bool(ego.v < 0.3 and a_target < 0.1)
+    should_stop = plan_should_stop if car_planner is not None else bool(ego.v < 0.3 and a_target < 0.1)
     accel_cmd = float(stack.LoC.update(True, CS, a_target, should_stop, pid_accel_limits))
 
     CC = stack.car_structs.CarControl.new_message()

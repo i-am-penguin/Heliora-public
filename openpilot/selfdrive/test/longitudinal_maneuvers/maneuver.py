@@ -122,6 +122,9 @@ class Maneuver:
     for i in range(len(self.t) - 1):
       self._step(i)
 
+    # The maneuver list outlives each test and a planner holds the offline map (300+ MB).
+    del self.planner
+
     x_lead, v_lead = self.x_lead[:len(self.t)], self.v_lead[:len(self.t)]
     d_rel = x_lead - self.x_ego
 
