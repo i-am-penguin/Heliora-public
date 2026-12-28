@@ -1,4 +1,4 @@
-"""Brake for people, cyclists and vehicles that are crossing our path, before they are in it.
+"""Brake for people, animals, cyclists and vehicles that are crossing our path, before they are in it.
 
 Works from helioraObjectTracks, so it only acts while the object detector option is on. Each track's movement across our
 path is measured, and it counts when it will be in our way around the time that we get there.
@@ -19,9 +19,10 @@ from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 
 MIN_PROB = 0.55  # same as the longitudinal safety overlay
 IN_WAY_M = 1.6  # m from our path to the middle of a person: half the car and a bit of room
+ANIMAL_IN_WAY_M = 2.3  # up to 3 m long
 BEFORE_T = 1.0  # s, still in the way if they leave our path this long before we arrive
 AFTER_T = 1.5  # s, or step into it this long after
-MIN_LAT_V = {"pedestrian": 0.5, "cyclist": 1.0, "vehicle": 2.0}  # m/s: slower is waiting, riding along or changing lanes
+MIN_LAT_V = {"pedestrian": 0.5, "animal": 0.5, "cyclist": 1.0, "vehicle": 2.0}  # m/s: slower is waiting, riding along or changing lanes
 MAX_RANGE_T = 6.0  # s
 HISTORY_T = 1.0  # s
 MAX_GONE_T = 0.6  # s
@@ -52,10 +53,10 @@ class _Crosser:
     return middle, t @ (looks - middle) / (t @ t), noise, noise / math.sqrt(t @ t)
 
 
-def _in_way(y: float, vy: float, t_arrive: float) -> bool:
+def _in_way(y: float, vy: float, t_arrive: float, reach: float) -> bool:
   if vy == 0.0:
-    return abs(y) < IN_WAY_M
-  enter, leave = sorted(((-IN_WAY_M - y) / vy, (IN_WAY_M - y) / vy))
+    return abs(y) < reach
+  enter, leave = sorted(((-reach - y) / vy, (reach - y) / vy))
   return leave > max(0.0, t_arrive - BEFORE_T) and enter < t_arrive + AFTER_T
 
 
@@ -119,7 +120,7 @@ class CrossingUsers:
     if (fit := c.fit()) is not None:
       _, (_, vx, vy), _, error = fit
       error *= self.noise_scale
-    if cls != "pedestrian" and (abs(vy) < vx or abs(vy) < MIN_LAT_V[cls]):
+    if cls in ("cyclist", "vehicle") and (abs(vy) < vx or abs(vy) < MIN_LAT_V[cls]):
       return  # moves along the road, so the driving model has it as a lead
     if abs(vy) < max(MIN_LAT_V[cls], MAYBE_SIGMAS * error):
       vy = 0.0
@@ -127,8 +128,9 @@ class CrossingUsers:
     age = self.t - recent[:, 0]
     d = float(np.mean(recent[:, 1])) - self.travelled
     y = float(np.mean(recent[:, 2] + vy * age))
+    reach = ANIMAL_IN_WAY_M if cls == "animal" else IN_WAY_M
     t_arrive = max(d, 0.0) / max(v_ego, 1.0)
-    if d <= -1.0 or t_arrive > MAX_RANGE_T or not _in_way(y, vy, t_arrive):
+    if d <= -1.0 or t_arrive > MAX_RANGE_T or not _in_way(y, vy, t_arrive, reach):
       return
-    sure = abs(y) < IN_WAY_M or abs(vy) > SURE_SIGMAS * error
+    sure = abs(y) < reach or abs(vy) > SURE_SIGMAS * error
     (out if sure else self.maybe).append(Lead(max(d, 0.0), 0.0, 0.0))

@@ -851,43 +851,36 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 100,
-   "cause": "not_detected"
-  },
-  "camel_stands_in_road__60": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 60,
-   "cause": "not_detected"
+   "impact_kph": 81,
+   "cause": "camera_range"
   },
   "camel_stands_in_road__80_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 80,
-   "cause": "not_detected"
+   "impact_kph": 68,
+   "cause": "camera_range"
   },
   "camels_cross__100": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 100,
-   "cause": "not_detected"
+   "impact_kph": 79,
+   "cause": "camera_range"
   },
   "camels_cross__100_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 100,
-   "cause": "not_detected"
+   "impact_kph": 91,
+   "cause": "planning"
   },
   "camels_cross__80": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 80,
-   "cause": "not_detected"
+   "impact_kph": 58,
+   "cause": "planning"
   },
   "drifts_then_moves_in__100": {
    "problems": [
@@ -1088,43 +1081,43 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 100,
-   "cause": "not_detected"
+   "impact_kph": 86,
+   "cause": "camera_range"
   },
   "camel_stands_in_road__60": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 60,
-   "cause": "not_detected"
+   "impact_kph": 18,
+   "cause": "planning"
   },
   "camel_stands_in_road__80_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 80,
-   "cause": "not_detected"
+   "impact_kph": 74,
+   "cause": "camera_range"
   },
   "camels_cross__100": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 100,
-   "cause": "not_detected"
+   "impact_kph": 81,
+   "cause": "camera_range"
   },
   "camels_cross__100_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 100,
-   "cause": "not_detected"
+   "impact_kph": 96,
+   "cause": "planning"
   },
   "camels_cross__80": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 80,
-   "cause": "not_detected"
+   "impact_kph": 62,
+   "cause": "planning"
   },
   "from_behind_bus__30": {
    "problems": [
