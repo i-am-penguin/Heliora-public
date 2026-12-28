@@ -4,6 +4,7 @@ import math
 import unittest
 import unittest.mock
 from types import SimpleNamespace
+from typing import Any
 
 import openpilot.cereal.messaging as messaging
 from openpilot.selfdrive.heliora.fsd_parity import FSDInputs, FSDPlanner
@@ -217,6 +218,7 @@ class TestRoundabout(unittest.TestCase):
           s, t = s + 10.0 * DT, t + DT
         self.assertEqual(phases[:4], [Phase.NONE, Phase.APPROACH, Phase.INSIDE, Phase.LEAVING])
         self.assertEqual(phases[-3:], [Phase.YIELD, Phase.INSIDE, Phase.LEAVING])
+        assert first_yield is not None
         self.assertGreater(first_yield, 34.0 if gap > 100.0 else 8.0)  # in a short gap the heading is only clear close to the entry
 
   def test_losing_the_position_forgets_the_roundabout(self):
@@ -236,7 +238,8 @@ class TestRoundabout(unittest.TestCase):
       with self.subTest(kw):
         mon = RoundaboutMonitor()
         self.assertEqual(at_line(60.0, 15.0, [], mon).phase, Phase.APPROACH)
-        self.assertEqual(mon.update(**({"t": 100.0, "v_ego": 15.0, "distance_m": 59.0} | kw)), RoundaboutAdvice())
+        args: dict[str, Any] = {"t": 100.0, "v_ego": 15.0, "distance_m": 59.0} | kw
+        self.assertEqual(mon.update(**args), RoundaboutAdvice())
     mon = RoundaboutMonitor()
     self.assertEqual(at_line(60.0, 24.0, [], mon, posted=80.0).phase, Phase.APPROACH)  # just under both limits
 
@@ -361,7 +364,7 @@ class TestRuntime(unittest.TestCase):
         rt = self.runtime()  # HelioraUAERoundaboutYield left at its default
         clock, prev_a, max_jerk, min_a = [0.0], 0.0, 0.0, 0.0
         caps, advisories, reasons = set(), [], set()
-        with unittest.mock.patch("openpilot.selfdrive.heliora.fsd_runtime.time.monotonic", lambda: clock[0]):
+        with unittest.mock.patch("openpilot.selfdrive.heliora.fsd_runtime.time.monotonic", lambda clock=clock: clock[0]):
           for i in range(240):  # from 190 m to past the edge at 15 m/s, 20 Hz
             clock[0] = i * DT
             sm = FakeSM(25.0 + (190.0 - i * 15.0 * DT) / 111195.0, 55.0, 15.0)

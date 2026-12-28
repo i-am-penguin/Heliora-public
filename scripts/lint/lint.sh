@@ -119,9 +119,9 @@ done < <(git ls-files -z openpilot)
 # Include tooling, launchers, and the extensionless Git hook.
 SHELL_FILES=()
 while IFS= read -r -d '' f; do
-  # Vendored opendbc lives as plain files in this fork. Upstream keeps it as a
-  # submodule, so those scripts were never part of the parent-repo shell lint.
-  if [[ -f $f && $f != opendbc_repo/* ]]; then
+  # Vendored repos live as plain files in this fork. Upstream keeps them as
+  # submodules, so those scripts were never part of the parent-repo shell lint.
+  if [[ -f $f && ! $f =~ ^(msgq_repo|opendbc_repo|panda|rednose_repo|teleoprtc_repo|tinygrad_repo)/ ]]; then
     SHELL_FILES+=("$f")
   fi
 done < <(git ls-files -z '*.sh' '*.bash' scripts/post-commit)
