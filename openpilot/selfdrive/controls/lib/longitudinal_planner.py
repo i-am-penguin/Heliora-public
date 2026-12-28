@@ -20,6 +20,7 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.heliora.uae import apply_speed_limit_cap
 from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime, apply_longitudinal
 from openpilot.selfdrive.heliora.fsd_parity import clip_accel
+from openpilot.selfdrive.heliora.sunnypilot.stop_hold import StopHold
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -63,6 +64,7 @@ class LongitudinalPlanner:
     self.a_cruise = init_a
     self.output_a_target = init_a
     self.output_should_stop = False
+    self.stop_hold = StopHold()
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -231,6 +233,9 @@ class LongitudinalPlanner:
       a_fsd, stop_fsd = apply_longitudinal(float(self.output_a_target), bool(self.output_should_stop), fsd_out)
       self.output_a_target = float(np.clip(clip_accel(a_fsd), ACCEL_MIN, ACCEL_MAX))
       self.output_should_stop = stop_fsd
+
+    # From sunnypilot: a release shorter than 0.1 s keeps the stop
+    self.output_should_stop = self.stop_hold.update(self.output_should_stop)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
 
