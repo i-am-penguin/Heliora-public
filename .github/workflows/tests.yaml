@@ -27,6 +27,8 @@ env:
 jobs:
   build_release:
     name: build release
+    # This repository tracks build outputs, so the clean-tree check at the end can never pass here.
+    if: github.repository == 'commaai/openpilot'
     runs-on: ${{
       (github.repository == 'commaai/openpilot') &&
       ((github.event_name != 'pull_request') ||
@@ -65,6 +67,7 @@ jobs:
 
   build_mac:
     name: build macOS
+    if: github.repository == 'commaai/openpilot'
     runs-on: ${{ ((github.repository == 'commaai/openpilot') && ((github.event_name != 'pull_request') || (github.event.pull_request.head.repo.full_name == 'commaai/openpilot'))) && 'namespace-profile-macos-8x14' || 'macos-latest' }}
     steps:
     - uses: actions/checkout@v7
@@ -103,7 +106,9 @@ jobs:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
     - name: Build openpilot
-      run: tools/op.sh build
+      run: tools/op.sh build --extras
+    - name: Install pytest  # some Heliora test files import it
+      run: uv pip install --python .venv pytest==9.2.0
     - name: Run unit tests
       timeout-minutes: ${{ contains(runner.name, 'nsc') && 2 || 20 }}
       env:

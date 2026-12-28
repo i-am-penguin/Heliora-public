@@ -1,0 +1,104 @@
+name: heliora tests
+
+# Runs what tools/test_runner.py (the "unit tests" job in tests.yaml) can't: pytest-style tests,
+# tests outside openpilot/, the Tesla safety tests and the driving simulator suites.
+# Uses only free standard runners. Never download the sealed holdout or private drive clips here.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: heliora-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: 1
+  PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/opendbc_repo
+  PYTHONHASHSEED: 0  # keeps the simulator's noise the same on every run
+  RAYLIB_BACKEND: headless
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: lfs.fetchexclude
+  GIT_CONFIG_VALUE_0: openpilot/selfdrive/modeld/models/big_driving_tinygrad.safetensors
+
+jobs:
+  heliora_tests:
+    name: heliora tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash  # adds pipefail
+    steps:
+    - uses: actions/checkout@v7
+    - run: ./tools/op.sh setup
+    - name: Build openpilot
+      run: tools/op.sh build
+    - name: Install test dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core
+        uv pip install --python .venv -r tools/heliora_sim/requirements-ci.txt
+        echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+    - name: Pytest tests
+      if: ${{ !cancelled() }}
+      run: |
+        # Everything in tools/ and training/, plus any file in openpilot/ that unittest can't load.
+        mapfile -t outside < <(git ls-files 'tools/**/test_*.py' 'training/**/test_*.py')
+        # Process replay has its own job in tests.yaml.
+        mapfile -t pytest_style < <(git ls-files 'openpilot/**/test_*.py' ':!openpilot/selfdrive/test/process_replay/test_processes.py' |
+          xargs grep -lE '^def test_|^class Test\w*(\(\))?:')
+        # The ffmpeg in .venv can't make the test videos, so put the system one first.
+        PATH="/usr/bin:$PATH" .venv/bin/python -m pytest -q -n auto --durations=10 "${outside[@]}" "${pytest_style[@]}"
+    - name: Tesla safety tests
+      if: ${{ !cancelled() }}
+      env:
+        SAFETY_UBSAN_TRAP: 1
+      run: python -m pytest -q opendbc_repo/opendbc/safety/tests/test_tesla.py opendbc_repo/opendbc/car/tesla/tests
+    - name: Installer tests
+      if: ${{ !cancelled() }}
+      run: bash scripts/install/test_heliora_install.sh
+
+    - name: FSD scenarios
+      if: ${{ !cancelled() }}
+      run: python tools/heliora_sim/fsd_scenarios.py | tee fsd.txt
+    - name: Route lane scenarios
+      if: ${{ !cancelled() && hashFiles('tools/heliora_sim/nav_lane_scenarios.py') != '' }}
+      run: python tools/heliora_sim/nav_lane_scenarios.py | tee nav.txt
+    - name: Traffic control scenarios
+      if: ${{ !cancelled() }}
+      run: bash scripts/holdout_gate.sh traffic | tee traffic.txt
+    - name: Laneless scenarios
+      if: ${{ !cancelled() }}
+      run: python tools/heliora_sim/laneless_eval.py | tee laneless.txt
+    - name: Side camera scenarios
+      if: ${{ !cancelled() }}
+      run: python tools/heliora_sim/side_fusion_eval.py --out side.json
+    - name: Driving scenarios
+      if: ${{ !cancelled() }}
+      run: |
+        python tools/heliora_sim/batch_runner.py --branch ci --backend controls --count 200 --workers "$(nproc)" --out-dir sim_ci
+        python tools/heliora_sim/ci_gate.py sim_ci/ci_report.json | tee gate.txt
+
+    - name: Report simulator numbers
+      if: ${{ !cancelled() }}
+      run: |
+        {
+          for f in gate fsd nav traffic laneless; do
+            if [ -f "$f.txt" ]; then echo "- **$f**: $(tail -n 1 "$f.txt")"; fi
+          done
+          if [ -f sim_ci/ci_report.md ]; then cat sim_ci/ci_report.md; fi
+        } >> "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@v7
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      with:
+        name: heliora-sim-reports
+        path: |
+          sim_ci/ci_report.*
+          side.json
+        retention-days: 14

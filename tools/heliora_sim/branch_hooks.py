@@ -43,6 +43,7 @@ class BranchStack:
   long_safety_supported: bool = False
   perception_mode: str = "realistic"
   lane_memory_cls: Any = None
+  car_planner: Any = None  # set by car_planner.use_car_planner
 
 
 def _probe_lateral_offset() -> tuple[Any, Any, Any, bool, list[str]]:
@@ -239,7 +240,7 @@ def load_branch_stack() -> BranchStack:
   except ImportError:
     lane_memory_cls = None
 
-  return BranchStack(
+  stack = BranchStack(
     CP=CP,
     CI=CI,
     VM=VM,
@@ -271,6 +272,15 @@ def load_branch_stack() -> BranchStack:
     perception_mode="realistic",
     lane_memory_cls=lane_memory_cls,
   )
+  # HELIORA_SIM_PLANNER=car brakes with the car's LongitudinalPlanner in every suite.
+  # car+safety also turns the HelioraLongitudinalSafety option on.
+  planner_mode = os.environ.get("HELIORA_SIM_PLANNER", "")
+  if planner_mode in ("car", "car+safety"):
+    from tools.heliora_sim.car_planner import use_car_planner
+    use_car_planner(stack, long_safety=planner_mode == "car+safety")
+  elif planner_mode:
+    raise ValueError(f"unknown HELIORA_SIM_PLANNER: {planner_mode}")
+  return stack
 
 
 def eval_lateral_buffer(stack: BranchStack, CS: Any, dt: float, lane_width: float = 3.65,

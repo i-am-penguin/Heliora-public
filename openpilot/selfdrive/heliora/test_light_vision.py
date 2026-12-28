@@ -18,7 +18,7 @@ class TestLightFusion(unittest.TestCase):
     self.assertFalse(stop)
 
   def test_vision_covers_can_miss(self):
-    light, stop, give = fuse_traffic_sources(TL_NONE, TL_RED, False, True, False, False)
+    light, stop, _ = fuse_traffic_sources(TL_NONE, TL_RED, False, True, False, False)
     self.assertEqual(light, TL_RED)
     self.assertTrue(stop)
 
