@@ -34,7 +34,7 @@ class TestManager(OpenpilotTestCase):
     manager.main()
     for k in params.all_keys():
       default_value = params.get_default_value(k)
-      if default_value is not None:
+      if default_value not in (None, ""):  # an empty value reads back as None
         assert params.get(k) == default_value
     assert params.get("OpenpilotEnabledToggle")
     assert params.get("RouteCount") == 0
