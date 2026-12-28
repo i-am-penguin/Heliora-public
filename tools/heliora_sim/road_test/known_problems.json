@@ -854,6 +854,13 @@
    "impact_kph": 81,
    "cause": "camera_range"
   },
+  "camel_stands_in_road__60": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 17,
+   "cause": "planning"
+  },
   "camel_stands_in_road__80_night": {
    "problems": [
     "collision"
@@ -872,33 +879,21 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 91,
+   "impact_kph": 92,
    "cause": "planning"
   },
   "camels_cross__80": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 58,
+   "impact_kph": 59,
    "cause": "planning"
-  },
-  "drifts_then_moves_in__100": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
-  },
-  "drifts_then_moves_in__120": {
-   "problems": [
-    "tailgating"
-   ],
-   "impact_kph": 0
   },
   "highway_crossing__100": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 83,
+   "impact_kph": 84,
    "cause": "planning"
   },
   "highway_crossing__100_night": {
@@ -926,15 +921,14 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 28,
+   "impact_kph": 25,
    "cause": "planning"
   },
   "ncap_cmrb__12_m": {
    "problems": [
-    "collision",
-    "tailgating"
+    "collision"
    ],
-   "impact_kph": 18,
+   "impact_kph": 17,
    "cause": "planning"
   },
   "ncap_cpfa__50_night": {
@@ -997,33 +991,15 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 51,
+   "impact_kph": 52,
    "cause": "camera_range"
   },
   "openpilot_stopped_lead__30ms_from_200_predicts_4": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 52,
+   "impact_kph": 54,
    "cause": "camera_range"
-  },
-  "passing_a_truck__100_pass_it": {
-   "problems": [
-    "false_brake"
-   ],
-   "impact_kph": 0
-  },
-  "passing_a_truck__120_pass_it": {
-   "problems": [
-    "false_brake"
-   ],
-   "impact_kph": 0
-  },
-  "people_wait_at_kerb__40": {
-   "problems": [
-    "false_brake"
-   ],
-   "impact_kph": 0
   },
   "person_crosses__50_night": {
    "problems": [
@@ -1032,47 +1008,18 @@
    "impact_kph": 24,
    "cause": "planning"
   },
-  "roadworks_narrow_lanes__60": {
+  "worker_steps_out__60": {
    "problems": [
-    "false_brake"
+    "collision"
    ],
-   "impact_kph": 0
-  },
-  "roadworks_narrow_lanes__80": {
-   "problems": [
-    "false_brake"
-   ],
-   "impact_kph": 0
-  },
-  "roadworks_narrow_lanes__80_right": {
-   "problems": [
-    "false_brake"
-   ],
-   "impact_kph": 0
-  },
-  "truck_in_side_wind__100": {
-   "problems": [
-    "false_brake"
-   ],
-   "impact_kph": 0
-  },
-  "truck_in_side_wind__100_other_side": {
-   "problems": [
-    "false_brake"
-   ],
-   "impact_kph": 0
-  },
-  "truck_in_side_wind__120": {
-   "problems": [
-    "false_brake"
-   ],
-   "impact_kph": 0
+   "impact_kph": 21,
+   "cause": "planning"
   },
   "worker_steps_out__80": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 48,
+   "impact_kph": 58,
    "cause": "planning"
   }
  },
