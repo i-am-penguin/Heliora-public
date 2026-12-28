@@ -72,7 +72,7 @@ def _publish(pm, available: bool, reason: str, inference_ms: float, tracks, mode
   for i, tr in enumerate(tracks):
     t = out.tracks[i]
     t.trackId = int(tr.track_id)
-    t.class_ = CLASS_TO_CAPNP.get(tr.cls, "unknown")
+    setattr(t, "class", CLASS_TO_CAPNP.get(tr.cls, "unknown"))  # a Python keyword, and capnp has no class_ alias
     t.dRel = float(tr.d_rel)
     t.yRel = float(tr.y_rel)
     t.vLead = float(tr.v_lead)

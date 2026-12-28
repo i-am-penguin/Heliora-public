@@ -59,16 +59,16 @@ class DesireHelper:
         blindspot_detected = ((left_blocked and self.lane_change_direction == LaneChangeDirection.left) or
                               (right_blocked and self.lane_change_direction == LaneChangeDirection.right))
 
-        if not one_blinker or below_lane_change_speed:
-          self.lane_change_state = LaneChangeState.off
-          self.lane_change_direction = LaneChangeDirection.none
-          self.lane_change_timer = 0.0
         # One stalk tap executes a Heliora-proposed change; unsolicited LC still needs torque.
         proposed_match = auto_lane_change_dir in ("left", "right") and (
           (auto_lane_change_dir == "left" and self.lane_change_direction == LaneChangeDirection.left) or
           (auto_lane_change_dir == "right" and self.lane_change_direction == LaneChangeDirection.right)
         )
-        if one_blinker and (torque_applied or proposed_match) and not blindspot_detected:
+        if not one_blinker or below_lane_change_speed:
+          self.lane_change_state = LaneChangeState.off
+          self.lane_change_direction = LaneChangeDirection.none
+          self.lane_change_timer = 0.0
+        elif (torque_applied or proposed_match) and not blindspot_detected:
           self.lane_change_state = LaneChangeState.laneChangeStarting
           self.lane_change_timer = 0.0
 

@@ -12,6 +12,7 @@ from openpilot.selfdrive.heliora.fsd_parity import (
   FSDPlanner,
   KPH_TO_MS,
   TL_NONE,
+  TL_RED,
   desire_to_nav,
 )
 from openpilot.selfdrive.heliora.light_vision import fuse_traffic_sources

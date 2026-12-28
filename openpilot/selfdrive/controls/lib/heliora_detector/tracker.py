@@ -31,6 +31,10 @@ class Track:
   age: int = 1
   misses: int = 0
   source_camera: str = "road"
+  since_seen_s: float = 0.0
+
+
+MAX_UNSEEN_S = 1.0
 
 
 @dataclass
@@ -40,8 +44,15 @@ class ObjectTracker:
 
   def update(self, detections: list[tuple[Detection, float, float]], dt: float, v_ego: float,
              source_camera: str = "road") -> list[Track]:
+    """
+    dt is the time since the last frame of any camera. The road and wide cameras take turns, so each track is
+    only compared with its own camera, over the time since that camera last saw it.
+    """
     unmatched = set(range(len(detections)))
     for tr in self.tracks:
+      tr.since_seen_s += dt
+      if tr.source_camera != source_camera:
+        continue
       best_i = -1
       best_iou = 0.25
       for i in unmatched:
@@ -57,15 +68,15 @@ class ObjectTracker:
         continue
       unmatched.remove(best_i)
       det, d_rel, y_rel = detections[best_i]
-      tr.v_lead = closing_speed(tr.d_rel, d_rel, dt, v_ego)
-      tr.v_lat = (y_rel - tr.y_rel) / max(dt, 1e-3)
+      tr.v_lead = closing_speed(tr.d_rel, d_rel, tr.since_seen_s, v_ego)
+      tr.v_lat = (y_rel - tr.y_rel) / max(tr.since_seen_s, 1e-3)
       tr.d_rel = d_rel
       tr.y_rel = y_rel
       tr.prob = det.prob
       tr.box = det.box
       tr.age += 1
       tr.misses = 0
-      tr.source_camera = source_camera
+      tr.since_seen_s = 0.0
 
     for i in unmatched:
       det, d_rel, y_rel = detections[i]
@@ -82,5 +93,5 @@ class ObjectTracker:
       ))
       self.next_id += 1
 
-    self.tracks = [t for t in self.tracks if t.misses <= 4]
+    self.tracks = [t for t in self.tracks if t.misses <= 4 and t.since_seen_s <= MAX_UNSEEN_S]
     return list(self.tracks)
