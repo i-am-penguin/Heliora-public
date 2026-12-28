@@ -19,19 +19,8 @@ KPH = 1 / 3.6
 LIGHTD_STEPS = 4  # lightd writes at 5 Hz, the planner runs at 20 Hz
 
 
-class FakeSM(dict):
-  """The part of SubMaster the daemons use. Services stay at their defaults and dead until a test sets them."""
-
-  def __init__(self, **messages):
-    super().__init__()
-    self.data = self
-    self.seen = dict.fromkeys(SERVICE_LIST, False)
-    self.alive, self.valid, self.updated = dict(self.seen), dict(self.seen), dict(self.seen)
-    self.logMonoTime = dict.fromkeys(SERVICE_LIST, 0)
-    self.recv_frame = dict.fromkeys(SERVICE_LIST, 0)
-    self.frame = 0
-    for service, message in messages.items():
-      self.set(service, message)
+class DefaultMessages(dict):
+  """Every known service, with its default message until a test sets one."""
 
   def __missing__(self, service):
     is_list = service in ("onroadEvents", "pandaStates")
@@ -41,12 +30,26 @@ class FakeSM(dict):
   def __contains__(self, service):
     return service in SERVICE_LIST
 
+
+class FakeSM(messaging.SubMaster):
+  """A SubMaster without sockets. Services stay dead until a test sets them."""
+
+  def __init__(self, **messages):
+    self.data = DefaultMessages()
+    self.seen = dict.fromkeys(SERVICE_LIST, False)
+    self.alive, self.valid, self.updated = dict(self.seen), dict(self.seen), dict(self.seen)
+    self.logMonoTime = dict.fromkeys(SERVICE_LIST, 0)
+    self.recv_frame = dict.fromkeys(SERVICE_LIST, 0)
+    self.frame = 0
+    for service, message in messages.items():
+      self.set(service, message)
+
   def set(self, service, message, mono_time=0):
-    self[service] = message
+    self.data[service] = message
     self.logMonoTime[service] = mono_time
     self.seen[service] = self.alive[service] = self.valid[service] = self.updated[service] = True
 
-  def update(self, timeout=0):
+  def update(self, timeout=100):
     self.frame += 1
 
   def all_checks(self, service_list=None):
@@ -92,7 +95,7 @@ def pedestrian(d_rel, y_rel=0.0):
 
 
 class Drive:
-  """Closes the loop around LongitudinalPlanner. The car follows the command exactly, like the manoeuvre tests."""
+  """Closes the loop around LongitudinalPlanner. The car follows the command exactly, like the maneuver tests."""
 
   def __init__(self, v_kph, cruise_kph=None):
     self.t, self.x, self.v, self.a = 0.0, 0.0, v_kph * KPH, 0.0
