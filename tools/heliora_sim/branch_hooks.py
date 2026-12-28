@@ -44,6 +44,7 @@ class BranchStack:
   perception_mode: str = "realistic"
   lane_memory_cls: Any = None
   faded_lines_cls: Any = None
+  in_lane_pass_cls: Any = None
   car_planner: Any = None  # set by car_planner.use_car_planner
 
 
@@ -244,6 +245,10 @@ def load_branch_stack() -> BranchStack:
     faded_lines_cls = importlib.import_module("openpilot.selfdrive.controls.lib.faded_lines").FadedLines
   except ImportError:
     faded_lines_cls = None
+  try:
+    in_lane_pass_cls = importlib.import_module("openpilot.selfdrive.modeld.in_lane_pass").InLanePass
+  except ImportError:
+    in_lane_pass_cls = None
 
   stack = BranchStack(
     CP=CP,
@@ -277,6 +282,7 @@ def load_branch_stack() -> BranchStack:
     perception_mode="realistic",
     lane_memory_cls=lane_memory_cls,
     faded_lines_cls=faded_lines_cls,
+    in_lane_pass_cls=in_lane_pass_cls,
   )
   # HELIORA_SIM_PLANNER=car brakes with the car's LongitudinalPlanner in every suite.
   # car+safety also turns the HelioraLongitudinalSafety option on.
@@ -312,7 +318,8 @@ def eval_lateral_buffer(stack: BranchStack, CS: Any, dt: float, lane_width: floa
                         left_side_collision: bool = False,
                         right_side_collision: bool = False,
                         line_prob: float = 0.95,
-                        soft_edges: bool = False) -> float:
+                        soft_edges: bool = False,
+                        requested_offset: float | None = None) -> float:
   """Call branch's LateralBufferController if present, returning desired lateral shift in meters (+ = left)."""
   obj = stack.lateral_buffer_obj
   if obj is None:
@@ -340,6 +347,8 @@ def eval_lateral_buffer(stack: BranchStack, CS: Any, dt: float, lane_width: floa
         lanes=lanes,
         dt=float(dt),
       )
+      if requested_offset is not None:
+        kwargs["requested_offset"] = requested_offset
       try:
         res = obj.update(
           **kwargs,

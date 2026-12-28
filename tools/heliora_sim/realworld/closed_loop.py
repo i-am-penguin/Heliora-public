@@ -8,10 +8,12 @@ from types import SimpleNamespace
 import numpy as np
 
 from tools.heliora_sim.branch_hooks import BranchStack, eval_lateral_buffer, tesla_side_threat
+from tools.heliora_sim.perception import RANGE_M, weather_bin
 from tools.heliora_sim.physics import (
   DEFAULT_LANE_WIDTH_M,
   DT_MODEL,
   DT_SIM,
+  MODEL_Y_LENGTH_M,
   MODEL_Y_WIDTH_M,
   CameraMount,
   TeslaModelYPlant,
@@ -84,6 +86,8 @@ class RealRunSpec:
   crest_drift_mps2: float = 0.0
   crest_sight_m: float = math.inf  # how far past the start of the crest the model sees the road before it gets there
   faded: FadedRoad | None = None  # needs car_curve_speed
+  # False scores only what the car can do: it has no way to start a lane change to escape. Braking stays the same.
+  allow_lane_change_escape: bool = True
 
   def __post_init__(self):
     if self.mount is None:
@@ -94,6 +98,7 @@ def apply_stock_baseline(stack: BranchStack) -> None:
   """Disable Heliora overlays so the same loop measures stock openpilot behaviour."""
   stack.lateral_buffer_obj = None
   stack.long_safety_obj = None
+  stack.in_lane_pass_cls = None
   stack.car_planner = None
   stack.long_safety_supported = False
   stack.mount_envelope_module = None
@@ -156,6 +161,21 @@ def _add_road_view(msg, spec: RealRunSpec, road, ego, actors, t: float, errors: 
     lead.prob = 0.95
     lead.x = [float(gap)]
     lead.y = [-float(np.interp(gap, xs, center) + a.d + errors[2])]
+def _clear_escape_request() -> None:
+  from openpilot.selfdrive.controls.lib import heliora_longitudinal_safety as safety_mod
+  safety_mod.ESCAPE_REQUEST_D = 0.0
+
+
+def _model_leads(actors, ego, visible_m: float, rng: np.random.Generator) -> list[SimpleNamespace]:
+  """leadsV3 for the nearest vehicle at least partly in the lane. The driving model does not detect debris."""
+  leads = []
+  for act in actors:
+    distance = act.s - ego.s - (MODEL_Y_LENGTH_M + act.length_m) / 2.0
+    in_lane = abs(act.d) < (DEFAULT_LANE_WIDTH_M + act.width_m) / 2.0
+    hidden = ego.s < (getattr(act, "reveal_s", None) or 0.0)
+    if in_lane and not hidden and 0.0 < distance < visible_m and act.kind not in ("debris", "pedestrian", "cyclist"):
+      leads.append(SimpleNamespace(prob=0.9, x=[distance], y=[-act.d + rng.normal(0.0, 0.1 + 0.003 * distance)], v=[act.v]))
+  return sorted(leads, key=lambda lead: lead.x[0])[:1]
 
 
 def _cruise_kph(scene: RealScene, override: float | None) -> float:
@@ -191,6 +211,11 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
   faded_lines = stack.faded_lines_cls(DT_SIM) if stack.faded_lines_cls is not None and spec.faded is not None else None
   faded_rng = np.random.default_rng(spec.faded.seed if spec.faded is not None else 0)
   reference_errors = np.zeros(3)
+  _clear_escape_request()
+  in_lane_pass = stack.in_lane_pass_cls() if stack.in_lane_pass_cls is not None else None
+  lead_rng = np.random.default_rng(1)
+  # like the leads, these are measured from the lane center
+  lane_lines = [SimpleNamespace(x=[0.0, 200.0], y=[side * DEFAULT_LANE_WIDTH_M / 2.0] * 2) for side in (-1.0, 1.0)]
 
   lp = stack.cereal_log.VehicleParameters.new_message()
   lp.stiffnessFactor = 1.0
@@ -309,12 +334,17 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
 
       line_prob = spec.line_prob
       left_scale, right_scale = tesla_side_threat(sig, "left"), tesla_side_threat(sig, "right")
+      requested_offset = None
+      if in_lane_pass is not None:
+        leads = _model_leads(actors, ego, RANGE_M["vehicle"][weather_bin(spec.weather)], lead_rng)
+        requested_offset = in_lane_pass.update(leads, *lane_lines, ego.v, DT_MODEL)
       lat_bias_m = eval_lateral_buffer(
         stack, CS, DT_MODEL, road.lane_width_m, False,
         left_threat_scale=left_scale,
         right_threat_scale=right_scale,
         line_prob=line_prob,
         soft_edges=spec.perception_noise_m > 0.12 or line_prob < 0.4,
+        requested_offset=requested_offset,
       )
       max_lateral_buffer_m = max(max_lateral_buffer_m, abs(lat_bias_m))
 
@@ -424,7 +454,6 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       if car_planner is not None:
         a_target, plan_should_stop = car_planner.update(ego, actors, v_cruise, a_target)
       elif getattr(stack, "long_safety_obj", None) is not None:
-        from tools.heliora_sim.perception import RANGE_M, weather_bin
         stack.long_safety_obj.visibility_range_m = float(RANGE_M["vehicle"][weather_bin(spec.weather)])
         k_sight = abs(road.curvature_at(ego.s + 25.0))
         if k_sight > 1e-4 and not spec.car_curve_speed:  # the car never sets a curve sight distance
@@ -452,6 +481,9 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
         except Exception:
           pass
         req_d = float(getattr(stack.long_safety_obj, "escape_d", 0.0) or 0.0)
+        if not spec.allow_lane_change_escape:
+          req_d = 0.0
+          _clear_escape_request()
         if abs(req_d) > 0.2:
           stack._escape_d = req_d
           lat_bias_m = req_d
