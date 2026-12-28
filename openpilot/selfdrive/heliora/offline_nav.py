@@ -18,9 +18,14 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from openpilot.selfdrive.heliora.fsd_parity import desire_to_nav
 from openpilot.selfdrive.heliora.uae_osm import haversine_m
+from openpilot.selfdrive.navigation.route import ROUNDABOUT_HEADING_M, local_meters, roundabout_direction, roundabout_modifier
 
+ROUNDABOUT_ARM_M = 60.0
+ROUNDABOUT_WAYS = {"left": "turn left", "right": "turn right", "straight": "go straight on", "uturn": "make a U-turn"}
 DEFAULT_GRAPH_PATH = Path(__file__).resolve().parent / "data" / "uae_nav_graph.json"
 DEFAULT_GRAPH_GZ_PATH = Path(__file__).resolve().parent / "data" / "uae_nav_graph.json.gz"
 
@@ -46,6 +51,7 @@ class NavEdge:
   lanes: tuple[str, ...] = ()
   bearing: float = 0.0
   shape: tuple[tuple[float, float], ...] = ()  # (lat, lon) of the bends on the way, where the graph has them
+  roundabout: bool = False  # part of the circle
 
 
 @dataclass
@@ -108,6 +114,7 @@ class UAEOfflineRouter:
         lanes=tuple(e.get("lanes") or ()),
         bearing=float(e.get("bearing", 0.0) or 0.0),
         shape=tuple((lat, lon) for lat, lon in e.get("shape", ())),
+        roundabout=bool(e.get("roundabout", False)),
       )
       self.adj.setdefault(src, []).append(edge)
       if e.get("bidirectional", True):
@@ -117,7 +124,7 @@ class UAEOfflineRouter:
           maneuver_type="continue", maneuver_modifier="straight",
           lanes=edge.lanes,
           bearing=(edge.bearing + 180.0) % 360.0,
-          shape=edge.shape[::-1],
+          shape=edge.shape[::-1], roundabout=edge.roundabout,
         )
         self.adj.setdefault(dst, []).append(rev)
     for r in data.get("restrictions", []):
@@ -322,7 +329,48 @@ class UAEOfflineRouter:
         nid, node.lat, node.lon, edge.distance_m, dur,
         mtype, mmod, instr, edge.name or node.name, edge.shape,
       ))
+    self._mark_roundabouts(steps, [edge is not None and edge.roundabout for _nid, edge in chain])
     return RoutePlan(steps=steps, distance_m=total_d, duration_s=total_t, geometry=geom)
+
+  def _mark_roundabouts(self, steps: list[RouteStep], circle: list[bool]) -> None:
+    """
+    Give each roundabout one maneuver at the entry, towards the exit, and one at the exit, as Mapbox does.
+    circle[i] tells whether steps[i] drives on the circle. The bends of the circle itself are not turns.
+    """
+    runs = [(i, next(j for j in range(i, len(steps)) if not circle[j])) for i in range(len(steps)) if circle[i] and (i == 0 or not circle[i - 1])]
+    for n, (enter, leave) in enumerate(runs):
+      since = runs[n - 1][1] if n else 0
+      until = runs[n + 1][0] if n + 1 < len(runs) else len(steps) - 1
+      # The arms split just before the circle and join just after it. That is no fork.
+      for near in (_within(steps, enter, since, -1), _within(steps, leave, until, 1)):
+        for i in near:
+          if steps[i].maneuver_type == "fork":
+            _set_maneuver(steps[i], "continue", "straight", f"Continue on {steps[i].name or 'road'}")
+      for i in range(enter, leave):
+        _set_maneuver(steps[i], "continue", "straight", "Continue in the roundabout")
+      way = "straight"
+      if since < enter and leave < until:
+        before, after = _points(steps, since, enter), _points(steps, leave, until)
+        way = _way_through(self._circle(steps[enter].node_id), before, after) or roundabout_modifier(before, after) or way
+      road = f" onto {steps[leave].name}" if steps[leave].name and steps[leave].maneuver_type != "arrive" else ""
+      if enter > 0:
+        _set_maneuver(steps[enter], "roundabout", way, f"At the roundabout, {ROUNDABOUT_WAYS[way]}{road}")
+      if steps[leave].maneuver_type != "arrive":
+        _set_maneuver(steps[leave], "exit roundabout", "right", f"Leave the roundabout{road}")
+
+  def _circle(self, start: str) -> list[tuple[float, float]]:
+    """(lon, lat) once around the roundabout from a node on it, or nothing when the map has no full circle."""
+    points: list[tuple[float, float]] = []
+    seen: set[str] = set()
+    at = start
+    while at not in seen:
+      seen.add(at)
+      edge = next((e for e in self.adj.get(at, []) if e.roundabout), None)
+      if edge is None:
+        return []
+      points += [(lon, lat) for lat, lon in ((self.nodes[at].lat, self.nodes[at].lon), *edge.shape)]
+      at = edge.dst
+    return points if at == start else []
 
   def instruction_at(self, plan: RoutePlan, lat: float, lon: float) -> dict[str, Any]:
     """Return a navInstruction-like dict for the next maneuver that needs the driver or a lane."""
@@ -344,6 +392,51 @@ class UAEOfflineRouter:
       "desire": desire_to_nav(nxt.maneuver_type, nxt.maneuver_modifier),
       "stepIndex": seg,
     }
+
+
+def _way_through(circle: list[tuple[float, float]], before: list[tuple[float, float]], after: list[tuple[float, float]]) -> str | None:
+  """Direction from the arms' positions around the circle. Unlike their headings, a wide split does not change it much."""
+  if not circle or len(before) < 2 or len(after) < 2:
+    return None
+  points = local_meters(circle, circle[0])
+  center = (points.min(axis=0) + points.max(axis=0)) / 2.0
+  radius = float(np.linalg.norm(points - center, axis=1).max())
+  headings = []
+  for arm in (before[::-1], after):
+    path = local_meters(arm, circle[0]) - center
+    reached = np.flatnonzero(np.linalg.norm(path, axis=1) >= radius + ROUNDABOUT_HEADING_M)
+    if not len(reached):
+      return None
+    # Where the arm passes that distance, rather than its next bend, which can be far away
+    i = int(reached[0])
+    a, b = path[max(i - 1, 0)], path[i]
+    da, db = np.linalg.norm(a), np.linalg.norm(b)
+    f = (radius + ROUNDABOUT_HEADING_M - da) / max(db - da, 1e-6) if i else 1.0
+    east, north = a + min(max(f, 0.0), 1.0) * (b - a)
+    headings.append(math.degrees(math.atan2(east, north)))
+  return roundabout_direction((headings[1] - headings[0] + 360.0) % 360.0 - 180.0)
+
+
+def _within(steps: list[RouteStep], node: int, end: int, direction: int) -> list[int]:
+  """Steps whose maneuver is at most ROUNDABOUT_ARM_M from a node, towards `end` and without that node or `end` itself."""
+  found, distance, i = [], 0.0, node
+  while i + direction != end and 0 < i + direction < len(steps):
+    distance += steps[i if direction > 0 else i - 1].distance_m
+    i += direction
+    if distance > ROUNDABOUT_ARM_M:
+      break
+    found.append(i)
+  return found
+
+
+def _set_maneuver(step: RouteStep, maneuver_type: str, modifier: str, instruction: str) -> None:
+  step.maneuver_type, step.maneuver_modifier, step.instruction = maneuver_type, modifier, instruction
+
+
+def _points(steps: list[RouteStep], first: int, last: int) -> list[tuple[float, float]]:
+  """(lon, lat) along the route from one step's node to another's."""
+  points = [point for step in steps[first:last] for point in ((step.lat, step.lon), *step.shape)]
+  return [(lon, lat) for lat, lon in (*points, (steps[last].lat, steps[last].lon))]
 
 
 def is_maneuver(step: RouteStep) -> bool:
