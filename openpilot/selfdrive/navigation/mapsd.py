@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -12,18 +13,29 @@ from openpilot.selfdrive.navigation.helpers import latest_gps_source
 from openpilot.selfdrive.navigation.pmtiles import PMTiles
 from openpilot.selfdrive.navigation.renderer import SIZE, MapRenderer
 from openpilot.selfdrive.navigation.route import RouteTracker
-from openpilot.selfdrive.navigation.tiles import RemoteTiles
+from openpilot.selfdrive.navigation.tiles import LocalTiles, RemoteTiles
 
 RETRY_SECONDS = 10
+# Roads of Al Ain, so the map works there without a connection. Built by tools/heliora_nav/build_area_map.py
+LOCAL_MAP = Path(__file__).resolve().parents[1] / 'heliora' / 'data' / 'al_ain_map.pmtiles'
 
 
 class MapsD:
   def __init__(self):
+    self.local = self._open_local()
     self.renderer = None
     self.tracker = None
     self.route = np.empty((0, 2))
     self.prefetched = False
     self.retry_at = 0.0
+
+  @staticmethod
+  def _open_local() -> MapRenderer | None:
+    try:
+      return MapRenderer(PMTiles(LocalTiles(LOCAL_MAP)))
+    except Exception:  # the hosted map still works
+      cloudlog.exception('mapsd.local_map_failed')
+      return None
 
   def update(self, sm) -> tuple[np.ndarray, int]:
     """The map frame for the latest messages: black with a zero timestamp without a usable map, never stale."""
@@ -35,7 +47,13 @@ class MapsD:
         self.prefetched = False
     now = time.monotonic()
     source = latest_gps_source(sm)
+    # As in training, the map is centered on the route and headed along it, not at the GPS fix.
+    pose = self.tracker.snap(sm[source].longitude, sm[source].latitude) if self.tracker is not None and source is not None else None
     try:
+      if pose is not None and self.local is not None and self.local.covers(*pose[:2]):
+        # Never wait for the network here: without a connection each attempt would hold up the frames.
+        image, valid = self.local.render(*pose, self.route)
+        return (image, sm.logMonoTime[source]) if valid else (np.zeros((SIZE, SIZE), dtype=np.uint8), 0)
       if self.tracker is not None and now >= self.retry_at:
         if self.renderer is None:
           self.renderer = MapRenderer(PMTiles(RemoteTiles()))
@@ -44,10 +62,8 @@ class MapsD:
           # Every tile the route can show is fetched up front, so each render below is a cache hit.
           self.renderer.prefetch(self.route)
           self.prefetched = True
-        if source is not None:
-          gps = sm[source]
-          # As in training, the map is centered on the route and headed along it, not at the GPS fix.
-          image, valid = self.renderer.render(*self.tracker.snap(gps.longitude, gps.latitude), self.route)
+        if pose is not None:
+          image, valid = self.renderer.render(*pose, self.route)
           if valid:
             return image, sm.logMonoTime[source]
     except Exception:  # a failed fetch, or a corrupt cached tile
