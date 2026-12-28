@@ -137,7 +137,9 @@ class TestLeadTrail(unittest.TestCase):
         trail.advance(SPEED * DT, 1.0 / radius)
       trail.add([lead])
     for x in (0.0, 5.0, 15.0):
-      self.assertAlmostEqual(trail.position_at(x), x ** 2 / (2.0 * radius), delta=0.05)
+      position = trail.position_at(x)
+      assert position is not None
+      self.assertAlmostEqual(position, x ** 2 / (2.0 * radius), delta=0.05)
 
 
 class TestAllowed(unittest.TestCase):
