@@ -74,10 +74,33 @@ def s_curve(name: str, rng: np.random.Generator) -> RealRunSpec:
   return _curve_spec(name, [(speed * 3.0, 0.0), (speed * 3.0, k), (speed * 3.0, -k)], float(rng.uniform(50.0, 90.0)), speed)
 
 
+def _with_crest(spec: RealRunSpec, rng: np.random.Generator, speed: float) -> RealRunSpec:
+  start = speed * float(rng.uniform(2.5, 5.0))
+  spec.crest = (start, start + speed * float(rng.uniform(1.0, 3.0)))
+  spec.crest_drift_mps2 = float(rng.uniform(0.5, 1.5) * rng.choice([-1, 1]))
+  spec.crest_sight_m = speed * float(rng.uniform(0.0, 3.0))
+  return spec
+
+
+def crest_straight(name: str, rng: np.random.Generator) -> RealRunSpec:
+  speed = float(rng.uniform(18.0, 38.0))
+  return _with_crest(_curve_spec(name, [(speed * 3.0, 0.0)], 1.0, speed), rng, speed)
+
+
+def crest_curve(name: str, rng: np.random.Generator) -> RealRunSpec:
+  """The road bends while the crest hides it."""
+  speed = float(rng.uniform(18.0, 34.0))
+  k = float(rng.uniform(0.6, 1.8)) / speed ** 2 * float(rng.choice([-1, 1]))
+  spec = _curve_spec(name, [(speed * 3.5, 0.0), (speed * 6.0, k)], float(rng.uniform(40.0, 90.0)), speed)
+  return _with_crest(spec, rng, speed)
+
+
 KINDS: dict[str, Callable[[str, np.random.Generator], RealRunSpec]] = {
   "tight_curve": tight_curve,
   "fast_curve": fast_curve,
   "s_curve": s_curve,
+  "crest_straight": crest_straight,
+  "crest_curve": crest_curve,
 }
 
 

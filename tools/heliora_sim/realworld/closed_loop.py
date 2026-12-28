@@ -27,6 +27,7 @@ from tools.heliora_sim.realworld.render import (
 from tools.heliora_sim.realworld.scene import RealScene
 from tools.heliora_sim.scenarios import KPH_TO_MS, _compute_idm_accel, _make_model_v2_msg
 
+MEASURED_LAT_ACCEL_BIAS = 0.05  # m/s^2, steering-angle offset in the measured curvature
 LANE_HALF_MARGIN_M = (DEFAULT_LANE_WIDTH_M - MODEL_Y_WIDTH_M) / 2.0
 
 
@@ -52,6 +53,11 @@ class RealRunSpec:
   yield_stop: bool = False
   # Slow for curves with the car's own CurveSpeed only, without the simulator's extra braking.
   car_curve_speed: bool = False
+  # Crest from start to end (m along the road): the lane lines and the road ahead vanish. The model keeps the
+  # last curvature it saw, no longer knows its position in the lane, and drifts by up to crest_drift_mps2.
+  crest: tuple[float, float] | None = None
+  crest_drift_mps2: float = 0.0
+  crest_sight_m: float = math.inf  # how far past the start of the crest the model sees the road before it gets there
 
   def __post_init__(self):
     if self.mount is None:
@@ -67,6 +73,7 @@ def apply_stock_baseline(stack: BranchStack) -> None:
   stack.mount_envelope_module = None
   stack.camera_offset_supported = False
   stack.uae_module = None
+  stack.lane_memory_cls = None
   try:
     from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
     stack.curve_speed = CurveSpeed(0.05)
@@ -74,14 +81,20 @@ def apply_stock_baseline(stack: BranchStack) -> None:
     pass
 
 
-def _curve_preview_msg(stack: BranchStack, road, s: float, v_ego: float):
-  """modelV2 fields CurveSpeed reads, for a model that sees the road ahead and holds its speed."""
+def _curve_preview_msg(stack: BranchStack, road, s: float, v_ego: float, line_prob: float = 1.0,
+                       seen_to: float = math.inf):
+  """modelV2 fields CurveSpeed and LaneMemory read, for a model that sees the road ahead and holds its speed.
+
+  Past seen_to (m along the road) it guesses that the curvature stays the same, and says it is unsure.
+  """
   msg = stack.cereal_log.ModelDataV2.new_message()
   t_idxs = [10.0 * (i / 32.0) ** 2 for i in range(33)]
   msg.position.t = t_idxs
   msg.position.x = [v_ego * t for t in t_idxs]
   msg.velocity.x = [float(v_ego)] * len(t_idxs)
-  msg.orientationRate.z = [-float(v_ego * road.curvature_at(s + v_ego * t)) for t in t_idxs]
+  msg.laneLineProbs = [line_prob] * 4
+  msg.position.yStd = [0.15 if s + v_ego * t <= seen_to else 0.6 for t in t_idxs]
+  msg.orientationRate.z = [-float(v_ego * road.curvature_at(min(s + v_ego * t, seen_to))) for t in t_idxs]
   return msg
 
 
@@ -114,6 +127,7 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
     stack.long_safety_obj.set_enabled(True)
   stack._realistic_perception = None
   stack._escape_d = 0.0
+  lane_memory = stack.lane_memory_cls(DT_SIM) if stack.lane_memory_cls is not None else None
 
   lp = stack.cereal_log.VehicleParameters.new_message()
   lp.stiffnessFactor = 1.0
@@ -292,12 +306,19 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
       zeta = 1.05
       kp_d = (wn ** 2) / (v_eff ** 2)
       kp_psi = (2.0 * zeta * wn) / v_eff
+      crest_drift = 0.0
+      in_crest = spec.crest is not None and spec.crest[0] <= ego.s <= spec.crest[1]
+      if in_crest:
+        d_perceived = lat_bias_m  # no lines, so no measured position in the lane
+        k_ff = road.curvature_at(spec.crest[0])
+        crest_drift = spec.crest_drift_mps2 * math.sin(math.pi * (ego.s - spec.crest[0]) / (spec.crest[1] - spec.crest[0])) / v_eff ** 2
       # Escape offset is applied after the planner update below.
       d_err = lat_bias_m - d_perceived
-      raw_desired_curvature = -(k_ff + kp_d * d_err - kp_psi * psi_perceived)
+      raw_desired_curvature = -(k_ff + kp_d * d_err - kp_psi * psi_perceived + crest_drift)
 
       if spec.car_curve_speed:
-        m_v2 = _curve_preview_msg(stack, road, ego.s, ego.v)
+        seen_to = spec.crest[0] + spec.crest_sight_m if spec.crest is not None and ego.s <= spec.crest[1] else math.inf
+        m_v2 = _curve_preview_msg(stack, road, ego.s, ego.v, 0.05 if in_crest else line_prob, seen_to)
       else:
         m_v2 = _make_model_v2_msg(stack, ego.v, k_ahead)
       curve_offset = stack.curve_speed.update(m_v2, lp.roll)
@@ -380,7 +401,11 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
           d_err = lat_bias_m - d_perceived
           raw_desired_curvature = -(k_ff + kp_d * d_err - kp_psi * psi_perceived)
 
-    desired_curvature, curvature_limited = stack.clip_curvature(CS.vEgo, desired_curvature, raw_desired_curvature, lp.roll)
+    held_curvature = raw_desired_curvature
+    if lane_memory is not None and spec.car_curve_speed and abs(lat_bias_m) < 0.05:
+      held_curvature = lane_memory.update(m_v2, step % 5 == 0, raw_desired_curvature, -ego.curvature + MEASURED_LAT_ACCEL_BIAS / max(ego.v, 6.0) ** 2,
+                                          ego.v, True)
+    desired_curvature, curvature_limited = stack.clip_curvature(CS.vEgo, desired_curvature, held_curvature, lp.roll)
     _steer_torque, desired_steer_deg, angle_log = stack.LaC.update(
       True, CS, stack.VM, lp, steer_limited_by_safety, desired_curvature, curvature_limited, 0.18
     )
