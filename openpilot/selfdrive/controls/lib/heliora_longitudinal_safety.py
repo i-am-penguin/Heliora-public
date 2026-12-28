@@ -402,6 +402,8 @@ class HelioraLongitudinalSafety:
     self._lead_v_peak = 0.0
     self._brake_hits = 0
     self._prev_sample_v = None
+    self._prev_lead_y = None
+    self._lat_closing = 0.0
 
   def reset(self) -> None:
     self._prev_lead_two_y = None
@@ -417,6 +419,8 @@ class HelioraLongitudinalSafety:
     self._lead_v_peak = 0.0
     self._brake_hits = 0
     self._prev_sample_v = None
+    self._prev_lead_y = None
+    self._lat_closing = 0.0
     global ESCAPE_REQUEST_D
     ESCAPE_REQUEST_D = 0.0
     self.das_aeb = False
@@ -535,6 +539,8 @@ class HelioraLongitudinalSafety:
       self._lead_v_peak = 0.0
       self._brake_hits = 0
       self._prev_sample_v = None
+      self._prev_lead_y = None
+      self._lat_closing = 0.0
     if lead is not None:
       self._lead_v_peak = max(self._lead_v_peak, float(lead.v_lead))
       if self._prev_gap is not None:
@@ -555,11 +561,28 @@ class HelioraLongitudinalSafety:
       self.das_aeb = False
       if v_ego < 8.0:
         self.escape_d = 0.0
+    if lead is not None:
+      if self._prev_lead_y is not None:
+        # Positive means the lead is moving toward the ego path.
+        self._lat_closing = 0.7 * self._lat_closing + 0.3 * (abs(self._prev_lead_y) - abs(float(lead.y_rel))) / PLANNER_DT_S
+      self._prev_lead_y = float(lead.y_rel)
+    else:
+      self._prev_lead_y = None
+      self._lat_closing = 0.0
     if self.enabled and lead is not None:
       closing_now = (v_ego - float(lead.v_lead)) > 0.4
       ttc_now = time_to_collision(float(lead.d_rel), v_ego, float(lead.v_lead))
       slow_lead = float(lead.v_lead) < 8.0
       hard_lead = self._brake_hits >= 2
+      cut_in_intent = (
+        abs(float(lead.y_rel)) > 0.7 and abs(float(lead.y_rel)) < 3.6
+        and self._lat_closing > 0.25 and lead.d_rel < 70.0
+      )
+      if cut_in_intent and ttc_now >= 2.2:
+        decision = SafetyDecision(
+          a_target=min(float(decision.a_target), -2.2),
+          fcw=ttc_now < 3.2, emergency=False, lead=lead, reason="cut_in_ease",
+        )
       # Weak following cues stay on the stock profile. Brake only for a slow
       # queue, a hard lead deceleration, or a gap already inside the stop.
       if closing_now and (slow_lead or hard_lead) and lead.d_rel < 120.0:
@@ -607,14 +630,36 @@ class HelioraLongitudinalSafety:
       and need_a > 3.3
     )
     if escape_ok:
-      choice = self._choose_escape_d(float(lead.y_rel))
-      if choice is not None:
-        if abs(self.escape_d) < 0.2:
+      gap = float(lead.d_rel)
+      time_left = gap / max(v_ego, 1.0)
+      # A late reveal on a crest or curve does not leave time to finish a
+      # lane change. Half-straddling is worse than stopping behind the obstacle.
+      late_reveal = gap < 50.0 or float(self.curve_sight_m) < 70.0
+      can_finish = (not late_reveal) and gap >= 55.0
+      offset_clear = abs(float(lead.y_rel)) >= 1.55
+      if offset_clear and late_reveal and v_ego < 22.0 and abs(self.escape_d) < 0.2:
+        # Keep the bypass inside the lane.
+        self.escape_d = -0.45 if float(lead.y_rel) > 0.0 else 0.45
+        return SafetyDecision(
+          a_target=min(float(decision.a_target), -2.4),
+          fcw=True, emergency=False, lead=lead, reason="in_lane_bypass",
+        )
+      choice = self._choose_escape_d(float(lead.y_rel)) if (can_finish or abs(self.escape_d) > 1.0) else None
+      if choice is not None or abs(self.escape_d) > 1.0:
+        if choice is not None and abs(self.escape_d) < 0.2:
           self.escape_d = choice
         return SafetyDecision(
-          a_target=min(float(decision.a_target), self.a_min),
-          fcw=True, emergency=True, lead=lead, reason="unstoppable_escape",
+          a_target=min(float(decision.a_target), self.a_min if time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2 else -2.6),
+          fcw=True, emergency=time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2,
+          lead=lead, reason="unstoppable_escape",
         )
+      if abs(self.escape_d) < 0.2:
+        self.escape_d = 0.0
+      return SafetyDecision(
+        a_target=min(float(decision.a_target), self.a_min if time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2 else -2.6),
+        fcw=True, emergency=time_to_collision(gap, v_ego, float(lead.v_lead)) < 2.2,
+        lead=lead, reason="stop_behind_obstacle",
+      )
     if abs(self.escape_d) > 0.2 and v_ego < 8.0 and not closing_now:
       self.escape_d = 0.0
     # A noise spike must not hold a lane change after the lead is cruising again.

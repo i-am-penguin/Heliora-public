@@ -37,7 +37,8 @@ def _car(aid: str, t1: float, x0: float, x1: float, y0: float, y1: float, v: flo
 def build(seed: int = 17, n_each: int = 2) -> list[tuple[str, RealRunSpec]]:
   rng = np.random.default_rng(seed)
   out = []
-  kinds = ["cut_in", "merge", "roundabout", "urban_stop", "curve", "laneless", "adjacent"]
+  kinds = ["cut_in", "merge", "roundabout", "urban_stop", "curve", "laneless", "adjacent",
+           "stalled_curve", "debris_crest", "close_range", "adversarial"]
   for kind in kinds:
     for i in range(n_each):
       speed = float(rng.uniform(8.0, 33.0))
@@ -63,6 +64,22 @@ def build(seed: int = 17, n_each: int = 2) -> list[tuple[str, RealRunSpec]]:
       elif kind == "laneless":
         line_prob = 0.15
         agents.append(_car("lead", duration, 36.0, 36.0 + speed * duration, 0.1, 0.1, speed))
+      elif kind == "stalled_curve":
+        speed = float(rng.uniform(18.0, 28.0))
+        curve = float(rng.uniform(6.0, 12.0))
+        stalled = _car("stalled", duration, float(rng.uniform(48.0, 70.0)), float(rng.uniform(48.0, 70.0)), 0.0, 0.0, 0.0)
+        stalled.reveal_s = float(rng.uniform(18.0, 32.0))
+        agents.append(stalled)
+      elif kind == "debris_crest":
+        speed = float(rng.uniform(16.0, 26.0))
+        debris = _car("debris", duration, float(rng.uniform(42.0, 62.0)), float(rng.uniform(42.0, 62.0)), 0.2, 0.2, 0.0)
+        debris.reveal_s = float(rng.uniform(16.0, 28.0))
+        agents.append(debris)
+      elif kind == "close_range":
+        agents.append(_car("lead", duration, float(rng.uniform(16.0, 24.0)), 8.0, 0.0, 0.0, max(2.0, speed - 6.0)))
+      elif kind == "adversarial":
+        cutter = _car("adv", duration, 32.0, 18.0, 3.2, 0.2, speed - 3.0)
+        agents.append(cutter)
       elif kind == "adjacent":
         agents.append(_car("left", duration, 6.0, 6.0 + speed * duration, 3.3, 3.3, speed))
         agents.append(_car("lead", duration, 40.0, 40.0 + speed * duration, 0.0, 0.0, speed))
