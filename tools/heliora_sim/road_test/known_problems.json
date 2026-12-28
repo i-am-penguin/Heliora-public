@@ -1126,6 +1126,13 @@
    "impact_kph": 80,
    "cause": "not_detected"
   },
+  "from_behind_bus__30": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 8,
+   "cause": "planning"
+  },
   "from_behind_bus__40": {
    "problems": [
     "collision"
