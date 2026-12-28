@@ -21,6 +21,7 @@ import numpy as np
 from opendbc.car.structs import car
 from openpilot.cereal import custom, log
 from openpilot.common.prefix import OpenpilotPrefix
+from openpilot.selfdrive.controls.lib.heliora_detector.tracker import wide_camera_turn
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA, RadarD
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from tools.heliora_sim.branch_hooks import BranchStack, eval_lateral_buffer
@@ -32,7 +33,11 @@ from tools.heliora_sim.road_test.world import LANE_M, Actor, Fault, Scenario
 CAMERA_DELAY_S = 0.15
 LEAD_T = np.asarray(ModelConstants.LEAD_T_IDXS)
 PLAN_T = np.array([0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0])
-OPTIONS = ("HelioraLongitudinalSafety", "HelioraObjectDetector", "HelioraLateralBuffer")
+OPTIONS = {  # what each mode turns on; the rest is off, as shipped
+  "shipped": (),
+  "detector": ("HelioraObjectDetector",),
+  "options": ("HelioraLongitudinalSafety", "HelioraObjectDetector", "HelioraLateralBuffer"),
+}
 SMALL = ("pedestrian", "animal", "debris")
 
 
@@ -124,29 +129,69 @@ class Camera:
     return self.last
 
 
+class Detector:
+  """What detectord makes of the camera's objects.
+
+  It runs at 10 Hz and shares its time between the road and the wide camera. Each camera keeps its own track of everything it sees, and
+  repeats it in between. Distance comes from where the object meets the road, so it jumps about more than the driving model's.
+  """
+  ROAD_SIDE = math.tan(math.radians(20.0))  # half the width of the road camera's view
+  WIDE_RANGE_M = {"pedestrian": 15.0, "cyclist": 15.0, "vehicle": 35.0}  # smaller than this in the picture is not found
+
+  def __init__(self, seed: int) -> None:
+    self.rng = np.random.default_rng(seed)
+    self.ids: dict[tuple[str, str], int] = {}
+    self.tracks: dict[str, list[dict]] = {"road": [], "wide": []}
+    self.looked_at = {"road": 0, "wide": 0}  # frame
+    self.frame = 0
+
+  def update(self, objects: list[dict], ego_d: float, v_ego: float) -> list[dict]:
+    if self.frame % 2 == 0:
+      camera = "wide" if wide_camera_turn(self.frame // 2, v_ego) else "road"
+      before = {t["trackId"]: t for t in self.tracks[camera]}
+      self.tracks[camera] = []
+      for obj in objects:
+        cls = "pedestrian" if obj["kind"] == "pedestrian" else "cyclist" if obj["kind"] == "bicycle" else "vehicle"
+        distance, side = obj["gap"] + RADAR_TO_CAMERA, obj["d"] - ego_d
+        if abs(side) > self.ROAD_SIDE * distance if camera == "road" else distance > self.WIDE_RANGE_M[cls]:
+          continue
+        number = self.ids.setdefault((camera, obj["name"]), len(self.ids))
+        scale = 1.0 + 0.02 * self.rng.normal()  # an error in range moves the object along its line of sight
+        track = {"trackId": number, "class": cls, "prob": 0.85, "vLead": max(0.0, obj["v"]),
+                 "dRel": float(distance * scale), "yRel": float(side * scale + 0.1 * self.rng.normal())}
+        if number in before:
+          track["vLat"] = (track["yRel"] - before[number]["yRel"]) / ((self.frame - self.looked_at[camera]) * DT_MODEL)
+        self.tracks[camera].append(track)
+      self.looked_at[camera] = self.frame
+    self.frame += 1
+    return self.tracks["road"] + self.tracks["wide"]
+
+
 def _lead_prob(d: float, width: float) -> float:
   """How sure the driving model is that something is the lead. It counts until its centre is 1.6 m to the side, as in perception.py, or more if it is wide."""
   return float(np.interp(abs(d) - max(width / 2.0, 0.95), [0.45, 0.85], [0.98, 0.02]))
 
 
 class Car:
-  def __init__(self, stack: BranchStack, sc: Scenario, options_on: bool) -> None:
+  def __init__(self, stack: BranchStack, sc: Scenario, mode: str = "shipped") -> None:
     from openpilot.common.params import Params
     from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 
-    self.stack, self.sc, self.options_on = stack, sc, options_on
+    self.stack, self.sc, self.options = stack, sc, OPTIONS[mode]
     params = Params()
-    for key in OPTIONS:
-      params.put_bool(key, options_on)
+    for key in OPTIONS["options"]:
+      params.put_bool(key, key in self.options)
     v0 = sc.v_kph / 3.6
     self.v_cruise = (sc.set_kph or sc.v_kph) / 3.6
     self.planner = LongitudinalPlanner(stack.CP, init_v=v0)
     self.planner.a_cruise = 0.0
     self.radard = RadarD()
     self.camera = Camera(sc)
+    self.detector = Detector(sc.seed)
+    detector_on = "HelioraObjectDetector" in self.options
     self.sm = Messages()
-    self.sm.alive["helioraObjectTracks"] = options_on
-    self.sm.seen["helioraObjectTracks"] = options_on
+    self.sm.alive["helioraObjectTracks"] = detector_on
+    self.sm.seen["helioraObjectTracks"] = detector_on
     self.sm["controlsState"] = log.ControlsState(longControlState=car.CarControl.Actuators.LongControlState.pid)
     self.sm["selfdriveState"] = log.SelfdriveState(enabled=True, active=True, personality=log.LongitudinalPersonality.standard)
     self.sm["vehicleParameters"] = log.VehicleParameters(stiffnessFactor=1.0, steerRatio=float(stack.CP.steerRatio))
@@ -209,10 +254,7 @@ class Car:
     msg = custom.HelioraObjectTracks.new_message(available=True)
     found = [o for o in vehicles + small if o["kind"] not in ("animal", "debris")]
     self.reported.update(o["name"] for o in found)
-    tracks = msg.init("tracks", len(found))
-    for i, (track, obj) in enumerate(zip(tracks, found, strict=True)):
-      cls = "pedestrian" if obj["kind"] == "pedestrian" else "cyclist" if obj["kind"] == "bicycle" else "vehicle"
-      track.from_dict({"trackId": i, "class": cls, "prob": 0.85, "dRel": obj["gap"], "yRel": obj["d"] - ego.d, "vLead": max(0.0, obj["v"])})
+    msg.tracks = self.detector.update(found, ego.d, ego.v)
     return msg
 
   def _plan(self, t: float, ego: EgoState, actors: list[Actor], road: Road, left_bsm: bool, right_bsm: bool) -> None:
@@ -220,7 +262,7 @@ class Car:
     vehicles, small = self.camera.update(t, actors, ego)
     sm["carState"] = self._car_state(ego, left_bsm, right_bsm)
     sm["modelV2"] = self._model(ego, vehicles, road)
-    if self.options_on:
+    if "HelioraObjectDetector" in self.options:
       sm["helioraObjectTracks"] = self._tracks(ego, vehicles, small)
       # Fresh tracks: the planner drops object tracks older than 0.5 s (#16).
       sm.logMonoTime["helioraObjectTracks"] = int(t * 1e9)
@@ -233,7 +275,7 @@ class Car:
 
     from openpilot.selfdrive.controls.lib import heliora_longitudinal_safety as safety
     safety.ESCAPE_REQUEST_D = 0.0  # planner and steering are separate processes on the car, so this request never arrives
-    self.shift = eval_lateral_buffer(self.stack, sm["carState"], DT_MODEL, LANE_M) if self.options_on else 0.0
+    self.shift = eval_lateral_buffer(self.stack, sm["carState"], DT_MODEL, LANE_M) if "HelioraLateralBuffer" in self.options else 0.0
 
     v = max(6.0, ego.v)
     preview = max(6.0, min(28.0, 0.35 * ego.v + 4.0))
