@@ -56,6 +56,7 @@ struct HelioraMultiCamState @0x81c2f05a394cf4af {
   leftSideCollision @41 :Bool;
   rightSideCollision @42 :Bool;
   keepAwayDuringLaneChange @43 :Bool;
+  lateralShiftM @44 :Float32;  # shift in the lane asked of the model, + = left, without CameraOffset
 }
 
 # HelioraObjectTracks is the shared detector output for road/wide cameras and,

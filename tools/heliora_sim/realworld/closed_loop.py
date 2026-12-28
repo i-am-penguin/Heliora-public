@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from tools.heliora_sim.branch_hooks import BranchStack, eval_lateral_buffer
+from tools.heliora_sim.branch_hooks import BranchStack, eval_lateral_buffer, tesla_side_threat
 from tools.heliora_sim.perception import RANGE_M, weather_bin
 from tools.heliora_sim.physics import (
   DEFAULT_LANE_WIDTH_M,
@@ -239,18 +239,7 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
         stack.desire_helper.update(CS, True, 0.0)
 
       line_prob = spec.line_prob
-      left_scale = 1.0 if sig["left_bsm"] else 0.0
-      right_scale = 1.0 if sig["right_bsm"] else 0.0
-      # Adjacent actors outside the short BSM window still deserve a buffer.
-      for act in actors:
-        ds = act.s - ego.s
-        dd = act.d - ego.d
-        if -18.0 <= ds <= 36.0 and 1.1 <= abs(dd) <= road.lane_width_m * 1.45:
-          scale = float(np.clip(1.0 - (abs(dd) - 1.1) / 3.2, 0.25, 1.0))
-          if dd > 0:
-            left_scale = max(left_scale, scale)
-          else:
-            right_scale = max(right_scale, scale)
+      left_scale, right_scale = tesla_side_threat(sig, "left"), tesla_side_threat(sig, "right")
       requested_offset = None
       if in_lane_pass is not None:
         leads = _model_leads(actors, ego, RANGE_M["vehicle"][weather_bin(spec.weather)], lead_rng)

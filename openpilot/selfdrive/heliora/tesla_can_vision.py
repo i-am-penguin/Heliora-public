@@ -15,7 +15,7 @@ import math
 from typing import Any
 
 from openpilot.selfdrive.heliora.uae import resolve_uae_speed_limit_kph, sign_caution_from_das
-from openpilot.selfdrive.modeld.lateral_offset import MAX_BUFFER_OFFSET
+from openpilot.selfdrive.modeld.lateral_offset import BLINDSPOT_SCALE, MAX_BUFFER_OFFSET
 
 # DAS_status (923 / 0x39B)
 DAS_STATUS_ADDR = 923
@@ -66,11 +66,12 @@ LSS_ELK = 3
 LSS_LKA = 2
 LSS_LDW = 1
 
-# Gentle vs stronger lateral threat. Level 2 / SCA still clamps to MAX_BUFFER_OFFSET.
-THREAT_GENTLE = 0.70
-THREAT_STRONG = 1.00
+# Share of MAX_BUFFER_OFFSET to move away: alongside, alongside with Tesla's stronger warning, drifting into us.
+THREAT_GENTLE = BLINDSPOT_SCALE
+THREAT_STRONG = 0.80
+THREAT_COLLISION = 1.00
 
-CAN_VISION_MAX_AGE_S = 0.50
+CAN_VISION_MAX_AGE_S = 1.5  # DAS_status comes at 2 Hz
 
 
 def _as_int(value: Any, default: int = 0) -> int:
@@ -183,14 +184,10 @@ def vision_from_signals(
 
   left_threat = bsm_threat_scale(left_bsm)
   right_threat = bsm_threat_scale(right_bsm)
-  if left_scw:
-    left_threat = max(left_threat, THREAT_GENTLE)
-  if right_scw:
-    right_threat = max(right_threat, THREAT_GENTLE)
-  if left_sca:
-    left_threat = max(left_threat, THREAT_STRONG)
-  if right_sca:
-    right_threat = max(right_threat, THREAT_STRONG)
+  if left_scw or left_sca:
+    left_threat = THREAT_COLLISION
+  if right_scw or right_sca:
+    right_threat = THREAT_COLLISION
 
   left_block = (
     bsm_occupied(left_bsm) or left_scw or left_sca or alc in ALC_LEFT_BLOCK_STATES or lss == LSS_BLINDSPOT
@@ -310,9 +307,12 @@ class TeslaCanVisionParser:
 
   def update(self, can_list) -> TeslaCanVision:
     updated = self.cp.update(can_list)
+    now = int(can_list[-1][0]) if can_list else self.last_update_nanos
+    if DAS_STATUS_ADDR in updated:
+      self.last_update_nanos = now
+    elif now - self.last_update_nanos > CAN_VISION_MAX_AGE_S * 1e9:
+      self.last_vision = TeslaCanVision()
     if DAS_STATUS_ADDR in updated or self.last_vision.valid:
-      if can_list:
-        self.last_update_nanos = int(can_list[-1][0])
       status2 = dict(self.cp.vl["DAS_status2"]) if "DAS_status2" in self.cp.vl else None
       road = dict(self.cp.vl["DAS_road"]) if "DAS_road" in self.cp.vl else None
       settings = dict(self.cp.vl["DAS_settings"]) if "DAS_settings" in self.cp.vl else None

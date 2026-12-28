@@ -6,10 +6,14 @@ from openpilot.common.transformations.camera import DEVICE_CAMERAS, view_frame_f
 from openpilot.common.transformations.model import get_warp_matrix, medmodel_intrinsics, sbigmodel_intrinsics
 from openpilot.common.transformations.orientation import rot_from_euler
 from openpilot.selfdrive.modeld.lateral_offset import (
+  BLINDSPOT_SCALE,
   CAMERA_OFFSET_MAX,
   CAMERA_OFFSET_MIN,
+  CLEAR_HOLD_S,
   MAX_BUFFER_OFFSET,
+  MAX_OFFSET_ACCEL,
   MAX_OFFSET_RATE,
+  MAX_TOTAL_OFFSET,
   MIN_OPPOSITE_LANE_CLEARANCE,
   MIN_SPEED_MS,
   CameraOffsetHelper,
@@ -18,6 +22,8 @@ from openpilot.selfdrive.modeld.lateral_offset import (
   apply_camera_offset,
   clamp_camera_offset,
 )
+
+ALONGSIDE_OFFSET = MAX_BUFFER_OFFSET * BLINDSPOT_SCALE
 
 # Typical comma four / openpilot intrinsics
 TEST_INTRINSICS = np.array([
@@ -125,7 +131,7 @@ class TestLateralBufferController(unittest.TestCase):
   def test_left_blindspot_shifts_right_and_ramps_smoothly(self):
     ctrl = LateralBufferController()
     prev = 0.0
-    for _ in range(80):  # 4.0 seconds
+    for _ in range(120):  # 6.0 seconds
       off = ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
@@ -134,10 +140,10 @@ class TestLateralBufferController(unittest.TestCase):
       assert abs(off - prev) <= MAX_OFFSET_RATE * DT + 1e-9
       prev = off
     # Negative offset = shift car RIGHT away from left vehicle
-    assert ctrl.current_offset == approx(-MAX_BUFFER_OFFSET, abs_tol=1e-6)
+    assert ctrl.current_offset == approx(-ALONGSIDE_OFFSET, abs_tol=1e-6)
 
     # Smoothly return to center when clear
-    for _ in range(80):
+    for _ in range(120):
       off = ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=False, right_blindspot=False,
@@ -149,14 +155,14 @@ class TestLateralBufferController(unittest.TestCase):
 
   def test_right_blindspot_shifts_left(self):
     ctrl = LateralBufferController()
-    for _ in range(80):
+    for _ in range(120):
       ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=False, right_blindspot=True,
         lane_change_active=False, lanes=STANDARD_LANES, dt=DT,
       )
     # Positive offset = shift car LEFT away from right vehicle
-    assert ctrl.current_offset == approx(MAX_BUFFER_OFFSET, abs_tol=1e-6)
+    assert ctrl.current_offset == approx(ALONGSIDE_OFFSET, abs_tol=1e-6)
 
   def test_disabled_below_min_speed(self):
     ctrl = LateralBufferController()
@@ -184,11 +190,11 @@ class TestLateralBufferController(unittest.TestCase):
         left_blindspot=True, right_blindspot=False,
         lane_change_active=False, lanes=STANDARD_LANES, dt=DT,
       )
-    assert ctrl.current_offset == approx(-MAX_BUFFER_OFFSET)
+    assert ctrl.current_offset == approx(-ALONGSIDE_OFFSET)
 
     # Trigger lane change -> smoothly returns to 0
     prev = ctrl.current_offset
-    for _ in range(80):
+    for _ in range(120):
       off = ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
@@ -206,10 +212,10 @@ class TestLateralBufferController(unittest.TestCase):
         left_blindspot=True, right_blindspot=False,
         lane_change_active=False, lanes=STANDARD_LANES, dt=DT,
       )
-    assert ctrl.current_offset == approx(-MAX_BUFFER_OFFSET)
+    assert ctrl.current_offset == approx(-ALONGSIDE_OFFSET)
 
     # Second vehicle arrives on right -> ramps back to center
-    for _ in range(80):
+    for _ in range(120):
       ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=True,
@@ -221,7 +227,7 @@ class TestLateralBufferController(unittest.TestCase):
     ctrl = LateralBufferController()
     # 3.0 m wide lane -> half-width 1.50 m -> room = 1.50 - 1.35 = 0.15 m
     narrow = LaneGeometry(left_lane_y=-1.50, left_lane_prob=0.9, right_lane_y=1.50, right_lane_prob=0.9)
-    for _ in range(80):
+    for _ in range(120):
       ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
@@ -232,7 +238,7 @@ class TestLateralBufferController(unittest.TestCase):
 
     # Opposite lane line too close (1.30 m < 1.35 m) -> ramps to 0
     too_close = LaneGeometry(left_lane_y=-1.80, left_lane_prob=0.9, right_lane_y=1.30, right_lane_prob=0.9)
-    for _ in range(80):
+    for _ in range(120):
       ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
@@ -244,7 +250,7 @@ class TestLateralBufferController(unittest.TestCase):
     # Painted lines faded: buffer must keep working from the model-path corridor.
     ctrl = LateralBufferController()
     low_prob = LaneGeometry(left_lane_y=-1.80, left_lane_prob=0.9, right_lane_y=1.80, right_lane_prob=0.3)
-    for _ in range(80):
+    for _ in range(120):
       off = ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
@@ -261,7 +267,7 @@ class TestLateralBufferController(unittest.TestCase):
       left_road_edge_y=-3.60, left_road_edge_std=0.2,
       right_road_edge_y=3.60, right_road_edge_std=0.2,
     )
-    for _ in range(80):
+    for _ in range(120):
       off = ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
@@ -278,13 +284,76 @@ class TestLateralBufferController(unittest.TestCase):
       right_lane_y=1.80, right_lane_prob=0.9,
       right_road_edge_y=1.55, right_road_edge_std=0.3,
     )
-    for _ in range(80):
+    for _ in range(120):
       ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
         lane_change_active=False, lanes=tight_edge, dt=DT,
       )
     assert ctrl.current_offset == approx(-0.10, abs_tol=1e-6)
+
+  def test_shift_starts_and_stops_gently(self):
+    ctrl = LateralBufferController()
+    prev = prev_rate = 0.0
+    for i in range(300):
+      off = ctrl.update(enabled=True, lat_active=True, v_ego=25.0, left_blindspot=i < 150, right_blindspot=False,
+                        lane_change_active=False, lanes=STANDARD_LANES, dt=DT, left_threat_scale=1.0 if i < 150 else 0.0)
+      rate = (off - prev) / DT
+      assert abs(rate) <= MAX_OFFSET_RATE + 1e-9
+      assert abs(rate - prev_rate) <= MAX_OFFSET_ACCEL * DT + 1e-9
+      assert -MAX_BUFFER_OFFSET - 1e-9 <= off <= 1e-9
+      prev, prev_rate = off, rate
+      if i == 149:
+        assert off == approx(-(1.80 - MIN_OPPOSITE_LANE_CLEARANCE), abs_tol=1e-6)
+    assert ctrl.current_offset == 0.0
+
+  def test_flickering_blind_spot_does_not_wobble(self):
+    ctrl = LateralBufferController()
+    offsets = [ctrl.update(enabled=True, lat_active=True, v_ego=25.0, left_blindspot=(i // 10) % 2 == 0, right_blindspot=False,
+                           lane_change_active=False, lanes=STANDARD_LANES, dt=DT) for i in range(200)]
+    assert np.all(np.diff(offsets) <= 1e-9)
+    assert offsets[-1] == approx(-ALONGSIDE_OFFSET, abs_tol=1e-6)
+
+  def test_warning_that_stops_because_of_the_shift_does_not_wobble(self):
+    ctrl = LateralBufferController()
+    offsets = [0.0]
+    for _ in range(600):
+      threat = 1.0 if offsets[-1] > -0.40 else BLINDSPOT_SCALE
+      offsets.append(ctrl.update(enabled=True, lat_active=True, v_ego=25.0, left_blindspot=True, right_blindspot=False,
+                                 lane_change_active=False, lanes=STANDARD_LANES, dt=DT, left_threat_scale=threat))
+    assert np.all(np.diff(offsets) <= 1e-9)
+    assert offsets[-1] < -0.40
+
+  def test_new_vehicle_on_the_other_side_ends_the_hold(self):
+    ctrl = LateralBufferController()
+    for i in range(200):
+      off = ctrl.update(enabled=True, lat_active=True, v_ego=25.0, left_blindspot=i < 100, right_blindspot=i >= 100,
+                        lane_change_active=False, lanes=STANDARD_LANES, dt=DT)
+      if i == 100:
+        assert ctrl.target_offset == approx(ALONGSIDE_OFFSET)
+    assert off == approx(ALONGSIDE_OFFSET, abs_tol=1e-6)
+    assert CLEAR_HOLD_S > 0.5  # longer than the gap between two Tesla blind-spot messages
+
+  def test_narrow_lane_limit_holds_while_the_car_catches_up(self):
+    """The shifted image shows the opposite line too far away until the car has moved. The limit must not follow it."""
+    half_width = 1.6
+    for right_prob in (0.9, 0.3):
+      ctrl, moved, furthest = LateralBufferController(), 0.0, 0.0
+      for _ in range(400):
+        seen = moved - ctrl.current_offset  # + = the car looks left of the center it was given
+        lanes = LaneGeometry(left_lane_y=-half_width + seen, left_lane_prob=right_prob, right_lane_y=half_width + seen, right_lane_prob=0.9)
+        off = ctrl.update(enabled=True, lat_active=True, v_ego=25.0, left_blindspot=True, right_blindspot=False,
+                          lane_change_active=False, lanes=lanes, dt=DT, left_threat_scale=1.0)
+        moved += (off - moved) * DT / 2.0  # the car follows with a 2 s lag
+        furthest = min(furthest, off)
+      assert -(half_width - MIN_OPPOSITE_LANE_CLEARANCE) - 1e-6 <= furthest < -0.05
+
+  def test_camera_offset_and_buffer_stay_inside_the_checked_shift(self):
+    helper = CameraOffsetHelper()
+    helper.actual_offset = CAMERA_OFFSET_MAX
+    base = np.eye(3, dtype=np.float32)
+    warp, _ = helper.apply(base, base, 1.22, extra_offset=MAX_BUFFER_OFFSET)
+    np.testing.assert_allclose(warp, apply_camera_offset(base, medmodel_intrinsics, 1.22, MAX_TOTAL_OFFSET))
 
   def test_resets_immediately_when_lat_inactive(self):
     ctrl = LateralBufferController()

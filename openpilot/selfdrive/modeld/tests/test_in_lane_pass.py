@@ -5,7 +5,7 @@ import numpy as np
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.in_lane_pass import CONFIRM_TIME, HALF_CAR_WIDTHS, HARD_MARGIN, MAX_REQUEST, InLanePass
-from openpilot.selfdrive.modeld.lateral_offset import MIN_OPPOSITE_LANE_CLEARANCE, LaneGeometry, LateralBufferController
+from openpilot.selfdrive.modeld.lateral_offset import MAX_OFFSET_RATE, MIN_OPPOSITE_LANE_CLEARANCE, LaneGeometry, LateralBufferController
 
 V_EGO = 25.0
 PATH_X = np.linspace(0.0, 150.0, 33)
@@ -64,7 +64,7 @@ def lane(left=1.825, right=1.825, right_prob=0.9):
 
 
 class TestRequestedOffset(unittest.TestCase):
-  def shift(self, requested, seconds=3.0, controller=None, **overrides):
+  def shift(self, requested, seconds=6.0, controller=None, **overrides):
     controller = controller or LateralBufferController()
     kwargs = {"enabled": True, "lat_active": True, "v_ego": V_EGO, "left_blindspot": False, "right_blindspot": False,
               "lane_change_active": False, "lanes": lane(), **overrides}
@@ -83,8 +83,8 @@ class TestRequestedOffset(unittest.TestCase):
 
   def test_moves_smoothly_both_ways(self):
     controller = LateralBufferController()
-    offsets = [0.0] + self.shift(0.4, controller=controller) + self.shift(None, seconds=5.0, controller=controller)
-    self.assertLessEqual(np.abs(np.diff(offsets)).max(), 0.3 * DT_MDL + 1e-9)
+    offsets = [0.0] + self.shift(0.4, controller=controller) + self.shift(None, seconds=8.0, controller=controller)
+    self.assertLessEqual(np.abs(np.diff(offsets)).max(), MAX_OFFSET_RATE * DT_MDL + 1e-9)
     self.assertAlmostEqual(offsets[-1], 0.0)
 
   def test_never_moves_toward_a_car_beside(self):
