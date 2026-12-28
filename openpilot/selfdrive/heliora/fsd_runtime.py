@@ -25,7 +25,7 @@ from openpilot.selfdrive.heliora.mapfusion.providers import (
   WazeProvider,
   parse_waze_deeplink,
 )
-from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
+from openpilot.selfdrive.heliora.offline_nav import shared_router
 from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
 
 
@@ -60,7 +60,7 @@ class FSDRuntime:
   def __init__(self, params=None):
     self.params = params
     self.planner = FSDPlanner()
-    self.router = UAEOfflineRouter()
+    self.router = shared_router()
     self.map_index = UAEMapIndex.load()
     self._route = None
     self._route_thread: threading.Thread | None = None
