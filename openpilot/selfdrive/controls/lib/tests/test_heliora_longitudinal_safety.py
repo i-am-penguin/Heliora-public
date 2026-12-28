@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import (
   TESLA_ACCEL_MAX,
@@ -15,6 +16,7 @@ from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import (
   escalate_braking,
   governor_speed_ms,
   is_physically_unstoppable,
+  leads_from_object_tracks,
   lead_two_is_cut_in,
   reliable_range_m,
   required_gap,
@@ -144,3 +146,83 @@ class TestHelioraLongitudinalSafety(unittest.TestCase):
     for _ in range(20):
       decision = safety.apply_lead(20.0, 0.0, None, None)
     self.assertEqual(decision.a_target, TESLA_ACCEL_MIN)
+
+  def test_a_crossing_person_never_gets_less_than_the_stock_command(self):
+    safety = HelioraLongitudinalSafety()
+    safety.set_enabled(True)
+    for _ in range(30):
+      safety.apply_lead(11.0, 0.0, None, None)
+    decision = safety.apply_lead(11.0, -3.48, 24.0, 0.0, kind="pedestrian", y_rel=2.2)
+    self.assertEqual(decision.a_target, TESLA_ACCEL_MIN)
+
+
+def lead(d, v, y=0.0):
+  return SimpleNamespace(present=True, dRel=d, vLead=v, yRel=y)
+
+
+def track(cls, d, y, v=0.0):
+  return {"class": cls, "dRel": d, "yRel": y, "vLead": v, "prob": 0.9}
+
+
+class TestOnTheCar(unittest.TestCase):
+  """apply_radar, which the planner calls."""
+
+  def run_overlay(self, v_ego, stock=0.0, one=None, two=None, tracks=(), frames=20, **kwargs):
+    safety = HelioraLongitudinalSafety()
+    safety.set_enabled(True)
+    none = SimpleNamespace(present=False)
+    radar = SimpleNamespace(leadOne=one or none, leadTwo=two or none)
+    out = [safety.apply_radar(v_ego, stock, radar, {"available": True, "tracks": list(tracks)}, **kwargs) for _ in range(frames)]
+    return [d.a_target for d in out]
+
+  def test_vehicles_beside_us_are_not_leads(self):
+    for y in (3.6, 3.0, -2.6):
+      self.assertEqual(self.run_overlay(27.0, tracks=[track("vehicle", 20.0, y, 22.0)]), [0.0] * 20, y)
+
+  def test_a_vehicle_half_in_our_lane_is_a_lead(self):
+    self.assertLess(self.run_overlay(22.0, tracks=[track("vehicle", 20.0, 1.8, 10.0)])[-1], -2.0)
+
+  def test_the_way_ahead_follows_the_bend(self):
+    path = {"path_x": [0.0, 40.0], "path_y": [0.0, 4.0]}  # to the right
+    self.assertEqual(self.run_overlay(20.0, tracks=[track("vehicle", 40.0, 0.0)], **path)[-1], 0.0)
+    self.assertLess(self.run_overlay(20.0, tracks=[track("vehicle", 40.0, -4.0)], **path)[-1], -1.0)
+
+  def test_an_ordinary_lead_is_left_to_the_stock_plan(self):
+    self.assertEqual(self.run_overlay(20.0, stock=-0.7, one=lead(45.0, 14.0)), [-0.7] * 20)
+
+  def test_an_emergency_gets_full_braking_at_once(self):
+    self.assertEqual(self.run_overlay(20.0, one=lead(20.0, 8.0))[0], TESLA_ACCEL_MIN)
+
+  def test_tesla_emergency_braking_with_a_moving_car_ahead_is_joined_at_once(self):
+    safety = HelioraLongitudinalSafety()
+    safety.set_enabled(True)
+    safety.das_aeb = True
+    radar = SimpleNamespace(leadOne=lead(30.0, 15.0), leadTwo=SimpleNamespace(present=False))
+    self.assertEqual(safety.apply_radar(20.0, -0.5, radar).a_target, TESLA_ACCEL_MIN)
+
+  def test_never_brakes_less_than_the_stock_plan(self):
+    for stock in (-3.4, -1.0, 0.5):
+      for one in (None, lead(12.0, 18.0), lead(30.0, 10.0), lead(80.0, 0.0)):
+        self.assertLessEqual(max(self.run_overlay(20.0, stock=stock, one=one)), stock)
+
+  def test_makes_room_for_a_close_cut_in_and_builds_up_gradually(self):
+    accels = self.run_overlay(22.0, one=lead(13.0, 20.0, 1.2))
+    self.assertLess(accels[-1], -1.5)
+    self.assertGreaterEqual(accels[0], -COMFORT_JERK_LIMIT * 0.05 - 1e-6)
+
+  def test_eases_off_for_a_person_at_the_edge_of_the_road(self):
+    accels = self.run_overlay(11.0, tracks=[track("pedestrian", 22.0, -3.0)])
+    self.assertLess(accels[-1], -1.0)
+    self.assertGreater(min(accels), -1.5)
+    self.assertEqual(self.run_overlay(11.0, tracks=[track("pedestrian", 60.0, -3.0)])[-1], 0.0)
+
+  def test_nothing_holds_a_standing_car_that_may_go(self):
+    self.assertEqual(self.run_overlay(0.0, stock=1.0, one=lead(4.0, 1.0)), [1.0] * 20)
+
+  def test_detector_distances_are_measured_from_the_bumper(self):
+    leads = leads_from_object_tracks({"available": True, "tracks": [track("animal", 20.0, 2.0)]})
+    self.assertEqual([(c.kind, round(c.d_rel, 2)) for c in leads], [("animal", 18.48)])
+
+  def test_an_ordinary_lead_does_not_hide_a_person(self):
+    person = [track("pedestrian", 40.0, 0.0)]
+    self.assertLess(self.run_overlay(14.0, one=lead(9.0, 11.0), tracks=person)[-1], -2.0)
