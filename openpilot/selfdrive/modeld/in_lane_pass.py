@@ -30,7 +30,7 @@ class InLanePass:
 
   def reset(self) -> None:
     self.distance: float | None = None
-    self.side = 0.0  # m from the lane centre to the stopped car, + = left
+    self.side = 0.0  # m from the lane center to the stopped car, + = left
     self.seen_time = 0.0
     self.unseen_time = 0.0
 
@@ -76,6 +76,6 @@ class InLanePass:
       distance = float(lead.x[0])
       if lead.v[0] > MAX_STOPPED_SPEED or not 0.0 < distance < MAX_DISTANCE or (nearest is not None and distance >= nearest[0]):
         continue
-      # the path runs along the lane centre, so this also works in curves and while the car is already moved over
+      # the path runs along the lane center, so this also works in curves and while the car is already moved over
       nearest = distance, float(np.interp(distance, path_x, path_y)) - float(lead.y[0])
     return nearest

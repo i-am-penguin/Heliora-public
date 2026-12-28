@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 
@@ -66,8 +67,8 @@ def lane(left=1.825, right=1.825, right_prob=0.9):
 class TestRequestedOffset(unittest.TestCase):
   def shift(self, requested, seconds=6.0, controller=None, **overrides):
     controller = controller or LateralBufferController()
-    kwargs = {"enabled": True, "lat_active": True, "v_ego": V_EGO, "left_blindspot": False, "right_blindspot": False,
-              "lane_change_active": False, "lanes": lane(), **overrides}
+    kwargs: dict[str, Any] = {"enabled": True, "lat_active": True, "v_ego": V_EGO, "left_blindspot": False, "right_blindspot": False,
+                              "lane_change_active": False, "lanes": lane(), **overrides}
     return [controller.update(dt=DT_MDL, requested_offset=requested, **kwargs) for _ in range(round(seconds / DT_MDL))]
 
   def test_stays_inside_the_lane(self):
