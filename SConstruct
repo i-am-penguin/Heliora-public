@@ -29,6 +29,10 @@ AddOption('--minimal',
           dest='extras',
           default=(not COMMA_HARDWARE and not release),
           help='the minimum build to run openpilot. no tests, tools, etc.')
+AddOption('--extras',
+          action='store_true',
+          dest='extras',
+          help='also build the tests and desktop tools, which a tree without .gitmodules skips')
 
 submodule_python_paths = [
   Dir("#").abspath,

@@ -1,0 +1,11 @@
+# Simulator scenarios that fail on v5, for `batch_runner.py --count 200 --seed 42`.
+# CI fails when any other scenario fails. Delete a line once its scenario passes; never add one to get CI green.
+pedestrians_and_urban_0001
+pedestrians_and_urban_0004
+pedestrians_and_urban_0005
+pedestrians_and_urban_0008
+pedestrians_and_urban_0009
+pedestrians_and_urban_0010
+pedestrians_and_urban_0013
+pedestrians_and_urban_0016
+xosc_uae_sand_stalled

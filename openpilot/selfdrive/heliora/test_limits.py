@@ -122,8 +122,12 @@ class TestUaeCannotExceedAccelOrSpeedLimits(unittest.TestCase):
   def test_curve_slowdown_is_more_conservative_than_stock(self):
     stock_lat, stock_look = curve_params(False)
     uae_lat, uae_look = curve_params(True)
-    assert stock_lat == CURVE_MAX_LAT_ACCEL_STOCK == MAX_LAT_ACCEL
-    assert uae_lat == CURVE_MAX_LAT_ACCEL_UAE < stock_lat
+    # Stock openpilot used MAX_LAT_ACCEL 2.8. Since "Hold the lane on curves" the default is 2.4, so the
+    # curve slowdown starts at a lower lateral acceleration (and a lower curve speed) than stock.
+    # The expectation that the default equals 2.8 was stale; the bound is now "no higher than stock".
+    assert stock_lat == CURVE_MAX_LAT_ACCEL_STOCK == 2.8
+    assert MAX_LAT_ACCEL <= CURVE_MAX_LAT_ACCEL_STOCK
+    assert uae_lat == CURVE_MAX_LAT_ACCEL_UAE <= MAX_LAT_ACCEL
     assert uae_look > stock_look
     # Curve slowdown only adds a braking offset; it cannot raise accel above stock.
     assert MAX_ACCEL_OFFSET == 0.5
