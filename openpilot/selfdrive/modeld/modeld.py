@@ -44,6 +44,7 @@ from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import chestnut_present, chestnut_compiled, load_model, wait_for_chestnut
+from openpilot.selfdrive.modeld.in_lane_pass import InLanePass
 from openpilot.selfdrive.modeld.lateral_offset import (
   CameraOffsetHelper,
   DEFAULT_CAMERA_HEIGHT,
@@ -372,6 +373,8 @@ def main(demo=False):
   extrinsics_calibration_seen = False
   camera_offset_helper = CameraOffsetHelper()
   lateral_buffer = LateralBufferController()
+  in_lane_pass = InLanePass()
+  pass_offset: float | None = None
   lateral_buffer_enabled = False
   multicam_fusion = MultiCamFusionEngine()
   multicam_enabled = False
@@ -561,6 +564,7 @@ def main(demo=False):
         keep_away_during_lane_change=bool(fused_mc.keep_away_during_lane_change),
         left_side_collision=bool(fused_mc.left_side_collision),
         right_side_collision=bool(fused_mc.right_side_collision),
+        requested_offset=pass_offset,
       )
       buf_offset = clamp_away_from_collision(buf_offset, last_das_vision)
       model_transform_main, model_transform_extra = camera_offset_helper.apply(
@@ -659,6 +663,7 @@ def main(demo=False):
 
       last_lane_change_prob = float(lane_change_prob)
       mv2 = modelv2_send.modelV2
+      pass_offset = in_lane_pass.update(mv2.leadsV3, mv2.position.x, mv2.position.y, v_ego, DT_MDL)
       adj_left = None
       adj_right = None
       if len(mv2.leadsV3):

@@ -42,6 +42,7 @@ class BranchStack:
   long_safety_obj: Any = None
   long_safety_supported: bool = False
   perception_mode: str = "realistic"
+  in_lane_pass_cls: Any = None
 
 
 def _probe_lateral_offset() -> tuple[Any, Any, Any, bool, list[str]]:
@@ -233,6 +234,11 @@ def load_branch_stack() -> BranchStack:
   else:
     curve_speed = CurveSpeed(0.05)
 
+  try:
+    in_lane_pass_cls = importlib.import_module("openpilot.selfdrive.modeld.in_lane_pass").InLanePass
+  except ImportError:
+    in_lane_pass_cls = None
+
   return BranchStack(
     CP=CP,
     CI=CI,
@@ -263,6 +269,7 @@ def load_branch_stack() -> BranchStack:
     long_safety_obj=long_safety_obj,
     long_safety_supported=long_safety_supported,
     perception_mode="realistic",
+    in_lane_pass_cls=in_lane_pass_cls,
   )
 
 
@@ -274,7 +281,8 @@ def eval_lateral_buffer(stack: BranchStack, CS: Any, dt: float, lane_width: floa
                         left_side_collision: bool = False,
                         right_side_collision: bool = False,
                         line_prob: float = 0.95,
-                        soft_edges: bool = False) -> float:
+                        soft_edges: bool = False,
+                        requested_offset: float | None = None) -> float:
   """Call branch's LateralBufferController if present, returning desired lateral shift in meters (+ = left)."""
   obj = stack.lateral_buffer_obj
   if obj is None:
@@ -302,6 +310,8 @@ def eval_lateral_buffer(stack: BranchStack, CS: Any, dt: float, lane_width: floa
         lanes=lanes,
         dt=float(dt),
       )
+      if requested_offset is not None:
+        kwargs["requested_offset"] = requested_offset
       try:
         res = obj.update(
           **kwargs,
