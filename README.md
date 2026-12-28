@@ -14,6 +14,9 @@ Private fork of [commaai/openpilot](https://github.com/commaai/openpilot) `maste
 6. FSD-parity overlays — see `FSD_PARITY.md`. Master param `HelioraFSD` follows the feature docs. Tesla Fleet nav stays default OFF. Tesla panda TX is unchanged.
 7. Laneless / faded-line steering — model path remains the steering source; Heliora lateral features degrade to road edges, Tesla DAS CAN, and adjacent vehicles when paint is missing. See `LANELESS.md`.
 8. Simulator plus fine-tuning of the driving model on an RTX 3090. The car keeps the genuine device driving model.
+9. Red lights — as in [sunnypilot](https://github.com/sunnypilot/sunnypilot), the driving model stops for lights the camera sees, and Tesla's own light data can add braking. `openpilot/selfdrive/heliora/sunnypilot/` holds sunnypilot's stop hold and green light chime. See `docs/RED_LIGHTS.md`.
+
+This project uses software from Haibin Wen and SUNNYPILOT LLC and is licensed under a custom license requiring permission for use.
 
 
 ### UAE localisation (`feature/uae`)
