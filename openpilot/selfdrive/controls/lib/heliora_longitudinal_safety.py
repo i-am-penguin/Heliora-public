@@ -196,6 +196,7 @@ class SafetyDecision:
 
 
 def _track_class_name(track: Any) -> str:
+  """Empty for a class that is no reason to brake by itself, such as debris."""
   raw = getattr(track, "class_", None)
   if raw is None:
     raw = getattr(track, "class", None)
@@ -208,7 +209,7 @@ def _track_class_name(track: Any) -> str:
     return "cyclist"
   if "animal" in name:
     return "animal"
-  return "vehicle"
+  return "vehicle" if name == "vehicle" else ""
 
 
 def leads_from_object_tracks(object_tracks: Any, min_prob: float = 0.55, path_x: Any = (), path_y: Any = ()) -> list[LeadCandidate]:
@@ -240,7 +241,7 @@ def leads_from_object_tracks(object_tracks: Any, min_prob: float = 0.55, path_x:
       v_lead = float(getattr(tr, "vLead", 0.0))
       kind = _track_class_name(tr)
       occluded = bool(getattr(tr, "occluded", False))
-    if occluded or prob < min_prob or d_rel <= 0.4:
+    if not kind or occluded or prob < min_prob or d_rel <= 0.4:
       continue
     if len(path_x) and len(path_x) == len(path_y):
       y_rel += float(np.interp(d_rel, path_x, path_y))

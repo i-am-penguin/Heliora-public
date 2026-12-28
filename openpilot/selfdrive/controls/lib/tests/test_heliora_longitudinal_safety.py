@@ -226,3 +226,6 @@ class TestOnTheCar(unittest.TestCase):
   def test_an_ordinary_lead_does_not_hide_a_person(self):
     person = [track("pedestrian", 40.0, 0.0)]
     self.assertLess(self.run_overlay(14.0, one=lead(9.0, 11.0), tracks=person)[-1], -2.0)
+
+  def test_only_known_road_users_are_leads(self):
+    self.assertEqual(self.run_overlay(20.0, tracks=[track("debris", 25.0, 0.0)]), [0.0] * 20)
