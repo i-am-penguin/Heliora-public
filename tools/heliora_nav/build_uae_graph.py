@@ -29,6 +29,7 @@ MOTORABLE = {
 }
 # Residential / unclassified are added only inside the dense city boxes below
 # so the comma four graph stays compact while still routing real city turns.
+ROUNDABOUT = ("roundabout", "circular")
 CITY_LOCAL = {"unclassified", "residential", "living_street"}
 AL_AIN_BOX = (24.00, 55.45, 24.45, 55.95)
 CITY_BOXES = (
@@ -218,6 +219,8 @@ def build(pbf: Path, border_file: Path) -> dict:
 
   edges = []
   way_kept: dict[int, list[int]] = {}
+  # Roundabouts need the direction of the roads into and out of them
+  circles = {nid for _wid, pts, tags in h.ways if tags.get("junction") in ROUNDABOUT for nid, _lat, _lon in pts}
   for wid, pts, tags in h.ways:
     at = [i for i, p in enumerate(pts) if p[0] in keep]  # by position, since a roundabout has its first node twice
     kept = [pts[i][0] for i in at]
@@ -245,7 +248,9 @@ def build(pbf: Path, border_file: Path) -> dict:
         "maneuver_modifier": mmod,
         "bearing": round(brg, 1),
       }
-      if any(_in_box(AL_AIN_BOX, lat, lon) for _i, lat, lon in (pts[ia], pts[ib])):
+      if tags.get("junction") in ROUNDABOUT:
+        base["roundabout"] = True
+      if a in circles or b in circles or any(_in_box(AL_AIN_BOX, lat, lon) for _i, lat, lon in (pts[ia], pts[ib])):
         shape = [(round(lat, 6), round(lon, 6)) for lat, lon in _simplify([(lat, lon) for _i, lat, lon in pts[ia:ib + 1]])]
         if shape:
           base["shape"] = shape if ow >= 0 else shape[::-1]
