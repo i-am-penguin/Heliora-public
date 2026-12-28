@@ -150,6 +150,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraLateralBuffer", {PERSISTENT, BOOL, "0"}},
     // Heliora extreme-mount robustness (extended calibration envelope, roll, wide fallback)
     {"HelioraMountRobust", {PERSISTENT, BOOL, "1"}},
+    {"HelioraOnroadBlockers", {CLEAR_ON_MANAGER_START, STRING, ""}},  // why the device is offroad, comma separated
     {"HelioraLongitudinalSafety", {PERSISTENT, BOOL, "0"}},
     {"HelioraObjectDetector", {PERSISTENT, BOOL, "0"}},
 
