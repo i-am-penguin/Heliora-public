@@ -1,11 +1,9 @@
-"""YOLOX-Nano ONNX decode for pedestrians, cyclists, vehicles, and animals.
+"""YOLOX-Nano for pedestrians, cyclists, vehicles, animals, and debris.
 
 License: Apache-2.0 (Megvii YOLOX). Not AGPL.
 """
 from __future__ import annotations
 
-import hashlib
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,13 +11,17 @@ from typing import Any
 import numpy as np
 
 INPUT_SIZE = 416
+VIEW_W, VIEW_H = 640, 256
 COCO_PERSON = 0
 COCO_BICYCLE = 1
 COCO_CAR = 2
 COCO_MOTORCYCLE = 3
 COCO_BUS = 5
 COCO_TRUCK = 7
-COCO_ANIMALS = range(16, 24)  # dog to giraffe. There is no camel, but it takes most of them for a horse, a sheep or a dog
+COCO_ANIMALS = range(16, 24)  # dog to giraffe
+# Added to the 80 COCO classes by tools/heliora_object_det
+CAMEL = 80
+DEBRIS = 81
 KEEP_CLASSES = {
   COCO_PERSON: "pedestrian",
   COCO_BICYCLE: "cyclist",
@@ -27,27 +29,11 @@ KEEP_CLASSES = {
   COCO_MOTORCYCLE: "cyclist",
   COCO_BUS: "vehicle",
   COCO_TRUCK: "vehicle",
+  CAMEL: "animal",
+  DEBRIS: "debris",
 } | dict.fromkeys(COCO_ANIMALS, "animal")
-DEFAULT_MODEL = Path(__file__).resolve().parents[3] / "modeld" / "models" / "heliora_yolox_nano.onnx"
-MODEL_URL = "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx"
-MODEL_SHA256 = "c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d"
-
-
-def ensure_model(path: Path = DEFAULT_MODEL) -> Path:
-  """Download the Apache-2.0 YOLOX-Nano weights if they are not already present."""
-  if path.exists() and path.stat().st_size > 1000:
-    return path
-  path.parent.mkdir(parents=True, exist_ok=True)
-  tmp = path.with_suffix(".onnx.part")
-  with urllib.request.urlopen(MODEL_URL, timeout=30) as response, tmp.open("wb") as out:
-    while chunk := response.read(1024 * 1024):
-      out.write(chunk)
-  digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
-  if digest != MODEL_SHA256:
-    tmp.unlink(missing_ok=True)
-    raise RuntimeError(f"YOLOX-Nano SHA-256 mismatch: {digest}")
-  tmp.replace(path)
-  return path
+DEFAULT_MODEL = Path(__file__).resolve().parents[3] / "heliora" / "models" / "heliora_objects.onnx"
+COMPILED_MODEL = Path(__file__).resolve().parents[3] / "modeld" / "models" / "heliora_objects_tinygrad.safetensors"
 
 
 @dataclass
@@ -55,6 +41,7 @@ class Detection:
   cls: str
   prob: float
   box: tuple[float, float, float, float]  # xyxy in original image pixels
+  coco_class: int = -1  # what the model called it
 
 
 def letterbox(image: np.ndarray, size: int = INPUT_SIZE) -> tuple[np.ndarray, float, tuple[int, int]]:
@@ -93,36 +80,54 @@ def _nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float = 0.45) -> list[i
   return keep
 
 
+class TinygradSession:
+  """The model compiled like the driving model, with the one onnxruntime call that is used here. The comma has no onnxruntime."""
+
+  def __init__(self, name: str):
+    from tinygrad.tensor import Tensor
+    from openpilot.selfdrive.modeld.helpers import load_model
+    artifact = load_model(name)
+    self._run = artifact["run"]
+    ((self._input, (shape, dtype, device)),) = artifact["input_specs"].items()
+    self._host = np.zeros(shape, dtype=dtype)
+    self._host_buffer = Tensor(self._host, device="NPY")._buffer()
+    self._tensor = Tensor(self._host, device=device).contiguous().realize()
+    self._outputs = {k: Tensor(np.zeros(s, dtype=t), device=d).contiguous().realize() for k, (s, t, d) in artifact["output_specs"].items()}
+
+  def run(self, _names, inputs: dict[str, np.ndarray]) -> list[np.ndarray]:
+    self._host[:] = next(iter(inputs.values()))
+    self._tensor._buffer().copy_from(self._host_buffer)
+    self._run(output_buffers=self._outputs, **{self._input: self._tensor})
+    return [out.numpy() for out in self._outputs.values()]
+
+
 class YoloxNano:
+  input_h = input_w = INPUT_SIZE
+
   def __init__(self, model_path: str | Path | None = None, score_thr: float = 0.35):
     self.model_path = Path(model_path) if model_path else DEFAULT_MODEL
     self.score_thr = float(score_thr)
-    self.session = None
+    self.session: Any = None
     self.input_name = "images"
     self.available = False
     self.fallback_reason = ""
     self._load()
 
   def _load(self) -> None:
-    if not self.model_path.exists():
-      try:
-        ensure_model(self.model_path)
-      except Exception as exc:
-        self.fallback_reason = f"missing model {self.model_path}: {exc}"
+    try:
+      if self.model_path == DEFAULT_MODEL and COMPILED_MODEL.exists():
+        self.session = TinygradSession(DEFAULT_MODEL.stem)
+      elif self.model_path.exists():
+        import importlib
+        ort = importlib.import_module("onnxruntime")
+        self.session = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
+        self.input_name = self.session.get_inputs()[0].name
+      else:
+        self.fallback_reason = f"missing model {self.model_path.name}"
         return
-    try:
-      import importlib
-      ort = importlib.import_module("onnxruntime")
-    except Exception as exc:
-      self.fallback_reason = f"onnxruntime unavailable: {exc}"
-      return
-    try:
-      self.session = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
-      self.input_name = self.session.get_inputs()[0].name
       self.available = True
-      self.fallback_reason = ""
     except Exception as exc:
-      self.fallback_reason = f"failed to load YOLOX-Nano: {exc}"
+      self.fallback_reason = f"object detector failed to load: {exc}"
 
   def infer(self, image_bgr: np.ndarray) -> list[Detection]:
     if not self.available or self.session is None:
@@ -148,8 +153,7 @@ class YoloxNano:
       grids = []
       strides = []
       for stride in (8, 16, 32):
-        n = INPUT_SIZE // stride
-        ys, xs = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+        ys, xs = np.meshgrid(np.arange(self.input_h // stride), np.arange(self.input_w // stride), indexing="ij")
         grid = np.stack((xs, ys), axis=-1).reshape(-1, 2)
         grids.append(grid)
         strides.append(np.full((grid.shape[0], 1), float(stride)))
@@ -159,16 +163,22 @@ class YoloxNano:
         pred[:, :2] = (pred[:, :2] + grid) * stride
         pred[:, 2:4] = np.exp(np.clip(pred[:, 2:4], -8.0, 8.0)) * stride
     # YOLOX ONNX export: [cx, cy, w, h, obj, cls...]
-    boxes_cxcywh = pred[:, :4]
-    obj = pred[:, 4]
-    cls_scores = pred[:, 5:]
-    cls_ids = np.argmax(cls_scores, axis=1)
-    cls_prob = cls_scores[np.arange(len(cls_scores)), cls_ids]
-    scores = obj * cls_prob
+    pred = pred[pred[:, 4] >= self.score_thr]
+    boxes_cxcywh, cls_scores = pred[:, :4], pred[:, 5:]
+    groups = {n: [c for c, m in KEEP_CLASSES.items() if m == n and c < cls_scores.shape[1]] for n in dict.fromkeys(KEEP_CLASSES.values())}
+    groups = {n: ids for n, ids in groups.items() if ids}
+    # A camel that is half a horse and half a cow is an animal for sure, so the classes of one kind count together.
+    kinds = np.stack([1.0 - np.prod(1.0 - cls_scores[:, ids], axis=1) for ids in groups.values()], axis=1)
+    best = np.argmax(kinds, axis=1)
+    sure = kinds[np.arange(len(kinds)), best]
+    scores = pred[:, 4] * sure
+    names = np.array(list(groups))[best]
+    cls_ids = np.array([ids[int(np.argmax(c[ids]))] for c, ids in zip(cls_scores, (groups[n] for n in names), strict=True)], dtype=int)
+    others = [c for c in range(cls_scores.shape[1]) if c not in KEEP_CLASSES]
     keep_mask = scores >= self.score_thr
-    boxes_cxcywh = boxes_cxcywh[keep_mask]
-    scores = scores[keep_mask]
-    cls_ids = cls_ids[keep_mask]
+    if others:
+      keep_mask &= sure >= cls_scores[:, others].max(axis=1)
+    boxes_cxcywh, scores, cls_ids, names = (v[keep_mask] for v in (boxes_cxcywh, scores, cls_ids, names))
     if len(scores) == 0:
       return []
     xyxy = np.zeros_like(boxes_cxcywh)
@@ -183,24 +193,47 @@ class YoloxNano:
     xyxy[:, [1, 3]] = np.clip(xyxy[:, [1, 3]], 0, image_h - 1)
 
     detections: list[Detection] = []
-    for cls_id in np.unique(cls_ids):
-      name = KEEP_CLASSES.get(int(cls_id))
-      if name is None:
-        continue
-      idx = np.where(cls_ids == cls_id)[0]
+    for name in sorted(set(names)):  # together, so that one van is not both a car and a truck
+      idx = np.where(names == name)[0]
       for j in _nms(xyxy[idx], scores[idx]):
         k = int(idx[j])
         detections.append(Detection(
-          cls=name,
+          cls=str(name),
           prob=float(scores[k]),
           box=(float(xyxy[k, 0]), float(xyxy[k, 1]), float(xyxy[k, 2]), float(xyxy[k, 3])),
+          coco_class=int(cls_ids[k]),
         ))
     detections.sort(key=lambda d: d.prob, reverse=True)
     return detections[:32]
 
 
+# The planner acts on tracks from PLANNER_PROB on. The scores of the model are not equally honest for every class: at these ones it was
+# about as rarely wrong in recorded drives, so they are published as PLANNER_PROB. See tools/heliora_object_det/README.md.
+PLANNER_PROB = 0.55
+SURE_SCORE = {"pedestrian": 0.40, "cyclist": 0.30, "vehicle": 0.55, "animal": 0.25, "debris": 0.55}
+
+
+class ObjectNet(YoloxNano):
+  """Takes the views from views.py as they are."""
+  input_h, input_w = VIEW_H, VIEW_W
+
+  def __init__(self, model_path: str | Path | None = None, score_thr: float = 0.2):
+    super().__init__(model_path, score_thr)
+
+  def infer(self, image_bgr: np.ndarray) -> list[Detection]:
+    if not self.available:
+      return []
+    blob = image_bgr.astype(np.float32).transpose(2, 0, 1)[None]
+    out = self.session.run(None, {self.input_name: blob})[0]
+    # Exported as 1 x channels x boxes, see export() in tools/heliora_object_det/train_objects.py
+    found = self.decode(out.transpose(0, 2, 1), 1.0, 0, 0, self.input_w, self.input_h)
+    for det in found:
+      det.prob = float(np.interp(det.prob, (0.0, SURE_SCORE[det.cls], 1.0), (0.0, PLANNER_PROB, 1.0)))
+    return found
+
+
 def detector_status(model: YoloxNano | None = None) -> dict[str, Any]:
-  model = model or YoloxNano()
+  model = model or ObjectNet()
   return {
     "available": model.available,
     "fallback_reason": model.fallback_reason,

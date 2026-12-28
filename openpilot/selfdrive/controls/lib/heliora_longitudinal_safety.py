@@ -187,6 +187,8 @@ def _track_class_name(track: Any) -> str:
   if raw is None and isinstance(track, dict):
     raw = track.get("class", track.get("cls", "vehicle"))
   name = str(raw).split(".")[-1].lower()
+  if name == "debris":
+    return name
   if "ped" in name:
     return "pedestrian"
   if "cycl" in name or "bike" in name:
@@ -223,6 +225,8 @@ def leads_from_object_tracks(object_tracks: Any, min_prob: float = 0.55) -> list
       v_lead = float(getattr(tr, "vLead", 0.0))
       kind = _track_class_name(tr)
       occluded = bool(getattr(tr, "occluded", False))
+    if kind == "debris":  # reported only: too many of them are a mark on the road or a post
+      continue
     if occluded or prob < min_prob or d_rel <= 0.4:
       continue
     # Crossing / near-path objects only. Adjacent-lane vehicles stay with leadTwo.
