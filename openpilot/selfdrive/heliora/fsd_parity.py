@@ -70,6 +70,7 @@ WEATHER_FOG_CAP_KPH = 60.0
 WEATHER_NIGHT_FACTOR = 0.92
 SCHOOL_BUS_CAP_KPH = 30.0
 EMERGENCY_SLOW_KPH = 40.0
+CAP_BRAKE = 2.0  # for a speed limit, an exit or a turn
 MRM_DECEL = -1.2
 CONE_SLOW_KPH = 50.0
 POTHOLE_SLOW_KPH = 40.0
@@ -399,6 +400,14 @@ class FSDPlanner:
     out.follow_s = follow_s
     out.accel_max = profile_accel_max(self.profile) if self.enable_speed_profile else TESLA_ACCEL_MAX
 
+    # Limits and turns are known in advance, so slowing for them stays gentle. A hazard may need more.
+    hazard = bool(
+      inp.fog or inp.sand or inp.wipers_active or inp.school_bus or inp.cone_in_path or inp.debris_in_path or inp.pothole
+      or inp.emergency_vehicle or inp.hazards_ahead or inp.double_parked or inp.oncoming_narrow or inp.roundabout_left_occupied
+      or inp.das_fcw
+    )
+    cap_accel_min = TESLA_ACCEL_MIN if hazard else -CAP_BRAKE
+
     weather_cap = 0.0
     if self.enable_weather:
       weather_cap = weather_speed_cap_kph(
@@ -409,7 +418,7 @@ class FSDPlanner:
     if auto_max > 0.0:
       out.v_cap_ms = min(out.v_cap_ms, auto_max * KPH_TO_MS)
       if v > auto_max * KPH_TO_MS + 0.4:
-        a_auto = clip_accel((auto_max * KPH_TO_MS - v) * 0.4, TESLA_ACCEL_MIN, 0.0)
+        a_auto = clip_accel((auto_max * KPH_TO_MS - v) * 0.4, cap_accel_min, 0.0)
         if inp.map_v_cap_kph > 0.0 and not (inp.model_should_stop or inp.lead_present or inp.das_fcw):
           a_auto = max(a_auto, -0.8)
         a_candidates.append((a_auto, "auto_max_speed"))
@@ -799,7 +808,7 @@ class FSDPlanner:
 
     # Speed cap tracking. Map-only caps stay comfort-bounded; vision/DAS may still brake harder.
     if math.isfinite(out.v_cap_ms) and v > out.v_cap_ms + 0.3:
-      a_cap = clip_accel((out.v_cap_ms - v) * 0.5, TESLA_ACCEL_MIN, 0.0)
+      a_cap = clip_accel((out.v_cap_ms - v) * 0.5, cap_accel_min, 0.0)
       vision_or_das = bool(
         inp.model_should_stop or inp.lead_present or inp.das_fcw or inp.pedestrian_in_path
         or inp.traffic_light in (TL_RED, TL_YELLOW) or inp.stop_sign or inp.give_way
@@ -818,7 +827,7 @@ class FSDPlanner:
       a_candidates.append((0.0, "not_in_drive"))
 
     if a_candidates:
-      a_min, _reason = min(a_candidates, key=lambda c: c[0])
+      a_min, reason = min(a_candidates, key=lambda c: c[0])
       out.a_target = clip_accel(a_min)
       out.reasons = [r for _, r in a_candidates]
       # Creep can raise accel slightly while still holding a stop intent farther out
@@ -837,7 +846,7 @@ class FSDPlanner:
         "unprotected_yield", "traffic_creep", "yield", "roundabout",
       ))
       emergency = bool(inp.das_fcw or inp.pedestrian_in_path or "vru_stop" in out.reasons)
-      if trafficish or emergency:
+      if trafficish or emergency or (reason in ("speed_cap", "auto_max_speed") and not hazard):
         # Closing the last meters of a stop needs a firmer ramp than the cruise jerk.
         closing = v < 3.0 and out.a_target < -0.4
         jerk = EMERGENCY_JERK if emergency or closing else (RELEASE_JERK if out.a_target > self._a_prev else COMFORT_JERK)
