@@ -172,9 +172,14 @@ class UAEOfflineRouter:
         continue
       ranked.append((haversine_m(lat, lon, n.lat, n.lon), n))
     ranked.sort(key=lambda x: x[0])
-    # Prefer junctions, then nearer stubs
-    ranked.sort(key=lambda x: (0 if len(self.adj.get(x[1].id, [])) >= 3 else 1, x[0]))
-    return [n for _d, n in ranked[:k]]
+    if not ranked:
+      return []
+    # Prefer a nearby junction, but never pull in a distant city just because
+    # the fallback graph is small. A far candidate makes start and goal sets overlap.
+    nearest_d = ranked[0][0]
+    local = [item for item in ranked if item[0] <= nearest_d + 8000.0]
+    local.sort(key=lambda x: (0 if len(self.adj.get(x[1].id, [])) >= 3 else 1, x[0]))
+    return [n for _d, n in local[:k]]
 
   def nearest(self, lat: float, lon: float) -> NavNode | None:
     best = None
@@ -222,19 +227,23 @@ class UAEOfflineRouter:
     if start.id == goal.id:
       step = RouteStep(start.id, start.lat, start.lon, 0.0, 0.0, "arrive", "straight", "Arrive", start.name)
       return RoutePlan(steps=[step], geometry=[(start.lon, start.lat)])
+    start_ids = {s.id for s in starts}
 
     dist: dict[str, float] = {}
     prev: dict[str, tuple[str, NavEdge]] = {}
     pq: list[tuple[float, str]] = []
-    for s in starts:
-      dist[s.id] = 0.0
-      heapq.heappush(pq, (0.0, s.id))
+    # Seed only the nearest start. Seeding every candidate marks nearby goal
+    # nodes as already reached when the compact graph's candidate sets overlap.
+    dist[start.id] = 0.0
+    heapq.heappush(pq, (0.0, start.id))
     reached_goal = None
     while pq:
       d, u = heapq.heappop(pq)
       if d > dist.get(u, float("inf")):
         continue
-      if u in goal_ids:
+      # A start node can also appear in the goal candidate list on a compact
+      # graph. Arriving there with zero travel is not the destination.
+      if u in goal_ids and (d > 1.0 or u != start.id):
         reached_goal = u
         goal = self.nodes[u]
         break
@@ -255,8 +264,7 @@ class UAEOfflineRouter:
     chain: list[tuple[str, NavEdge | None]] = []
     cur = goal.id
     chain.append((cur, None))
-    start_ids = {s.id for s in starts}
-    while cur not in start_ids:
+    while cur != start.id:
       p, edge = prev[cur]
       chain.append((p, edge))
       cur = p
@@ -360,7 +368,8 @@ def load_graph(path: str | Path | None = None) -> dict[str, Any]:
     try:
       with gzip.open(DEFAULT_GRAPH_GZ_PATH, "rt", encoding="utf-8") as f:
         return json.load(f)
-    except OSError:
+    except (OSError, EOFError, json.JSONDecodeError):
+      # A Git LFS pointer is not a gzip graph. Fall back to the JSON graph.
       pass
   if DEFAULT_GRAPH_PATH.exists():
     with DEFAULT_GRAPH_PATH.open("r", encoding="utf-8") as f:

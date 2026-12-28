@@ -416,7 +416,8 @@ def run_fleet_nav_checks() -> list[dict]:
   now = 1_000_000.0
   router = UAEOfflineRouter()
   plan = router.route(25.1972, 55.2744, 25.1860, 55.2630)
-  pts = [(lat, lon) for lon, lat in plan.geometry]
+  # map_match_route expects RouteLine geometry as lon, lat.
+  pts = list(plan.geometry)
   rows = []
   provider = TeslaFleetNavProvider(router=router, fixture={
     "active": True, "dest_lat": 25.1860, "dest_lon": 55.2630, "geometry": pts, "route_line": "sim",

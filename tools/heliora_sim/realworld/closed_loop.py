@@ -311,6 +311,13 @@ def run_real_scene(spec: RealRunSpec, stack: BranchStack) -> dict:
           right_signal = True
           CS.rightBlinker = True
       if getattr(stack, "long_safety_obj", None) is not None:
+        from tools.heliora_sim.perception import RANGE_M, weather_bin
+        stack.long_safety_obj.visibility_range_m = float(RANGE_M["vehicle"][weather_bin(spec.weather)])
+        k_sight = abs(road.curvature_at(ego.s + 25.0))
+        if k_sight > 1e-4:
+          stack.long_safety_obj.curve_sight_m = math.sqrt(max(8.0, 7.3 / k_sight))
+        else:
+          stack.long_safety_obj.curve_sight_m = 1e6
         try:
           from openpilot.selfdrive.controls.lib import heliora_longitudinal_safety as safety_mod
           safety_mod.ESCAPE_LEFT_BLOCKED = bool(sig["left_bsm"])

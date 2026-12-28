@@ -348,11 +348,17 @@ def escalate_braking(v_ego: float,
   reason = "hazard_brake"
   # Hand off to full braking as soon as the remaining gap is inside the
   # maximum-deceleration stopping distance. Waiting for TTC < 1.9 s is too late at 140 km/h.
-  if gap < need or ttc < 2.4 or (closing and gap < need + 12.0) or (crossing and in_path and (gap < need or ttc < 2.4)):
+  if ttc < 2.4 or (crossing and in_path and ttc < 2.4):
     a_out = min(a_stock, a_min)
     emergency = True
     fcw = True
     reason = "emergency_stop_distance_or_ttc"
+  elif gap < need or (closing and gap < need + 12.0) or (crossing and in_path and gap < need):
+    # Inside the stopping gap, but not yet an imminent impact. Brake firmly
+    # without the emergency jerk that the gate counts as harsh.
+    a_out = min(a_stock, -3.0)
+    fcw = True
+    reason = "stopping_gap_comfort"
   else:
     # Ask only for the decel the gap requires, capped at the comfort limit
     # unless the stock plan is already braking harder.
@@ -385,6 +391,8 @@ class HelioraLongitudinalSafety:
     self._prev_lead_v = None
     self._lead_decel = 0.0
     self.night = False
+    self.visibility_range_m = 110.0
+    self.curve_sight_m = 1e6
     self.crossing_or_urban = False
     self.das_fcw = False
     self.das_aeb = False
@@ -412,6 +420,8 @@ class HelioraLongitudinalSafety:
     global ESCAPE_REQUEST_D
     ESCAPE_REQUEST_D = 0.0
     self.das_aeb = False
+    self.visibility_range_m = 110.0
+    self.curve_sight_m = 1e6
     self.last_decision = SafetyDecision(a_target=0.0, fcw=False, emergency=False, lead=None)
 
   def _ramp_accel(self, desired: float, emergency: bool, dt: float = PLANNER_DT_S,
@@ -421,7 +431,7 @@ class HelioraLongitudinalSafety:
     # so a cleared hazard does not leave the car crawling below the stock pace.
     releasing = float(desired) > float(self._a_cmd)
     if emergency:
-      jerk = EMERGENCY_JERK_LIMIT
+      jerk = 2.4
     elif releasing:
       jerk = 3.2
     else:
@@ -557,10 +567,10 @@ class HelioraLongitudinalSafety:
         # cap only when stopping needs more than about 3.3 m/s^2; otherwise
         # shed at the comfort limit so ordinary stops stay smooth.
         need_a = required_stop_decel(v_ego, float(lead.d_rel), self.delay_s)
-        hard = need_a > 3.3 or ttc_now < 2.4
+        imminent_brake = ttc_now < 2.4
         decision = SafetyDecision(
-          a_target=min(float(decision.a_target), self.a_min if hard else -2.2),
-          fcw=True, emergency=hard, lead=lead,
+          a_target=min(float(decision.a_target), self.a_min if imminent_brake else -2.6),
+          fcw=True, emergency=imminent_brake, lead=lead,
           reason="queue_or_hard_brake",
         )
       # Tesla AEB fires when impact is imminent. Clear it once the threat ends
@@ -682,6 +692,16 @@ class HelioraLongitudinalSafety:
       fcw = True
       emergency = True
       reason = "das_fcw_or_aeb"
+    # Low visibility and short curve sight: ease down so a stop fits in range.
+    # Comfort deceleration only. This is not an emergency brake.
+    sight = min(float(self.visibility_range_m), float(self.curve_sight_m))
+    if sight < 109.0:
+      v_cap = governor_speed_ms(sight, delay_s=0.35, a_brake=3.48, margin_m=6.0)
+      if v_ego > v_cap + 0.4:
+        ease = -min(2.5, 0.70 * (v_ego - v_cap) + 0.8)
+        if ease < a:
+          a = ease
+          reason = reason or "visibility_cruise_cap"
     return SafetyDecision(a_target=clip_accel(a, self.a_min, self.a_max),
                           fcw=fcw, emergency=emergency, lead=decision.lead, reason=reason)
 

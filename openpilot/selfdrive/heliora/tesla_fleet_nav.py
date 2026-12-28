@@ -218,15 +218,18 @@ def map_match_route(router: UAEOfflineRouter, points: list[tuple[float, float]])
     sampled.append(points[-1])
 
   node_ids: list[str] = []
-  for lat, lon in sampled:
+  for lon, lat in sampled:
     node = router.nearest(lat, lon)
     if node is None:
       continue
     if not node_ids or node_ids[-1] != node.id:
       node_ids.append(node.id)
   if len(node_ids) < 2:
-    geom = [(lon, lat) for lat, lon in points]
-    return geom, _maneuvers_from_geometry(points)
+    geom = [(lon, lat) for lon, lat in points]
+    mans = _maneuvers_from_geometry([(lat, lon) for lon, lat in points])
+    if not mans and len(points) >= 2:
+      mans = [Maneuver(0.0, "continue", "straight", "Continue on Tesla route")]
+    return geom, mans
 
   geometry: list[tuple[float, float]] = []
   maneuvers: list[Maneuver] = []
@@ -245,6 +248,10 @@ def map_match_route(router: UAEOfflineRouter, points: list[tuple[float, float]])
       geometry.append((nb.lon, nb.lat))
   if not maneuvers:
     maneuvers = _maneuvers_from_geometry(points)
+  if not maneuvers and len(node_ids) >= 2:
+    # A straight RouteLine is still the primary route. Without a maneuver,
+    # fusion falls through to the offline map.
+    maneuvers = [Maneuver(0.0, "continue", "straight", "Continue on Tesla route")]
   return geometry, maneuvers[:8]
 
 
