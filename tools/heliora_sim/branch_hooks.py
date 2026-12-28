@@ -42,6 +42,7 @@ class BranchStack:
   long_safety_obj: Any = None
   long_safety_supported: bool = False
   perception_mode: str = "realistic"
+  lane_memory_cls: Any = None
 
 
 def _probe_lateral_offset() -> tuple[Any, Any, Any, bool, list[str]]:
@@ -233,6 +234,11 @@ def load_branch_stack() -> BranchStack:
   else:
     curve_speed = CurveSpeed(0.05)
 
+  try:
+    lane_memory_cls = importlib.import_module("openpilot.selfdrive.controls.lib.lane_memory").LaneMemory
+  except ImportError:
+    lane_memory_cls = None
+
   return BranchStack(
     CP=CP,
     CI=CI,
@@ -263,6 +269,7 @@ def load_branch_stack() -> BranchStack:
     long_safety_obj=long_safety_obj,
     long_safety_supported=long_safety_supported,
     perception_mode="realistic",
+    lane_memory_cls=lane_memory_cls,
   )
 
 
