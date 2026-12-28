@@ -67,6 +67,7 @@ WEATHER_NIGHT_FACTOR = 0.92
 SCHOOL_BUS_CAP_KPH = 30.0
 EMERGENCY_SLOW_KPH = 40.0
 MRM_DECEL = -1.2
+MRM_RELEASE_S = 2.0  # attentive for this long ends the slowdown
 CONE_SLOW_KPH = 50.0
 POTHOLE_SLOW_KPH = 40.0
 
@@ -334,6 +335,7 @@ class FSDPlanner:
   _held_stop: bool = False
   _green_chime_armed: bool = False
   _mrm_latched: bool = False
+  _attentive_s: float = 0.0
   _prev_proposal: str = "none"
   _a_prev: float = 0.0
   _held_light: int = TL_NONE
@@ -354,6 +356,11 @@ class FSDPlanner:
     self._held_stop_m = float("inf")
     self._stop_dwell_s = 0.0
     self._stop_sign_done = False
+
+  def on_disengage(self) -> None:
+    """The driver has taken over. A stop that was under way must not come back when they engage again."""
+    self._mrm_latched = False
+    self._a_prev = 0.0
 
   def update(self, inp: FSDInputs) -> FSDOutputs:
     out = FSDOutputs()
@@ -711,6 +718,11 @@ class FSDPlanner:
     # --- MRM: driver unresponsive. Stock DM already sets forceDecel; reinforce slow-to-stop. ---
     if self.enable_mrm and inp.dm_no_response:
       self._mrm_latched = True
+      self._attentive_s = 0.0
+    elif self._mrm_latched:
+      self._attentive_s += PLANNER_DT_S
+      if self._attentive_s >= MRM_RELEASE_S:
+        self._mrm_latched = False
     if self._mrm_latched:
       if inp.brake_pressed or inp.gas_pressed:
         self._mrm_latched = False

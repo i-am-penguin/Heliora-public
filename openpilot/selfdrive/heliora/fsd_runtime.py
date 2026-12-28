@@ -60,6 +60,7 @@ class FSDRuntime:
   def __init__(self, params=None):
     self.params = params
     self.planner = FSDPlanner()
+    self._engaged = False
     self.router = UAEOfflineRouter()
     self.map_index = UAEMapIndex.load()
     self._route = None
@@ -401,11 +402,22 @@ class FSDRuntime:
     finally:
       self._fusion_busy = False
 
+  @staticmethod
+  def _is_engaged(sm) -> bool:
+    try:
+      return bool(sm["selfdriveState"].enabled)
+    except (KeyError, AttributeError):
+      return False
+
   def update(self, sm) -> FSDOutputs:
     self.refresh_params()
     if not self.enabled:
       self.last_outputs = FSDOutputs()
       return self.last_outputs
+    engaged = self._is_engaged(sm)
+    if self._engaged and not engaged:
+      self.planner.on_disengage()
+    self._engaged = engaged
     self.last_outputs = self.planner.update(self.build_inputs(sm))
     if self.params is not None:
       try:
