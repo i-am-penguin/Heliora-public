@@ -234,11 +234,15 @@ class FSDInputs:
   sand: bool = False
   night: bool = False
   school_zone: bool = False
+  school_zone_kph: float = 30.0
   school_bus: bool = False
   give_way: bool = False
   stop_sign: bool = False
   roundabout: bool = False
   roundabout_left_occupied: bool = False
+  roundabout_a_max: float = float("inf")  # from RoundaboutMonitor
+  roundabout_should_stop: bool = False
+  roundabout_advisory: str = ""
   pedestrian_in_path: bool = False
   cyclist_in_path: bool = False
   animal_in_path: bool = False
@@ -504,6 +508,12 @@ class FSDPlanner:
           out.v_cap_ms = min(out.v_cap_ms, 25.0 * KPH_TO_MS)
           out.advisory = "Roundabout: yield to traffic from the left"
 
+      if math.isfinite(inp.roundabout_a_max):
+        a_candidates.append((clip_accel(inp.roundabout_a_max), "roundabout"))
+      if inp.roundabout_advisory:
+        out.should_stop = out.should_stop or inp.roundabout_should_stop
+        out.advisory = inp.roundabout_advisory
+
     # --- VRU / animals ---
     if self.enable_vru and (inp.pedestrian_in_path or inp.cyclist_in_path or inp.animal_in_path):
       dist = inp.lead_d_rel if inp.lead_present else 20.0
@@ -524,8 +534,9 @@ class FSDPlanner:
     # --- School zone / bus ---
     if self.enable_school:
       if inp.school_zone:
-        out.v_cap_ms = min(out.v_cap_ms, 30.0 * KPH_TO_MS)
-        out.advisory = out.advisory or "School zone"
+        out.v_cap_ms = min(out.v_cap_ms, inp.school_zone_kph * KPH_TO_MS)
+        map_only = True  # the zone edge is a circle on a map, so slow gently
+        out.advisory = out.advisory or f"School zone {inp.school_zone_kph:.0f} km/h"
       if inp.school_bus:
         out.v_cap_ms = min(out.v_cap_ms, SCHOOL_BUS_CAP_KPH * KPH_TO_MS)
         a_candidates.append((stopping_accel(v, inp.lead_d_rel if inp.lead_present else 25.0, stop_gap_m=12.0), "school_bus"))

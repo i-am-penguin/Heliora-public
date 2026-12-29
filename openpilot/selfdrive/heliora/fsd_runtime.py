@@ -1,6 +1,7 @@
 """Runtime glue: Params + SubMaster -> FSDPlanner. Safe to import from plannerd/modeld."""
 from __future__ import annotations
 
+import datetime as dt
 import math
 import threading
 import time
@@ -27,6 +28,8 @@ from openpilot.selfdrive.heliora.mapfusion.providers import (
 )
 from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
 from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
+from openpilot.selfdrive.heliora.uae_roundabout import RoundaboutMonitor, actors_from_tracks
+from openpilot.selfdrive.heliora.uae_rules import UAE_TZ, active_school_limit_kph, resolve_emirate
 
 
 def _pbool(params, key: str, default: bool = False) -> bool:
@@ -56,12 +59,21 @@ def _pfloat(params, key: str, default: float = 0.0) -> float:
     return default
 
 
+def _pstr(params, key: str) -> str:
+  try:
+    v = params.get(key, return_default=True)
+    return v.decode() if isinstance(v, (bytes, bytearray)) else str(v or "")
+  except Exception:
+    return ""
+
+
 class FSDRuntime:
   def __init__(self, params=None):
     self.params = params
     self.planner = FSDPlanner()
     self.router = UAEOfflineRouter()
     self.map_index = UAEMapIndex.load()
+    self.roundabout = RoundaboutMonitor()
     self._route = None
     self._dest = None
     self.last_outputs = FSDOutputs()
@@ -184,7 +196,9 @@ class FSDRuntime:
       vision_give = _pbool(p, "HelioraVisionGiveWay", False) if vision_on else False
       inp.wipers_active = _pbool(p, "HelioraWipersActive", False)
       inp.posted_limit_kph = float(_pint(p, "HelioraUAEFusedLimitKph", 0) or _pint(p, "HelioraUAESpeedLimitKph", 0))
-      inp.school_zone = _pbool(p, "HelioraUAESchoolZoneControl", False) and _pint(p, "HelioraUAEFusedLimitKph", 0) in (0, 30, 40)
+      fused_kph = _pint(p, "HelioraUAEFusedLimitKph", 0)
+      if _pbool(p, "HelioraUAESchoolZoneControl", False) and fused_kph in (30, 40):
+        inp.school_zone, inp.school_zone_kph = True, float(fused_kph)
       sign = ""
       try:
         raw = p.get("HelioraUAEActiveAdvisory", return_default=True)
@@ -233,7 +247,9 @@ class FSDRuntime:
         inp.lead_d_rel = float(lead.dRel)
         inp.lead_v = float(lead.vLead)
         inp.lead_stationary = abs(float(lead.vLead)) < 0.8
-        inp.slower_lead = float(lead.vLead) < inp.v_ego - 2.0
+        # Past a no-overtaking sign a slow lead is simply followed
+        no_overtaking = p is not None and "no_overtaking" in _pstr(p, "HelioraUAESignContext").split(",")
+        inp.slower_lead = float(lead.vLead) < inp.v_ego - 2.0 and not no_overtaking
       lead2 = radar.leadTwo
       inp.lead_two_present = bool(lead2.present)
       if lead2.present:
@@ -297,15 +313,15 @@ class FSDRuntime:
     if gps is not None:
       lat, lon = gps
       ctx = self.map_index.query(lat, lon)
-      inp.roundabout = bool(ctx.near_roundabout)
       inp.toll_gantry = bool(ctx.near_toll_gate)
       inp.no_lane_change_zone = bool(ctx.in_no_lane_change_zone)
       if ctx.in_school_zone:
-        inp.school_zone = True
-      if ctx.near_roundabout:
-        # left-priority occupancy proxy: left BSM or left road-edge vehicle not available;
-        # treat left blinker-side lead as circulating traffic when a lead is close
-        inp.roundabout_left_occupied = bool(inp.left_blindspot or (inp.lead_present and inp.lead_d_rel < 18.0))
+        kph = active_school_limit_kph(resolve_emirate(lat, lon), dt.datetime.now(UAE_TZ), ctx.school_zone_limit_kph, inp.posted_limit_kph, inp.v_ego)
+        if kph > 0.0:
+          inp.school_zone, inp.school_zone_kph = True, kph
+      self._roundabout(sm, inp, ctx.roundabout_distance_m)
+    else:
+      self.roundabout.reset()
 
     desire, dist, mtype = self._nav(sm, lat, lon)
     # Tesla screen nav wins when HelioraTeslaNav is on and a map frame was seen
@@ -391,6 +407,16 @@ class FSDRuntime:
     inp.u_turn = "uturn" in (mtype or "").lower()
     inp.merge = mtype in ("merge", "fork", "on ramp") or "merge" in (mtype or "")
     return inp
+
+  def _roundabout(self, sm, inp: FSDInputs, distance_m: float) -> None:
+    try:
+      actors = actors_from_tracks(sm["helioraObjectTracks"]) if sm.alive["helioraObjectTracks"] else []
+    except Exception:
+      actors = []
+    advice = self.roundabout.update(time.monotonic(), inp.v_ego, distance_m, actors, posted_kph=inp.posted_limit_kph)
+    inp.roundabout_advisory = advice.advisory
+    if self.params is not None and _pbool(self.params, "HelioraUAE") and _pbool(self.params, "HelioraUAERoundaboutYield"):
+      inp.roundabout_a_max, inp.roundabout_should_stop = advice.a_max, advice.should_stop
 
   def _refresh_fusion(self, lat: float, lon: float, dest_ll: tuple[float, float] | None) -> None:
     try:

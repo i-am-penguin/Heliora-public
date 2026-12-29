@@ -38,5 +38,5 @@ All behaviour-changing controls that affect vehicle speed default to **OFF** (`0
 | `HelioraUAESpeedLimitControl` | `0` | **Opt-in**: cap cruise target at fused speed limit + offset |
 | `HelioraUAEFogSpeedControl` | `0` | **Opt-in**: cap cruise at 80 km/h when fog VMS gantry is detected |
 | `HelioraUAESchoolZoneControl` | `0` | **Opt-in**: cap cruise in active Mon–Fri UAE school zones (30 km/h Dubai from 1 Mar 2027) |
-| `HelioraUAERoundaboutYield` | `0` | **Opt-in**: slow on roundabout approach & yield to traffic from the left (Art. 6) |
+| `HelioraUAERoundaboutYield` | `0` | **Opt-in**: slow on approach to a mapped roundabout & yield to traffic from the left (Art. 6). Yielding needs `HelioraObjectDetector`. Off: message only |
 | `HelioraUAECurveSlowdown` | `0` | **Opt-in**: conservative curve slowdown tuning |
