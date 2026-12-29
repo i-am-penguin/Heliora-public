@@ -91,7 +91,9 @@ def register(show_spinner=False) -> str | None:
         time.sleep(backoff)
 
       if time.monotonic() - start_time > 60 and show_spinner:
-        spinner.update(f"registering device - serial: {serial}, IMEI: {imei}")
+        # comma's server can't be reached. Start without an ID and try again on the next boot
+        spinner.close()
+        return UNREGISTERED_DONGLE_ID
 
     if show_spinner:
       spinner.close()

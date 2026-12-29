@@ -26,8 +26,8 @@ DESCRIPTIONS = {
     "without a turn signal activated while driving over 31 mph (50 km/h)."
   ),
   "HelioraLateralBuffer": tr_noop(
-    "Gently shift laterally (up to 0.25 m) away from a vehicle detected in the adjacent blind spot " +
-    "above 40 km/h, staying inside lane lines and smoothly returning to center when clear."
+    "Gently shift laterally (0.3 m, up to 0.5 m if it drifts close) away from a vehicle beside the car " +
+    "above 15 km/h, staying inside lane lines and smoothly returning to center when clear."
   ),
   "HelioraLongitudinalSafety": tr_noop(
     "Brake earlier for cutting-in vehicles, crossing pedestrians, and stationary leads, " +

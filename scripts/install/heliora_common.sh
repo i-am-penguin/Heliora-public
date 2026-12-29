@@ -9,6 +9,7 @@ HELIORA_OPENPILOT_DIR="${HELIORA_OPENPILOT_DIR:-${HELIORA_DATA_ROOT}/openpilot}"
 HELIORA_STAGING_DIR="${HELIORA_STAGING_DIR:-${HELIORA_DATA_ROOT}/openpilot.heliora}"
 HELIORA_BACKUP_DIR="${HELIORA_BACKUP_DIR:-${HELIORA_DATA_ROOT}/openpilot.heliora.bak}"
 HELIORA_BACKUP_PREV_DIR="${HELIORA_BACKUP_PREV_DIR:-${HELIORA_DATA_ROOT}/openpilot.heliora.bak.prev}"
+HELIORA_FAILED_DIR="${HELIORA_FAILED_DIR:-${HELIORA_DATA_ROOT}/openpilot.heliora.failed}"
 HELIORA_PARAMS_DIR="${HELIORA_PARAMS_DIR:-${HELIORA_DATA_ROOT}/params/d}"
 HELIORA_KEY_PATH="${HELIORA_KEY_PATH:-${HELIORA_DEPLOY_DIR}/id_ed25519}"
 HELIORA_KNOWN_HOSTS="${HELIORA_KNOWN_HOSTS:-${HELIORA_DEPLOY_DIR}/known_hosts}"
@@ -18,16 +19,28 @@ HELIORA_PENDING_HEALTHCHECK="${HELIORA_PENDING_HEALTHCHECK:-${HELIORA_DEPLOY_DIR
 HELIORA_ROLLBACK_COUNT_FILE="${HELIORA_ROLLBACK_COUNT_FILE:-${HELIORA_DEPLOY_DIR}/rollback_count}"
 HELIORA_HEALTH_LOG="${HELIORA_HEALTH_LOG:-${HELIORA_DEPLOY_DIR}/healthcheck.log}"
 
-HELIORA_REPO_URL="${HELIORA_REPO_URL:-git@github.com:i-am-penguin/Heliora.git}"
-HELIORA_DEFAULT_BRANCH="${HELIORA_DEFAULT_BRANCH:-release-candidate}"
+HELIORA_REPO_URL="${HELIORA_REPO_URL:-https://github.com/i-am-penguin/Heliora-public.git}"
+HELIORA_DEFAULT_BRANCH="${HELIORA_DEFAULT_BRANCH:-heliora/v6-candidate}"
 HELIORA_FALLBACK_BRANCH="${HELIORA_FALLBACK_BRANCH:-device}"
 HELIORA_MIN_FREE_MB="${HELIORA_MIN_FREE_MB:-3072}"
 HELIORA_WAIT_TIMEOUT_S="${HELIORA_WAIT_TIMEOUT_S:-1800}"
 HELIORA_WAIT_INTERVAL_S="${HELIORA_WAIT_INTERVAL_S:-10}"
 
-# Known-good source commits for the two prebuilt branches.
+# Known-good source commit of the fallback branch.
 HELIORA_DEVICE_SRC_COMMIT="8acf04083f23506c550aec6d19a8725c7c90a737"
-HELIORA_RC_SRC_COMMIT="8f0cd5bff7300845e0e3176f3fb9e28f3e5abfb6"
+
+# Over SSH, PATH does not have the venv that openpilot runs in.
+HELIORA_VENV_PYTHON="${HELIORA_VENV_PYTHON:-/usr/local/venv/bin/python3}"
+
+HELIORA_SCRIPTS=(
+  heliora_common.sh
+  heliora_install.sh
+  heliora_rollback.sh
+  heliora_healthcheck.sh
+  heliora_healthcheck.py
+  heliora_lfs_fetch.py
+  heliora_verify_release.py
+)
 
 heliora_log() {
   local msg="$*"
@@ -55,6 +68,21 @@ heliora_run() {
   fi
   heliora_log "RUN: $*"
   "$@"
+}
+
+# Seconds since boot. The comma's clock is months off at boot and jumps once it has a network, so never time with date.
+heliora_uptime_s() {
+  local up
+  read -r up _ < /proc/uptime
+  printf '%s\n' "${up%%.*}"
+}
+
+heliora_python() {
+  if [[ -x "${HELIORA_VENV_PYTHON}" ]]; then
+    "${HELIORA_VENV_PYTHON}" "$@"
+  else
+    python3 "$@"
+  fi
 }
 
 heliora_need_cmd() {
@@ -116,7 +144,6 @@ heliora_expected_src_commit() {
   local branch="$1"
   case "${branch}" in
     device) printf '%s\n' "${HELIORA_DEVICE_SRC_COMMIT}" ;;
-    release-candidate) printf '%s\n' "${HELIORA_RC_SRC_COMMIT}" ;;
     *) printf '\n' ;;
   esac
 }
@@ -130,12 +157,11 @@ heliora_read_src_commit() {
   fi
 }
 
+# AGNOS does not have the file command, so read the ELF header: magic, 64-bit, and machine 0xb7 (aarch64).
 heliora_is_aarch64_elf() {
-  local path="$1"
-  local info
-  [[ -e "${path}" ]] || return 1
-  info="$(file -b "${path}" 2>/dev/null || true)"
-  [[ "${info}" == *"ARM aarch64"* ]] || [[ "${info}" == *"ARM64"* ]]
+  local header
+  header="$(od -An -v -tx1 -N20 "$1" 2>/dev/null | tr -d ' \n')" || return 1
+  [[ "${header}" == 7f454c4602* && "${header:36:4}" == "b700" ]]
 }
 
 heliora_verify_prebuilt() {
@@ -174,13 +200,43 @@ heliora_verify_prebuilt() {
       continue
     fi
     if ! heliora_is_aarch64_elf "${sample}"; then
-      heliora_die "architecture check failed for ${sample}: $(file -b "${sample}")"
+      heliora_die "architecture check failed for ${sample}: not an aarch64 binary"
     fi
     heliora_log "aarch64 OK: ${sample}"
   done
   if (( missing == 1 )); then
     heliora_die "one or more required aarch64 binaries are missing from ${tree}"
   fi
+
+  # The fallback branch is comma's own release and does not have this check
+  local verify="${tree}/scripts/install/heliora_verify_release.py"
+  if [[ -f "${verify}" ]]; then
+    heliora_log "checking that this release runs on this comma (takes a minute)"
+    heliora_python "${verify}" --device "${tree}" || heliora_die "this release does not run on this comma; nothing was changed"
+  fi
+}
+
+# launch_env.sh accepts a rebuild of its AGNOS version, like 20.8-sunnypilot.1. The fallback branch is older and would
+# reflash the comma in a loop, so tell it the version that is installed.
+heliora_accept_agnos_rebuild() {
+  local tree="$1"
+  local installed wanted
+  installed="$(cat "${HELIORA_AGNOS_VERSION_FILE:-/VERSION}" 2>/dev/null || true)"
+  wanted="$(sed -n 's/^ *export AGNOS_VERSION="\(.*\)"$/\1/p' "${tree}/launch_env.sh" 2>/dev/null || true)"
+  if [[ -n "${wanted}" && "${installed}" == "${wanted}"-* ]] && ! grep -q '/VERSION' "${tree}/launch_env.sh"; then
+    sed -i "s/^\( *export AGNOS_VERSION=\)\"${wanted}\"$/\1\"${installed}\"/" "${tree}/launch_env.sh"
+    heliora_log "AGNOS ${installed} is a rebuild of ${wanted}; it will not be reflashed"
+  fi
+}
+
+# Everything the comma needs is in git. This is for a file that was added to Git LFS by mistake.
+heliora_fetch_lfs() {
+  local tree="$1"
+  local fetch="${tree}/scripts/install/heliora_lfs_fetch.py"
+  if [[ ! -f "${fetch}" ]]; then
+    return 0
+  fi
+  heliora_python "${fetch}" "${tree}" || heliora_die "some files could not be downloaded; nothing was changed. Check the network and run the installer again"
 }
 
 heliora_put_param() {
@@ -248,13 +304,22 @@ heliora_copy_deploy_scripts() {
     return 0
   fi
   mkdir -p "${dest}"
-  for f in heliora_common.sh heliora_install.sh heliora_rollback.sh heliora_healthcheck.sh heliora_healthcheck.py; do
-    if [[ -f "${src_dir}/${f}" ]]; then
-      cp -f "${src_dir}/${f}" "${dest}/${f}"
-      chmod +x "${dest}/${f}" || true
+  for f in "${HELIORA_SCRIPTS[@]}"; do
+    # -ef: the installer often runs from the deploy directory itself
+    if [[ -f "${src_dir}/${f}" && ! "${src_dir}/${f}" -ef "${dest}/${f}" ]]; then
+      # rename into place, since bash may still be reading the old file
+      cp -f "${src_dir}/${f}" "${dest}/.${f}.new"
+      chmod +x "${dest}/.${f}.new"
+      mv -f "${dest}/.${f}.new" "${dest}/${f}"
     fi
   done
   heliora_log "copied Heliora scripts to ${dest}"
+}
+
+# A Heliora install (it has the boot hook) that has not passed its health check
+heliora_is_unproven() {
+  grep -q HELIORA_HEALTHCHECK_HOOK "$1/launch_chffrplus.sh" 2>/dev/null &&
+    [[ "$(cat "${HELIORA_STATE_FILE}" 2>/dev/null)" != "healthy" ]]
 }
 
 heliora_atomic_swap() {
@@ -270,13 +335,19 @@ heliora_atomic_swap() {
 
   [[ -d "${staging}" ]] || heliora_die "staging tree missing: ${staging}"
 
-  if [[ -d "${backup}" ]]; then
-    rm -rf "${backup_prev}"
-    mv "${backup}" "${backup_prev}"
-  fi
-
-  if [[ -d "${live}" ]]; then
-    mv "${live}" "${backup}"
+  if [[ -d "${live}" && -d "${backup}" ]] && heliora_is_unproven "${live}"; then
+    # Keep the backup that works. A rollback must not bring back an install that never passed its health check.
+    heliora_log "the current software never passed its health check; keeping the backup at ${backup}"
+    rm -rf "${HELIORA_FAILED_DIR}"
+    mv "${live}" "${HELIORA_FAILED_DIR}"
+  else
+    if [[ -d "${backup}" ]]; then
+      rm -rf "${backup_prev}"
+      mv "${backup}" "${backup_prev}"
+    fi
+    if [[ -d "${live}" ]]; then
+      mv "${live}" "${backup}"
+    fi
   fi
 
   if ! mv "${staging}" "${live}"; then

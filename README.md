@@ -8,12 +8,15 @@ Private fork of [commaai/openpilot](https://github.com/commaai/openpilot) `maste
 2. Camera lateral offset (`CameraOffset`) — **integrated** (default `0.0` / OFF). Compensates for an off-centre mount via ground-plane image-transform shear in `modeld` (range `-0.3` to `+0.3` m), ported from [sunnypilot PR #1614](https://github.com/sunnypilot/sunnypilot/pull/1614) (MIT License).
    - Positive value shifts the car left (toward the left lane line); negative value shifts right.
    - Set over SSH: `echo -n 0.05 > /data/params/d/CameraOffset` (reset to `0.0` to disable).
-3. Adjacent-vehicle lateral buffer (`HelioraLateralBuffer`) — **integrated** (default OFF; toggleable in Driving settings or via `echo -n 1 > /data/params/d/HelioraLateralBuffer`). Uses Tesla blind-spot CAN signals (`DAS_status.DAS_blindSpotRearLeft` / `DAS_blindSpotRearRight`) and `modelV2` lane-line/road-edge geometry to shift up to `0.25` m away from an adjacent vehicle, rate-limited to `≤ 0.10 m/s`, disabled below `40 km/h`, during lane changes, when both sides are occupied, or when the opposite lane line (`< 1.35 m`) or road edge (`< 1.45 m`) is close. No panda safety or steering torque/angle limits are modified.
+3. Adjacent-vehicle lateral buffer (`HelioraLateralBuffer`) — **integrated** (default OFF; toggleable in Driving settings or via `echo -n 1 > /data/params/d/HelioraLateralBuffer`). Uses Tesla blind-spot CAN signals (`DAS_status.DAS_blindSpotRearLeft` / `DAS_blindSpotRearRight`) and `modelV2` lane-line/road-edge geometry to shift `0.30` m away from a vehicle alongside, `0.40` m on Tesla's stronger warning and up to `0.50` m on its side-collision warning, at `≤ 0.20 m/s`, disabled below `15 km/h`, during lane changes, when both sides are occupied, or when the opposite lane line (`< 1.35 m`) or road edge (`< 1.45 m`) is close. No panda safety or steering torque/angle limits are modified.
 4. Longitudinal safety overlay (`HelioraLongitudinalSafety`) — **integrated** (default OFF). Reacts earlier to cutting-in vehicles and crossing pedestrians, escalates braking to the Tesla allowed floor (`-3.48 m/s^2`) when stopping distance or TTC is insufficient, and raises FCW. Panda safety limits and driver override are unchanged.
 5. UAE localisation — **integrated** (not yet tested on the car). Details below.
 6. FSD-parity overlays — see `FSD_PARITY.md`. Master param `HelioraFSD` follows the feature docs. Tesla Fleet nav stays default OFF. Tesla panda TX is unchanged.
 7. Laneless / faded-line steering — model path remains the steering source; Heliora lateral features degrade to road edges, Tesla DAS CAN, and adjacent vehicles when paint is missing. See `LANELESS.md`.
 8. Simulator plus fine-tuning of the driving model on an RTX 3090. The car keeps the genuine device driving model.
+9. Red lights — as in [sunnypilot](https://github.com/sunnypilot/sunnypilot), the driving model stops for lights the camera sees, and Tesla's own light data can add braking. `openpilot/selfdrive/heliora/sunnypilot/` holds sunnypilot's green light chime. See `docs/RED_LIGHTS.md`.
+
+This project uses software from Haibin Wen and SUNNYPILOT LLC and is licensed under a custom license requiring permission for use.
 
 
 ### UAE localisation (`feature/uae`)

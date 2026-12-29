@@ -18,6 +18,20 @@ ALWAYS_REQUIRED = (
   "ui",
 )
 
+# Only started once the car is on
+ONROAD_REQUIRED = (
+  "camerad",
+  "encoderd",
+  "modeld",
+  "locationd",
+  "paramsd",
+  "plannerd",
+  "radard",
+  "controlsd",
+  "selfdrived",
+  "card",
+)
+
 OFFROAD_OK_SAFETY = {
   "silent",
   "elm327",
@@ -50,21 +64,42 @@ def check_with_cereal(timeout_s: float) -> tuple[bool, list[str]]:
   if messaging is None:
     return False, ["cereal messaging is not available"]
 
-  sm = messaging.SubMaster(["managerState", "pandaStates", "selfdriveState", "deviceState"])
+  services = ["managerState", "pandaStates", "selfdriveState", "deviceState"]
+  needed = ("managerState", "pandaStates", "deviceState")
+  sm = messaging.SubMaster(services)
   deadline = time.monotonic() + timeout_s
   problems: list[str] = []
 
+  # Processes take a while to start, and the panda may be flashed first, so a problem only counts if it's still there at the end
   while time.monotonic() < deadline:
     sm.update(1000)
-    if sm.updated["managerState"] and sm.updated["pandaStates"]:
+    # seen, not updated: they come at different rates, so one update rarely has them all
+    missing = [s for s in needed if not sm.seen[s]]
+    if missing:
+      problems = [f"timed out waiting for {', '.join(missing)}"]
+      continue
+    problems = _check_processes(sm) + _check_panda(sm) + _check_faults(sm)
+    if not problems:
       break
-  else:
-    return False, ["timed out waiting for managerState and pandaStates"]
 
-  problems.extend(_check_processes(sm))
-  problems.extend(_check_panda(sm))
-  problems.extend(_check_faults(sm))
+  _report_onroad(sm)
   return (len(problems) == 0), problems
+
+
+def _report_onroad(sm) -> None:
+  """Say why the car is on and the device stays offroad. It's for the driver to fix, so it doesn't fail the check."""
+  ignition = any(ps.ignitionLine or ps.ignitionCan for ps in sm["pandaStates"])
+  print(f"ignition: {ignition}, onroad: {sm['deviceState'].started}")
+  if not ignition or sm["deviceState"].started:
+    return
+  try:
+    from openpilot.common.params import Params
+    blockers = Params().get("HelioraOnroadBlockers") or "unknown"
+  except Exception as e:
+    blockers = f"unknown ({e})"
+  print(f"NOTE: the car is on, but the device stays offroad because of: {blockers}")
+  if "accepted_terms" in blockers or "completed_training" in blockers:
+    print("NOTE: accept the terms and finish the training guide on the comma's screen")
 
 
 def _check_processes(sm) -> list[str]:
@@ -83,6 +118,10 @@ def _check_processes(sm) -> list[str]:
       problems.append(f"process {name} is missing from managerState")
       continue
     if proc.shouldBeRunning and not proc.running:
+      problems.append(f"process {name} should be running but is not (exit {proc.exitCode})")
+  for name in ONROAD_REQUIRED:
+    proc = procs.get(name)
+    if proc is not None and proc.shouldBeRunning and not proc.running:
       problems.append(f"process {name} should be running but is not (exit {proc.exitCode})")
   return problems
 
@@ -139,7 +178,7 @@ def check_with_pgrep() -> tuple[bool, list[str]]:
 
 def main() -> int:
   parser = argparse.ArgumentParser(description="Heliora on-device health check")
-  parser.add_argument("--timeout", type=float, default=45.0, help="seconds to wait for cereal")
+  parser.add_argument("--timeout", type=float, default=120.0, help="seconds to wait until everything is healthy")
   parser.add_argument("--allow-pgrep-fallback", action="store_true",
                       help="if cereal is unavailable, fall back to process checks")
   args = parser.parse_args()

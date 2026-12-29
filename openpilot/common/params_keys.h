@@ -150,6 +150,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraLateralBuffer", {PERSISTENT, BOOL, "0"}},
     // Heliora extreme-mount robustness (extended calibration envelope, roll, wide fallback)
     {"HelioraMountRobust", {PERSISTENT, BOOL, "1"}},
+    {"HelioraOnroadBlockers", {CLEAR_ON_MANAGER_START, STRING, ""}},  // why the device is offroad, comma separated
     {"HelioraLongitudinalSafety", {PERSISTENT, BOOL, "0"}},
     {"HelioraObjectDetector", {PERSISTENT, BOOL, "0"}},
 
@@ -202,11 +203,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraDASStopLineM", {CLEAR_ON_MANAGER_START, FLOAT, "0.0"}},
     {"HelioraDASStopSign", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"HelioraDASTrafficLightAhead", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
-    {"HelioraVisionLights", {PERSISTENT, BOOL, "1"}},  // ON: 55/55 traffic suite including vision-only
+    {"HelioraVisionLights", {PERSISTENT, BOOL, "0"}},  // runs lightd to compare light detectors, never brakes
     {"HelioraVisionTrafficLight", {CLEAR_ON_MANAGER_START, INT, "0"}},
     {"HelioraVisionStopSign", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"HelioraVisionGiveWay", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"HelioraVisionLightConf", {CLEAR_ON_MANAGER_START, FLOAT, "0.0"}},
+    {"HelioraSpeedBumps", {PERSISTENT, BOOL, "0"}},  // OFF until a trained bump model passes tools/heliora_bump_det/README.md
     {"HelioraChronosDrivingModel", {PERSISTENT, BOOL, "0"}},  // Chronos is not a Heliora modeld drop-in
     {"HelioraWipersActive", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"HelioraFSDAdvisory", {CLEAR_ON_MANAGER_START, STRING, ""}},
