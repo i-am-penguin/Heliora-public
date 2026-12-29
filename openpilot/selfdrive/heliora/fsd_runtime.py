@@ -14,7 +14,7 @@ from openpilot.selfdrive.heliora.fsd_parity import (
   desire_to_nav,
 )
 from openpilot.selfdrive.heliora.light_vision import fuse_traffic_sources
-from openpilot.selfdrive.heliora.mapfusion.fusion import MapFusionEngine
+from openpilot.selfdrive.heliora.mapfusion.fusion import MapFusionEngine, advance
 from openpilot.selfdrive.heliora.mapfusion.providers import (
   GoogleProvider,
   HereProvider,
@@ -351,7 +351,7 @@ class FSDRuntime:
         self._fusion_busy = True
         self._fusion_t = now
         threading.Thread(target=self._refresh_fusion, args=(lat, lon, dest_ll), daemon=True).start()
-      fused = self._fused
+      fused = advance(self._fused, lat, lon) if self._fused is not None and lat is not None and lon is not None else None
       if fused is not None:
         if fused.v_cap_kph > 0.0:
           inp.map_v_cap_kph = fused.v_cap_kph

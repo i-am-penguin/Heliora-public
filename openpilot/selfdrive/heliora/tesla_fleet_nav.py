@@ -19,6 +19,7 @@ from typing import Any
 
 from openpilot.selfdrive.heliora.mapfusion.schema import Maneuver
 from openpilot.selfdrive.heliora.offline_nav import UAEOfflineRouter
+from openpilot.selfdrive.heliora.route_progress import RouteFollower, RouteLine, upcoming_maneuvers
 from openpilot.selfdrive.heliora.uae_osm import haversine_m
 
 FLEET_AUTH_TOKEN_URL = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
@@ -26,6 +27,7 @@ FLEET_API_EU = "https://fleet-api.prd.eu.vn.cloud.tesla.com"
 FLEET_API_NA = "https://fleet-api.prd.na.vn.cloud.tesla.com"
 HTTP_TIMEOUT_S = 6.0
 POLYLINE_PRECISION = 6
+MAX_MATCH_OFFSET_M = 50.0  # a graph node further from the RouteLine is on another road
 
 # Tesla published pricing (developer.tesla.com billing-and-limits / home).
 DATA_REQUESTS_PER_USD = 500.0
@@ -206,8 +208,13 @@ def parse_telemetry_payload(payload: dict[str, Any]) -> FleetNavState:
   return st
 
 
-def map_match_route(router: UAEOfflineRouter, points: list[tuple[float, float]]) -> tuple[list[tuple[float, float]], list[Maneuver]]:
-  """Snap a RouteLine onto the UAE graph and emit maneuvers. Geometry is lon, lat."""
+def map_match_route(
+  router: UAEOfflineRouter, points: list[tuple[float, float]], lat: float | None = None, lon: float | None = None,
+) -> tuple[list[tuple[float, float]], list[Maneuver]]:
+  """Snap a (lat, lon) RouteLine onto the UAE graph and emit the maneuvers ahead of the car, or of the line's start.
+
+  Returned geometry is (lon, lat), as in every MapSnapshot.
+  """
   if len(points) < 2:
     return [], []
   sampled: list[tuple[float, float]] = [points[0]]
@@ -218,21 +225,19 @@ def map_match_route(router: UAEOfflineRouter, points: list[tuple[float, float]])
     sampled.append(points[-1])
 
   node_ids: list[str] = []
-  for lon, lat in sampled:
-    node = router.nearest(lat, lon)
+  for pt_lat, pt_lon in sampled:
+    node = router.nearest(pt_lat, pt_lon)
     if node is None:
       continue
     if not node_ids or node_ids[-1] != node.id:
       node_ids.append(node.id)
-  if len(node_ids) < 2:
-    geom = [(lon, lat) for lon, lat in points]
-    mans = _maneuvers_from_geometry([(lat, lon) for lon, lat in points])
-    if not mans and len(points) >= 2:
-      mans = [Maneuver(0.0, "continue", "straight", "Continue on Tesla route")]
-    return geom, mans
 
+  line = RouteLine([(pt_lon, pt_lat) for pt_lat, pt_lon in points])
+  car_m = 0.0 if lat is None or lon is None else line.project(lon, lat)[0]
   geometry: list[tuple[float, float]] = []
   maneuvers: list[Maneuver] = []
+  if len(node_ids) < 2:
+    geometry = list(line.path)
   for a, b in itertools.pairwise(node_ids):
     na, nb = router.nodes[a], router.nodes[b]
     plan = router.route(na.lat, na.lon, nb.lat, nb.lon)
@@ -243,29 +248,29 @@ def map_match_route(router: UAEOfflineRouter, points: list[tuple[float, float]])
         geometry.extend(plan.geometry)
       for step in plan.steps:
         if step.maneuver_type in ("turn", "fork", "off ramp", "roundabout") or step.maneuver_modifier in ("left", "right"):
-          maneuvers.append(Maneuver(step.distance_m, step.maneuver_type, step.maneuver_modifier, step.instruction))
+          # The matched legs can overlap or detour, so measure along the RouteLine the car is driving.
+          along_m, off_m = line.project(step.lon, step.lat)
+          if off_m <= MAX_MATCH_OFFSET_M and along_m >= car_m:
+            maneuvers.append(Maneuver(along_m - car_m, step.maneuver_type, step.maneuver_modifier, step.instruction))
     else:
       geometry.append((nb.lon, nb.lat))
+  maneuvers.sort(key=lambda m: m.distance_m)
   if not maneuvers:
-    maneuvers = _maneuvers_from_geometry(points)
-  if not maneuvers and len(node_ids) >= 2:
+    maneuvers = _maneuvers_from_geometry(points, lat, lon)
+  if not maneuvers:
     # A straight RouteLine is still the primary route. Without a maneuver,
     # fusion falls through to the offline map.
-    maneuvers = [Maneuver(0.0, "continue", "straight", "Continue on Tesla route")]
+    maneuvers = [Maneuver(max(0.0, line.length - car_m), "continue", "straight", "Continue on Tesla route")]
   return geometry, maneuvers[:8]
 
 
 def route_to_destination(
-  router: UAEOfflineRouter, lat: float, lon: float, dest_lat: float, dest_lon: float,
+  router: UAEOfflineRouter | RouteFollower, lat: float, lon: float, dest_lat: float, dest_lon: float,
 ) -> tuple[list[tuple[float, float]], list[Maneuver]]:
   plan = router.route(lat, lon, dest_lat, dest_lon)
   if not plan.valid:
     return [], []
-  maneuvers = [
-    Maneuver(step.distance_m, step.maneuver_type, step.maneuver_modifier, step.instruction)
-    for step in plan.steps[:8]
-  ]
-  return plan.geometry, maneuvers
+  return plan.geometry, upcoming_maneuvers(plan, lat, lon)[:8]
 
 
 def next_maneuver_along(points_latlon: list[tuple[float, float]], lat: float, lon: float) -> Maneuver | None:
@@ -274,29 +279,21 @@ def next_maneuver_along(points_latlon: list[tuple[float, float]], lat: float, lo
 
 
 def _maneuvers_from_geometry(points: list[tuple[float, float]], lat: float | None = None, lon: float | None = None) -> list[Maneuver]:
+  """Corners of a (lat, lon) line ahead of the car, each with its distance from the car."""
   if len(points) < 3:
     return []
-  start_i = 0
-  if lat is not None and lon is not None:
-    best_d = float("inf")
-    for i, pt in enumerate(points):
-      d = haversine_m(lat, lon, pt[0], pt[1])
-      if d < best_d:
-        best_d = d
-        start_i = i
+  line = RouteLine([(pt_lon, pt_lat) for pt_lat, pt_lon in points])
+  car_m = 0.0 if lat is None or lon is None else line.project(lon, lat)[0]
   out: list[Maneuver] = []
-  dist_acc = 0.0
   prev_bearing = None
-  for i in range(start_i, len(points) - 1):
-    a, b = points[i], points[i + 1]
-    dist_acc += haversine_m(a[0], a[1], b[0], b[1])
+  for i, (a, b) in enumerate(itertools.pairwise(points)):
     bearing = _bearing(a[0], a[1], b[0], b[1])
-    if prev_bearing is not None:
+    ahead_m = float(line.distance[i]) - car_m
+    if prev_bearing is not None and ahead_m >= 0.0:
       delta = (bearing - prev_bearing + 540.0) % 360.0 - 180.0
       if abs(delta) > 40.0:
         mod = "right" if delta > 0.0 else "left"
-        out.append(Maneuver(dist_acc, "turn", mod, f"Tesla route turn {mod}"))
-        dist_acc = 0.0
+        out.append(Maneuver(ahead_m, "turn", mod, f"Tesla route turn {mod}"))
         if len(out) >= 6:
           break
     prev_bearing = bearing
