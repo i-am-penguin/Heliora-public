@@ -21,7 +21,7 @@ import numpy as np
 from opendbc.car.structs import car
 from openpilot.cereal import custom, log
 from openpilot.common.prefix import OpenpilotPrefix
-from openpilot.selfdrive.controls.lib.heliora_detector.tracker import wide_camera_turn
+from openpilot.selfdrive.controls.lib.heliora_detector.tracker import FAST_V
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA, RadarD
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from tools.heliora_sim.branch_hooks import BranchStack, eval_lateral_buffer
@@ -38,6 +38,7 @@ OPTIONS = {  # what each mode turns on; the rest is off, as shipped
   "detector": ("HelioraObjectDetector",),
   "options": ("HelioraLongitudinalSafety", "HelioraObjectDetector", "HelioraLateralBuffer"),
 }
+DETECTOR_RANGE_M = 100.0  # for people by day
 SMALL = ("pedestrian", "animal", "debris")
 
 
@@ -102,7 +103,10 @@ class Camera:
     vehicles, small = [], []
     for act in actors:
       group = "pedestrian" if act.kind in SMALL else "cyclist" if act.kind == "bicycle" else "vehicle"
-      if visible(act, actors, ego.s, ego.d, RANGE_M[group][self.weather]):
+      reach = RANGE_M[group][self.weather]
+      if group == "pedestrian":
+        reach *= DETECTOR_RANGE_M / RANGE_M["pedestrian"]["day"]
+      if visible(act, actors, ego.s, ego.d, reach):
         (small if act.kind in SMALL else vehicles).append(self._measure(act, act.gap(ego.s)))
       else:
         self.estimate.pop(act.name, None)
@@ -129,46 +133,101 @@ class Camera:
     return self.last
 
 
-class Detector:
-  """What detectord makes of the camera's objects.
+class _Seen:
+  """How far the detector is off for one road user, and whether it finds them. Both mostly stay the same from one look to the next."""
 
-  It runs at 10 Hz and shares its time between the road and the wide camera. Each camera keeps its own track of everything it sees, and
-  repeats it in between. Distance comes from where the object meets the road, so it jumps about more than the driving model's.
+  def __init__(self, rng: np.random.Generator) -> None:
+    self.rng = rng
+    self.always, self.slow = rng.normal(size=2), rng.normal(size=2)
+    self.looked_t: float | None = None
+    self.found = False
+
+  def look(self, t: float, chance: float) -> tuple[np.ndarray, bool]:
+    """Error in distance and to the side, with a spread of 1, and whether it is found."""
+    past = 0.0 if self.looked_t is None else t - self.looked_t
+    keep = 0.7 ** (past / 0.2)
+    self.slow = keep * self.slow + math.sqrt(1.0 - keep ** 2) * self.rng.normal(size=2)
+    memory = 0.0 if self.looked_t is None else 0.68 ** (past / 0.2)
+    self.found = bool(self.rng.random() < chance + memory * (float(self.found) - chance))
+    self.looked_t = t
+    return math.sqrt(0.6) * self.always + math.sqrt(0.32) * self.slow + math.sqrt(0.08) * self.rng.normal(size=2), self.found
+
+
+class Detector:
+  """What detectord makes of the camera's objects, as measured on 26 PandaSet drives that the detector was not trained on.
+
+  It runs at 10 Hz. When driving, every other look goes far ahead, and the rest take turns between nearby and the wide camera.
+  Each view keeps its own tracks and repeats them in between, also for a while after it stops finding something. Distance
+  comes from where the object meets the road. An error in it lasts for many looks, and so does missing somebody.
   """
+  FAR_M = np.array([7.5, 22.5, 37.5, 52.5, 70.0, 90.0])
+  # distance error in the middle and its spread, spread to the side in m, chance to be found in one look
+  PEOPLE = np.array([[-0.01, -0.07, 0.10, 0.08, 0.01, -0.04], [0.05, 0.09, 0.09, 0.15, 0.15, 0.16],
+                     [0.4, 0.45, 0.9, 1.4, 1.6, 1.5], [0.93, 0.86, 0.69, 0.57, 0.45, 0.25]])
+  VEHICLES = np.array([[0.07, 0.07, 0.04, 0.07, 0.0, 0.0], [0.10, 0.10, 0.10, 0.14, 0.17, 0.20],
+                       [0.3, 0.3, 0.4, 0.6, 0.8, 1.1], [0.98, 0.96, 0.91, 0.88, 0.72, 0.54]])
+  FALSE_PEOPLE, FALSE_PEOPLE_AHEAD = 0.094, 0.002  # per look, beside our path and in it
   ROAD_SIDE = math.tan(math.radians(20.0))  # half the width of the road camera's view
   CLASSES = {"pedestrian": "pedestrian", "bicycle": "cyclist", "animal": "animal"}
-  ANIMAL_FOUND = 0.6  # YOLOX-Nano found 56% of the small and 74% of the medium sized camels in Open Images photos
-  WIDE_RANGE_M = {"pedestrian": 15.0, "animal": 15.0, "cyclist": 15.0, "vehicle": 35.0}  # smaller than this in the picture is not found
+  ANIMAL_FOUND = 0.6  # not measured on the road. YOLOX-Nano found 56% of the small and 74% of the medium sized camels in photos
+  VIEW_M = {"far": 110.0, "near": 40.0, "wide": 15.0}  # further away than this is too small in the picture. Vehicles: twice as far
+  LOST_LOOKS, LOST_S = 4, 1.0  # as in ObjectTracker
 
-  def __init__(self, seed: int) -> None:
+  def __init__(self, seed: int, weather: str = "day") -> None:
     self.rng = np.random.default_rng(seed)
-    self.ids: dict[tuple[str, str], int] = {}
-    self.tracks: dict[str, list[dict]] = {"road": [], "wide": []}
-    self.looked_at = {"road": 0, "wide": 0}  # frame
+    self.reach = RANGE_M["pedestrian"][weather] / RANGE_M["pedestrian"]["day"]
+    self.errors: dict[str, _Seen] = {}
+    self.tracks: dict[tuple[str, str], dict] = {}
+    self.next_id = 0
     self.frame = 0
+
+  def _view(self, look: int, v_ego: float) -> str:
+    if v_ego > FAST_V:
+      return ("far", "near", "far", "wide")[look % 4]
+    return ("near", "wide")[look % 2]
 
   def update(self, objects: list[dict], ego_d: float, v_ego: float) -> list[dict]:
     if self.frame % 2 == 0:
-      camera = "wide" if wide_camera_turn(self.frame // 2, v_ego) else "road"
-      before = {t["trackId"]: t for t in self.tracks[camera]}
-      self.tracks[camera] = []
-      for obj in objects:
-        cls = self.CLASSES.get(obj["kind"], "vehicle")
-        if cls == "animal" and self.rng.random() > self.ANIMAL_FOUND:
-          continue
-        distance, side = obj["gap"] + RADAR_TO_CAMERA, obj["d"] - ego_d
-        if abs(side) > self.ROAD_SIDE * distance if camera == "road" else distance > self.WIDE_RANGE_M[cls]:
-          continue
-        number = self.ids.setdefault((camera, obj["name"]), len(self.ids))
-        scale = 1.0 + 0.02 * self.rng.normal()  # an error in range moves the object along its line of sight
-        track = {"trackId": number, "class": cls, "prob": 0.85, "vLead": max(0.0, obj["v"]),
-                 "dRel": float(distance * scale), "yRel": float(side * scale + 0.1 * self.rng.normal())}
-        if number in before:
-          track["vLat"] = (track["yRel"] - before[number]["yRel"]) / ((self.frame - self.looked_at[camera]) * DT_MODEL)
-        self.tracks[camera].append(track)
-      self.looked_at[camera] = self.frame
+      self._look(self._view(self.frame // 2, v_ego), objects, ego_d, v_ego)
     self.frame += 1
-    return self.tracks["road"] + self.tracks["wide"]
+    return [{k: v for k, v in tr.items() if k not in ("t", "missed")} for tr in self.tracks.values()]
+
+  def _look(self, view: str, objects: list[dict], ego_d: float, v_ego: float) -> None:
+    t = self.frame * DT_MODEL
+    found: dict[str, tuple[str, float, float, float, float]] = {}  # class, position and how sure the detector says it is
+    for obj in objects:
+      cls = self.CLASSES.get(obj["kind"], "vehicle")
+      distance, side = obj["gap"] + RADAR_TO_CAMERA, obj["d"] - ego_d
+      if distance > self.VIEW_M[view] * (2.0 if cls == "vehicle" else 1.0) or (view != "wide" and abs(side) > self.ROAD_SIDE * distance):
+        continue
+      table = self.VEHICLES if cls == "vehicle" else self.PEOPLE
+      bias, spread, side_spread, chance = (float(np.interp(distance / self.reach, self.FAR_M, row)) for row in table)
+      if cls == "animal":
+        chance = min(chance, self.ANIMAL_FOUND)
+      error, seen = self.errors.setdefault(obj["name"], _Seen(self.rng)).look(t, chance)
+      if seen:
+        d, y = distance * max(0.3, 1.0 + bias + spread * error[0]), side + side_spread * error[1]
+        found[obj["name"]] = cls, float(d), float(y), spread * distance, side_spread
+    if view == "far":
+      for ahead, chance in ((False, self.FALSE_PEOPLE), (True, self.FALSE_PEOPLE_AHEAD)):
+        if self.rng.random() < chance:
+          side = self.rng.uniform(-1.6, 1.6) if ahead else self.rng.choice([-1, 1]) * self.rng.uniform(1.6, 10.0)
+          found[f"nobody{self.frame}{ahead}"] = "pedestrian", float(self.rng.uniform(15.0, 80.0)), float(side), 4.0, 0.9
+
+    for (track_view, name), tr in list(self.tracks.items()):
+      if track_view == view and name not in found:
+        tr["missed"] += 1
+      if tr["missed"] > self.LOST_LOOKS or t - tr["t"] > self.LOST_S:
+        del self.tracks[track_view, name]
+    for name, (cls, d, y, d_std, y_std) in found.items():
+      tr = self.tracks.get((view, name))
+      if tr is None:
+        self.next_id += 1
+        tr = self.tracks[view, name] = {"trackId": self.next_id, "class": cls, "prob": 0.85, "vLead": max(0.0, v_ego), "vLat": 0.0}
+      else:
+        past = max(t - tr["t"], 1e-3)
+        tr.update(vLead=max(0.0, v_ego + (d - tr["dRel"]) / past), vLat=(y - tr["yRel"]) / past)
+      tr.update(dRel=d, yRel=y, dRelStd=d_std, yRelStd=y_std, t=t, missed=0)
 
 
 def _lead_prob(d: float, width: float) -> float:
@@ -191,7 +250,7 @@ class Car:
     self.planner.a_cruise = 0.0
     self.radard = RadarD()
     self.camera = Camera(sc)
-    self.detector = Detector(sc.seed)
+    self.detector = Detector(sc.seed, sc.weather)
     detector_on = "HelioraObjectDetector" in self.options
     self.sm = Messages()
     self.sm.alive["helioraObjectTracks"] = detector_on
@@ -257,8 +316,8 @@ class Car:
   def _tracks(self, ego: EgoState, vehicles: list[dict], small: list[dict]) -> custom.HelioraObjectTracks:
     msg = custom.HelioraObjectTracks.new_message(available=True)
     found = [o for o in vehicles + small if o["kind"] != "debris"]
-    self.reported.update(o["name"] for o in found)
     msg.tracks = self.detector.update(found, ego.d, ego.v)
+    self.reported.update(name for _, name in self.detector.tracks)
     return msg
 
   def _plan(self, t: float, ego: EgoState, actors: list[Actor], road: Road, left_bsm: bool, right_bsm: bool) -> None:
