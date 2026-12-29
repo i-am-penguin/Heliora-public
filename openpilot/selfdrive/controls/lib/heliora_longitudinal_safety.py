@@ -50,7 +50,8 @@ STATIONARY_LEAD_V = 0.8
 VEHICLE_IN_WAY_M = 2.0  # half our width plus half of the other car's, and a bit of room
 STOCK_PLAN_DECEL = 2.0  # m/s^2: the stock plan handles a lead that needs less than this
 CAMERA_TO_BUMPER_M = 1.52  # detector distances start at the camera, radarState's at the bumper
-SAME_VEHICLE_M = 5.0
+SAME_VEHICLE_M = 5.0  # a detection this close to a lead of the driving model is that lead
+SAME_VEHICLE_RATIO = 0.3  # or within this part of the distance, because the detector may be that far off
 ANIMAL_IN_WAY_M = 2.3  # up to 3 m long
 # A person at the edge of the road may step out. Ease off, but don't brake hard for somebody who only stands there.
 ROADSIDE_PERSON_M = 3.4
@@ -523,7 +524,7 @@ class HelioraLongitudinalSafety:
     known = [lead.d_rel for lead in (lead_one, lead_two) if lead is not None]
     # The driving model measures the speed of a vehicle better than the detector does
     extra = [c for c in leads_from_object_tracks(object_tracks, path_x=path_x, path_y=path_y)
-             if c.kind != "vehicle" or all(abs(c.d_rel - d) > SAME_VEHICLE_M for d in known)]
+             if c.kind != "vehicle" or all(abs(c.d_rel - d) > max(SAME_VEHICLE_M, SAME_VEHICLE_RATIO * d) for d in known)]
     roadside = [c for c in extra if c.kind in ("pedestrian", "cyclist") and abs(c.y_rel) >= IN_PATH_HALF_WIDTH_M]
     extra = [c for c in extra if c not in roadside]
     too_close = [lead_one]

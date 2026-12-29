@@ -229,3 +229,6 @@ class TestOnTheCar(unittest.TestCase):
 
   def test_only_known_road_users_are_leads(self):
     self.assertEqual(self.run_overlay(20.0, tracks=[track("debris", 25.0, 0.0)]), [0.0] * 20)
+
+  def test_the_same_car_seen_by_the_detector_is_not_a_second_lead(self):
+    self.assertEqual(self.run_overlay(20.0, one=lead(45.0, 18.0), tracks=[track("vehicle", 34.0, 0.0, 0.0)])[-1], 0.0)
