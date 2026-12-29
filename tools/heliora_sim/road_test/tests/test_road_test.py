@@ -376,28 +376,28 @@ class TestCatalogue(unittest.TestCase):
 
 class TestCar(unittest.TestCase):
   def test_results_do_not_depend_on_what_ran_before(self):
-    job = ("cuts_in_then_brakes__70", False, 0)
+    job = ("cuts_in_then_brakes__70", "shipped", 0)
     first = run_named(job)
-    run_named(("neighbour_drifts_close__60_left", True, 0))
+    run_named(("neighbour_drifts_close__60_left", "options", 0))
     self.assertEqual(first, run_named(job))
 
   def test_options_reach_the_car(self):
-    shipped, options = (run_named(("person_crosses__30", on, 0))["car"] for on in (False, True))
+    shipped, options = (run_named(("person_crosses__30", mode, 0))["car"] for mode in ("shipped", "options"))
     self.assertFalse(shipped["hit_was_reported"])
     self.assertFalse(options["collision"])
 
   def test_the_lateral_buffer_moves_the_car_only_when_it_is_on(self):
-    shipped, options = (run_named(("neighbour_drifts_close__100_left", on, 0))["car"] for on in (False, True))
+    shipped, options = (run_named(("neighbour_drifts_close__100_left", mode, 0))["car"] for mode in ("shipped", "options"))
     self.assertEqual(shipped["max_shift_m"], 0.0)
     self.assertGreater(options["max_shift_m"], 0.1)
     self.assertGreater(options["min_side_gap_m"], shipped["min_side_gap_m"] + 0.1)
 
   def test_braking_stays_within_the_cars_limit(self):
     for name in ("brake_check__110", "stopped_in_the_dark__90_night_truck"):
-      self.assertLessEqual(run_named((name, False, 0))["car"]["max_decel"], 3.49)
+      self.assertLessEqual(run_named((name, "shipped", 0))["car"]["max_decel"], 3.49)
 
   def test_totals_count_what_the_rows_say(self):
-    rows = [run_named((n, False, 0)) for n in ("person_crosses__30", "moving_off__gentle")]
+    rows = [run_named((n, "shipped", 0)) for n in ("person_crosses__30", "moving_off__gentle")]
     result = totals(rows)
     self.assertEqual((result["scenarios"], result["passed"], result["problems"]), (2, 1, {"collision": 1}))
     self.assertEqual(result["collision_causes"], {"not_detected": 1})

@@ -13,6 +13,7 @@ from openpilot.common.swaglog import cloudlog
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
+from openpilot.selfdrive.controls.lib.faded_lines import FadedLines
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
@@ -25,6 +26,10 @@ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
+
+SHIFT_SETTLE_TIME = 5.0      # s, the car follows an in-lane shift with a lag
+MANEUVER_DISTANCE = 80.0     # m
+MANEUVER_TIME = 5.0          # s
 
 ACTUATOR_FIELDS = tuple(car.CarControl.Actuators.schema.fields.keys())
 
@@ -40,12 +45,15 @@ class Controls:
 
     self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
-                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance'], poll='selfdriveState')
+                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'navInstruction',
+                                   'helioraMultiCamState'], poll='selfdriveState')
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
+    self.faded_lines = FadedLines(DT_CTRL)
+    self.since_shift = SHIFT_SETTLE_TIME
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
@@ -69,6 +77,18 @@ class Controls:
     if self.sm.updated["deviceMotion"]:
       device_motion = Pose.from_device_motion(self.sm['deviceMotion'])
       self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_motion)
+
+  def faded_lines_allowed(self, CS) -> bool:
+    """Road edges and the car ahead only mark the lane while the car means to stay in the middle of it."""
+    # An in-lane shift is deliberate. Before lateralShiftM existed, a blind spot flag was the only sign of one.
+    shift = getattr(self.sm['helioraMultiCamState'], 'lateralShiftM', None)
+    shifting = (CS.leftBlindspot or CS.rightBlindspot) if shift is None else abs(shift) > 0.02
+    self.since_shift = 0.0 if shifting else self.since_shift + DT_CTRL
+
+    # The map is too inaccurate to steer by. It only turns the correction off where the route leaves the road.
+    maneuver_near = self.sm.alive['navInstruction'] and self.sm.valid['navInstruction'] and \
+                    self.sm['navInstruction'].maneuverDistance < max(MANEUVER_DISTANCE, MANEUVER_TIME * CS.vEgo)
+    return self.since_shift >= SHIFT_SETTLE_TIME and not maneuver_near
 
   def state_control(self):
     CS = self.sm['carState']
@@ -124,6 +144,12 @@ class Controls:
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
+      faded_allowed = self.CP.brand == "tesla" and CC.latActive and not CS.steeringPressed and \
+                     not (CS.leftBlinker or CS.rightBlinker) and model_v2.meta.laneChangeState == LaneChangeState.off
+      # Heliora: keep a steady position from the road edge or the car ahead where the lines are faded
+      faded_allowed = self.faded_lines_allowed(CS) and faded_allowed
+      new_desired_curvature = self.faded_lines.update(model_v2, self.sm.updated['modelV2'], new_desired_curvature,
+                                                      self.curvature, CS.vEgo, faded_allowed)
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 

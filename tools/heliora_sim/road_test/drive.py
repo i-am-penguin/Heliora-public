@@ -95,15 +95,15 @@ class _Reference:
     return st
 
 
-def drive(sc: Scenario, stack: BranchStack | None, driver: str = "car", keep_trace: bool = False) -> Drive:
-  """driver is car, car_options (with the options that are off by default), human, limit, sight, or asleep, who does nothing."""
+def drive(sc: Scenario, stack: BranchStack | None, driver: str = "shipped", keep_trace: bool = False) -> Drive:
+  """driver is a mode of the car (shipped, detector or options, see car.OPTIONS), human, limit, sight, or asleep, who does nothing."""
   sc = copy.deepcopy(sc)
   out = Drive(driver)
-  is_car = driver.startswith("car")
+  is_car = driver in ("shipped", "detector", "options")
   if is_car:
     from tools.heliora_sim.road_test.car import Car
     assert stack is not None
-    controls = Car(stack, sc, options_on=driver == "car_options")
+    controls = Car(stack, sc, driver)
     plant = _Plant(sc)
     ego = plant.state
   else:
@@ -290,5 +290,5 @@ class Result:
             "car": self.car.summary(), "human": self.human.summary(), "limit": self.limit.summary()}
 
 
-def run(sc: Scenario, stack: BranchStack, options_on: bool = False) -> Result:
-  return Result(sc, drive(sc, stack, "car_options" if options_on else "car"), drive(sc, None, "human"), drive(sc, None, "limit"), drive(sc, None, "sight"))
+def run(sc: Scenario, stack: BranchStack, mode: str = "shipped") -> Result:
+  return Result(sc, drive(sc, stack, mode), drive(sc, None, "human"), drive(sc, None, "limit"), drive(sc, None, "sight"))

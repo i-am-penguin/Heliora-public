@@ -26,7 +26,7 @@ Status key: **done** = implemented on this branch or already on the base; **part
 | FSD capability | Status | Heliora behaviour |
 |---|---|---|
 | Traffic light stop-and-go | done | `DAS_road.DAS_trafficLightColor` + `DAS_stopLineDist` plus model `shouldStop`. Red/yellow stop, creep toward the line, hold. |
-| Green-light chime | done | Rising green after a hold sets `HelioraFSDGreenChimeNow`; `soundd` plays the prompt chime. |
+| Green-light chime | done | Tesla's light turning green, or the driving model wanting to go while the driver waits first in line, sets `HelioraFSDGreenChimeNow`; `soundd` plays the prompt chime. |
 | Creeping | done | Below ~1.2 m/s, creep until the 3.5 m hold point. |
 | Stop signs | done | UAE STOP class / advisory plus stop-line distance. |
 | Yield / give way | done | GIVE_WAY advisory; slow and stop if the conflict stays close. |

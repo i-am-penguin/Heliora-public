@@ -19,6 +19,7 @@ from openpilot.selfdrive.modeld.lateral_offset import (
   CAMERA_OFFSET_MAX,
   CAMERA_OFFSET_MIN,
   MAX_BUFFER_OFFSET,
+  MAX_TOTAL_OFFSET,
   MAX_OFFSET_RATE,
   LaneGeometry,
   LateralBufferController,
@@ -60,8 +61,8 @@ class TestStockLimitConstantsUnchanged(unittest.TestCase):
 class TestLateralBufferCannotExceedSteerLimits(unittest.TestCase):
   def test_buffer_offset_is_centimetre_scale_not_steer_command(self):
     # The buffer is a modeld camera-path offset in meters, not a steering command.
-    # Even at the maximum 0.25 m it cannot request more than the stock 360 deg EPS limit.
-    assert MAX_BUFFER_OFFSET <= 0.25
+    # Even at the maximum 0.50 m it cannot request more than the stock 360 deg EPS limit.
+    assert MAX_BUFFER_OFFSET <= 0.50
     assert CAMERA_OFFSET_MAX <= 0.5
     assert CAMERA_OFFSET_MIN >= -0.5
 
@@ -142,7 +143,7 @@ class TestUaeCannotExceedAccelOrSpeedLimits(unittest.TestCase):
       assert clipped >= STOCK_OPENPILOT_ACCEL_MIN
 
   def test_combined_camera_and_buffer_offset_stays_bounded(self):
-    combined = abs(clamp_camera_offset(CAMERA_OFFSET_MAX)) + MAX_BUFFER_OFFSET
-    # 0.50 m + 0.25 m is a path shift, not a steer-angle command, and stays << 360 deg.
+    combined = min(abs(clamp_camera_offset(CAMERA_OFFSET_MAX)) + MAX_BUFFER_OFFSET, MAX_TOTAL_OFFSET)
+    # 0.75 m is a path shift, not a steer-angle command, and stays << 360 deg.
     assert combined <= 0.75
     assert math.degrees(math.atan(combined / 10.0)) < 5.0

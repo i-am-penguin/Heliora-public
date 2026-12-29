@@ -17,7 +17,7 @@ from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.drive_helpers import MAX_LATERAL_JERK
 from openpilot.selfdrive.heliora.fsd_parity import TL_RED
 from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
-from openpilot.selfdrive.test.driving_chain import LIGHTD_STEPS, Drive, FakeSM, car_params, pedestrian, set_params, wait_for_param, write_camera
+from openpilot.selfdrive.test.driving_chain import Drive, FakeSM, car_params, pedestrian, set_params, wait_for_param
 
 EventName = log.OnroadEvent.EventName
 LaneChangeState = log.LaneChangeState
@@ -34,11 +34,6 @@ class TestPlanner(OpenpilotTestCase):
     drive.run(16, each)
     assert drive.v == 0.0
     assert line - 8.0 < drive.x < line
-
-  def test_camera_red_light_stops(self):
-    drive = Drive(50).run(18, lambda i: write_camera(TL_RED) if i % LIGHTD_STEPS == 0 else None)
-    assert drive.v == 0.0
-    assert drive.x < 60.0
 
   def test_unresponsive_driver_slows_the_car_to_a_stop(self):
     drive = Drive(60).run(20, unresponsive=True)

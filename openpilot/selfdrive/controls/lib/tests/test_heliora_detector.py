@@ -51,6 +51,15 @@ class TestHelioraDetector(unittest.TestCase):
       decision = safety.apply_radar(16.0, 0.4, radar, object_tracks=tracks)
     self.assertEqual(decision.a_target, -3.48)
 
+  def test_animals_are_kept_as_one_class(self):
+    """The model has no camel. It takes one for a horse, a sheep or a cow, and not always for the same."""
+    model = YoloxNano("/no/model")
+    raw = np.zeros((3, 85), dtype=np.float32)
+    raw[:, :5] = [[100, 200, 40, 40, 1.0], [250, 200, 40, 40, 1.0], [350, 200, 40, 40, 1.0]]
+    for row, coco_class in enumerate((17, 19, 13)):  # horse, cow, bench
+      raw[row, 5 + coco_class] = 0.9
+    self.assertEqual([d.cls for d in model.decode(raw, 1.0, 0, 0, 416, 416)], ["animal", "animal"])
+
   def test_yolox_letterbox_and_blank_infer(self):
     img = np.zeros((240, 320, 3), dtype=np.uint8)
     canvas, _scale, _pad = letterbox(img, 416)

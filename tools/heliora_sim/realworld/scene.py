@@ -121,34 +121,25 @@ class RealScene:
   def project(self, x: float, y: float) -> tuple[float, float, float]:
     """Return (s, d, heading) with +d to the left of the centerline."""
     pts = self.centerline_xy
-    best_d2 = 1e18
-    best = (0.0, 0.0, 0.0)
+    if len(pts) < 2:
+      return (0.0, 0.0, 0.0)
     p = np.array([x, y], dtype=np.float64)
-    for i in range(len(pts) - 1):
-      a = pts[i]
-      b = pts[i + 1]
-      ab = b - a
-      lab2 = float(np.dot(ab, ab))
-      u = 0.0 if lab2 < 1e-12 else float(np.clip(np.dot(p - a, ab) / lab2, 0.0, 1.0))
-      q = a + u * ab
-      dxy = p - q
-      d2 = float(np.dot(dxy, dxy))
-      if d2 < best_d2:
-        best_d2 = d2
-        tang = ab / max(math.sqrt(lab2), 1e-9)
-        # left normal
-        left = np.array([-tang[1], tang[0]])
-        d = float(np.dot(dxy, left))
-        s = float(self.s[i] + u * (self.s[i + 1] - self.s[i]))
-        # Extrapolate past the logged polyline so agents behind the start
-        # keep a negative s instead of collapsing onto the ego spawn.
-        if i == 0 and u <= 0.0:
-          s = float(np.dot(p - a, tang))
-        elif i == len(pts) - 2 and u >= 1.0:
-          s = float(self.s[-1] + np.dot(p - b, tang))
-        heading = math.atan2(tang[1], tang[0])
-        best = (s, d, heading)
-    return best
+    starts, ab = pts[:-1], np.diff(pts, axis=0)
+    lab2 = np.sum(ab * ab, axis=1)
+    along = np.sum((p - starts) * ab, axis=1)
+    u = np.clip(np.divide(along, lab2, out=np.zeros(len(ab)), where=lab2 >= 1e-12), 0.0, 1.0)
+    offsets = p - (starts + u[:, None] * ab)
+    i = int(np.argmin(np.sum(offsets * offsets, axis=1)))
+    tang = ab[i] / max(math.sqrt(lab2[i]), 1e-9)
+    d = float(np.dot(offsets[i], (-tang[1], tang[0])))  # left normal
+    s = float(self.s[i] + u[i] * (self.s[i + 1] - self.s[i]))
+    # Extrapolate past the logged polyline so agents behind the start
+    # keep a negative s instead of collapsing onto the ego spawn.
+    if i == 0 and u[i] <= 0.0:
+      s = float(np.dot(p - starts[i], tang))
+    elif i == len(ab) - 1 and u[i] >= 1.0:
+      s = float(self.s[-1] + np.dot(p - pts[i + 1], tang))
+    return s, d, math.atan2(tang[1], tang[0])
 
   def to_road(self) -> Road:
     segs: list[RoadSegment] = []

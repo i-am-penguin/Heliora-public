@@ -2659,7 +2659,7 @@ struct Event {
     # DON'T change which struct it points to
     helioraMultiCamState @107 :Custom.HelioraMultiCamState;
     helioraObjectTracks @108 :Custom.HelioraObjectTracks;
-    customReserved2 @109 :Custom.CustomReserved2;
+    helioraSpeedBumps @109 :Custom.HelioraSpeedBumps;
     customReserved3 @110 :Custom.CustomReserved3;
     customReserved4 @111 :Custom.CustomReserved4;
     customReserved5 @112 :Custom.CustomReserved5;

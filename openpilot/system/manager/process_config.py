@@ -3,7 +3,7 @@ import operator
 import platform
 
 from opendbc.car.structs import car
-from openpilot.common.params import Params
+from openpilot.common.params import Params, UnknownKeyName
 from openpilot.common.hardware import PC, COMMA_HARDWARE
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 
@@ -67,6 +67,12 @@ def uae_sign_detector(started: bool, params: Params, CP: car.CarParams) -> bool:
 def heliora_vision_lights(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HelioraVisionLights")
 
+def heliora_speed_bumps(started: bool, params: Params, CP: car.CarParams) -> bool:
+  try:
+    return started and params.get_bool("HelioraSpeedBumps")
+  except UnknownKeyName:  # prebuilt params library from before this option
+    return False
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -98,6 +104,7 @@ procs = [
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", only_onroad),
   PythonProcess("uae_signd", "openpilot.selfdrive.heliora.uae_signd", uae_sign_detector),
   PythonProcess("heliora_lightd", "openpilot.selfdrive.heliora.lightd", heliora_vision_lights),
+  PythonProcess("heliora_bumpd", "openpilot.selfdrive.heliora.bumpd", heliora_speed_bumps),
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),

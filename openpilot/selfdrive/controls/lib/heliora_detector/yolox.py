@@ -1,4 +1,4 @@
-"""YOLOX-Nano ONNX decode for pedestrians, cyclists, and vehicles.
+"""YOLOX-Nano ONNX decode for pedestrians, cyclists, vehicles, and animals.
 
 License: Apache-2.0 (Megvii YOLOX). Not AGPL.
 """
@@ -19,6 +19,7 @@ COCO_CAR = 2
 COCO_MOTORCYCLE = 3
 COCO_BUS = 5
 COCO_TRUCK = 7
+COCO_ANIMALS = range(16, 24)  # dog to giraffe. There is no camel, but it takes most of them for a horse, a sheep or a dog
 KEEP_CLASSES = {
   COCO_PERSON: "pedestrian",
   COCO_BICYCLE: "cyclist",
@@ -26,7 +27,7 @@ KEEP_CLASSES = {
   COCO_MOTORCYCLE: "cyclist",
   COCO_BUS: "vehicle",
   COCO_TRUCK: "vehicle",
-}
+} | dict.fromkeys(COCO_ANIMALS, "animal")
 DEFAULT_MODEL = Path(__file__).resolve().parents[3] / "modeld" / "models" / "heliora_yolox_nano.onnx"
 MODEL_URL = "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx"
 MODEL_SHA256 = "c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d"
