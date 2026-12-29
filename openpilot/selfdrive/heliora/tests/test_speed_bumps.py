@@ -132,6 +132,12 @@ class TestVision(unittest.TestCase):
     np.testing.assert_array_equal(crop[-1, 0], [0, 0, 0])
     np.testing.assert_array_equal(crop_road(buf, (700.0, 700.0), REFERENCE_FOCAL_PX)[0][-1, 0], [114, 114, 114])  # below the frame
 
+    # The wider cut for training images shows the same road pixels around the model's view.
+    wide, wide_corner, _ = crop_road(buf, (700.0, 400.0), REFERENCE_FOCAL_PX, (1100, 560), 180)
+    assert wide.shape == (560, 1100, 3)
+    dx, dy = round(corner[0] - wide_corner[0]), round(corner[1] - wide_corner[1])
+    np.testing.assert_array_equal(wide[dy:dy + crop.shape[0], dx:dx + crop.shape[1]], crop)
+
   @unittest.skipIf(MODEL_PATH.exists(), "a trained model is installed")
   def test_no_model_means_no_detections(self):
     net = BumpNet()

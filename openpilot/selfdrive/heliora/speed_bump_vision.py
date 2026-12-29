@@ -67,7 +67,9 @@ class BumpNet(YoloxNano):
       elif self.model_path.exists():
         import importlib
         ort = importlib.import_module("onnxruntime")
-        self.session = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        self.session = ort.InferenceSession(str(self.model_path), sess_options=options, providers=["CPUExecutionProvider"])
         self.input_name = self.session.get_inputs()[0].name
       else:
         # Do not fall back to the parent's COCO model, which knows no bumps.
@@ -82,16 +84,17 @@ class BumpNet(YoloxNano):
     return super().decode(np.asarray(raw).transpose(0, 2, 1), scale, pad_x, pad_y, image_w, image_h)
 
 
-def crop_road(buf, horizon: tuple[float, float], focal: float) -> tuple[np.ndarray, tuple[float, float], float]:
+def crop_road(buf, horizon: tuple[float, float], focal: float, size: tuple[int, int] = (INPUT_SIZE, INPUT_SIZE),
+              rows_above: int = ROWS_ABOVE_HORIZON) -> tuple[np.ndarray, tuple[float, float], float]:
   """Cut the model input out of an NV12 frame.
 
   Returns the BGR crop, the frame pixel of its top left corner and the frame pixels per crop pixel.
   """
   step = focal / REFERENCE_FOCAL_PX
-  left = horizon[0] - step * INPUT_SIZE / 2
-  top = horizon[1] - step * ROWS_ABOVE_HORIZON
-  cols = np.round(left + step * np.arange(INPUT_SIZE)).astype(int)
-  rows = np.round(top + step * np.arange(INPUT_SIZE)).astype(int)
+  left = horizon[0] - step * size[0] / 2
+  top = horizon[1] - step * rows_above
+  cols = np.round(left + step * np.arange(size[0])).astype(int)
+  rows = np.round(top + step * np.arange(size[1])).astype(int)
   inside = ((rows >= 0) & (rows < buf.height))[:, None] & ((cols >= 0) & (cols < buf.width))[None, :]
   cols, rows = np.clip(cols, 0, buf.width - 1), np.clip(rows, 0, buf.height - 1)
 
