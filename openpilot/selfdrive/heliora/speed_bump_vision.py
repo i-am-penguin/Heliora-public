@@ -33,8 +33,8 @@ class SeenBump:
   prob: float
 
 
-class _TinygradSession:
-  """The compiled model, with the one onnxruntime call that YoloxNano uses. This is what runs on the comma."""
+class TinygradSession:
+  """A compiled model, with the one onnxruntime call that is used here. This is what runs on the comma."""
 
   def __init__(self, name: str):
     from tinygrad.tensor import Tensor
@@ -63,7 +63,7 @@ class BumpNet(YoloxNano):
   def _load(self) -> None:
     try:
       if self.model_path == MODEL_PATH and COMPILED_PATH.exists():
-        self.session = _TinygradSession(MODEL_PATH.stem)
+        self.session = TinygradSession(MODEL_PATH.stem)
       elif self.model_path.exists():
         import importlib
         ort = importlib.import_module("onnxruntime")
@@ -82,6 +82,20 @@ class BumpNet(YoloxNano):
     return super().decode(np.asarray(raw).transpose(0, 2, 1), scale, pad_x, pad_y, image_w, image_h)
 
 
+def sample_nv12(buf, left: float, top: float, step: float, width: int, height: int) -> tuple[np.ndarray, np.ndarray]:
+  """Cut a window out of an NV12 frame, taking one pixel per `step`. Returns it as BGR, and which pixels lie inside the frame."""
+  cols = np.round(left + step * np.arange(width)).astype(int)
+  rows = np.round(top + step * np.arange(height)).astype(int)
+  inside = ((rows >= 0) & (rows < buf.height))[:, None] & ((cols >= 0) & (cols < buf.width))[None, :]
+  cols, rows = np.clip(cols, 0, buf.width - 1), np.clip(rows, 0, buf.height - 1)
+
+  data = np.frombuffer(buf.data, dtype=np.uint8)
+  y = data[rows[:, None] * buf.stride + cols[None, :]].astype(np.float32)
+  uv = buf.uv_offset + (rows[:, None] // 2) * buf.stride + (cols[None, :] // 2) * 2
+  u, v = data[uv].astype(np.float32) - 128.0, data[uv + 1].astype(np.float32) - 128.0
+  return np.stack([y + 1.772 * u, y - 0.344 * u - 0.714 * v, y + 1.402 * v], axis=-1), inside
+
+
 def crop_road(buf, horizon: tuple[float, float], focal: float) -> tuple[np.ndarray, tuple[float, float], float]:
   """Cut the model input out of an NV12 frame.
 
@@ -90,16 +104,7 @@ def crop_road(buf, horizon: tuple[float, float], focal: float) -> tuple[np.ndarr
   step = focal / REFERENCE_FOCAL_PX
   left = horizon[0] - step * INPUT_SIZE / 2
   top = horizon[1] - step * ROWS_ABOVE_HORIZON
-  cols = np.round(left + step * np.arange(INPUT_SIZE)).astype(int)
-  rows = np.round(top + step * np.arange(INPUT_SIZE)).astype(int)
-  inside = ((rows >= 0) & (rows < buf.height))[:, None] & ((cols >= 0) & (cols < buf.width))[None, :]
-  cols, rows = np.clip(cols, 0, buf.width - 1), np.clip(rows, 0, buf.height - 1)
-
-  data = np.frombuffer(buf.data, dtype=np.uint8)
-  y = data[rows[:, None] * buf.stride + cols[None, :]].astype(np.float32)
-  uv = buf.uv_offset + (rows[:, None] // 2) * buf.stride + (cols[None, :] // 2) * 2
-  u, v = data[uv].astype(np.float32) - 128.0, data[uv + 1].astype(np.float32) - 128.0
-  bgr = np.stack([y + 1.772 * u, y - 0.344 * u - 0.714 * v, y + 1.402 * v], axis=-1)
+  bgr, inside = sample_nv12(buf, left, top, step, INPUT_SIZE, INPUT_SIZE)
   bgr[~inside] = 114.0
   return np.clip(bgr, 0, 255).astype(np.uint8), (left, top), step
 

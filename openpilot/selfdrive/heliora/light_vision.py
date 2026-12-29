@@ -1,179 +1,209 @@
-"""Road-camera traffic-light and stop-sign classifier. For comparison only: nothing brakes for its readings.
+"""Finds traffic lights in the road camera, and decides if a red one is ahead of this car.
 
-Uses the public sunnypilot speed-limit cutter + classifier (CC BY-NC-SA 4.0). The networks were made for
-speed signs. On comma's public demo drive they read red at green lights and on roads without a light.
-Inference is capped at 5 Hz so cutter (~30 ms) plus up to five classifier crops stays inside a comma four
-budget beside the driving model.
+The network is lightd-v4 by Sculptor AI (CC BY-NC-SA 4.0, see models/LICENSE.lightd-v4), used as published. It was made for the
+comma four's road camera and has been checked by its makers in daylight only. It finds lights, reads their colour and arrows,
+but doesn't know which lane they are for, how far they are, or whether they stand still. RedLightTracker works that out.
 """
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass
+import math
+from collections import deque
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 
-from openpilot.selfdrive.heliora.fsd_parity import TL_GREEN, TL_NONE, TL_RED, TL_YELLOW
+from openpilot.selfdrive.heliora.speed_bump_vision import REFERENCE_FOCAL_PX, TinygradSession, sample_nv12
 
-MODELS = Path(__file__).resolve().parent / "models"
-CUTTER_PATH = MODELS / "sunnypilot_sign_cutter.onnx"
-CLASSIFIER_PATH = MODELS / "sunnypilot_sign_classifier.onnx"
-CONTRACT_PATH = MODELS / "sunnypilot_sign_classifier.contract.json"
-# Fine-tuned light/stop classifier (heliora/v5-train): same 160x160 crop input, six outputs.
-FINETUNED_CLASSIFIER_PATH = MODELS / "heliora_traffic_lights.onnx"
-FINETUNED_CLASSES = ["red", "amber", "green", "off", "stop", "give_way"]
-FINETUNED_LABELS = {
-  "red": "traffic_light_red",
-  "amber": "traffic_light_amber",
-  "green": "traffic_light_green",
-  "off": "traffic_light_off",
-  "stop": "other_sign:stop",
-  "give_way": "other_sign:give_way",
-}
+MODEL_PATH = Path(__file__).resolve().parent / "models" / "lightd_v4.onnx"
+COMPILED_PATH = Path(__file__).resolve().parents[1] / "modeld" / "models" / "lightd_v4_tinygrad.safetensors"
+VIEW_W, VIEW_H = 1344, 384  # the band above the horizon
+STRIDE = 4
+RED, YELLOW, GREEN, OFF, UNSURE = range(5)
 
-DETECT_HZ = 5.0
-CUTTER_SCORE = 0.30
-MAX_BOXES = 5
-BAND_W = 896
-BAND_H = 288
-CROP = 160
-IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+SCORE = 0.54  # the makers' operating point
+SCORE_KNOWN = 0.40  # to keep following a light that was already found
+COLOR_SURE = 0.7  # an unlit light is often read as a weak red
+GATE_PX = 24.0
+SIGMA_PX = 8.0  # how far the car's pitch moves a light in the picture
+HEIGHTS = np.arange(1.5, 8.01, 0.25)  # of a light above the camera, m
+HEIGHT, HEIGHT_SIGMA = 4.5, 0.8
+MOVES_CHI2 = 4.0
+MOVES_AFTER_M = 5.0
+MAX_M = 100.0
+MAX_SIDE_M = 15.0
+MAX_START_SPEED = 100 / 3.6
+RED_VOTES, VOTES = 4, 5
+LOST_S = 1.0
+STOP_BEFORE_LIGHT_M = 20.0  # most lights hang over the far side of the junction
+MAX_BRAKE = 3.4
+COMMITTED_BRAKE = 3.0
 
-# Higher means more cautious for a longitudinal stop decision.
-_LIGHT_RANK = {TL_NONE: 0, TL_GREEN: 1, TL_YELLOW: 2, TL_RED: 3}
 
-CHRONOS_DROP_IN = False
-CHRONOS_REASON = " ".join((
-  "Chronos and Chronos 1.1 are sunnypilot modeld_v2 tinygrad pickles",
-  "(driving_models_v27.json, Hugging Face sunnypilot/sunnypilot_models_v1, MIT).",
-  "Heliora modeld loads comma driving_supercombo tinygrad safetensors, so Chronos",
-  "is not a drop-in driving model. HelioraChronosDrivingModel stays OFF.",
-))
+@dataclass(frozen=True)
+class Light:
+  """A light in pixels of the comma four's road camera, right of and above the point the car drives to."""
+  x: float
+  y: float
+  color: int
+  arrow: bool  # for a turn
+  score: float
+
+
+class LightNet:
+  """Compiled with tinygrad on the comma, which has no onnxruntime. The ONNX file is for a PC."""
+
+  def __init__(self) -> None:
+    self.available = False
+    self.fallback_reason = ""
+    try:
+      if COMPILED_PATH.exists():
+        self._session = TinygradSession(MODEL_PATH.stem)
+      else:
+        import importlib
+        ort = importlib.import_module("onnxruntime")
+        self._session = ort.InferenceSession(str(MODEL_PATH), providers=["CPUExecutionProvider"])
+      self.available = True
+    except Exception as exc:
+      self.fallback_reason = f"light detector failed to load: {exc}"
+
+  def infer(self, buf, center_x: float, horizon: tuple[float, float], focal: float) -> list[Light]:
+    step = focal / REFERENCE_FOCAL_PX
+    left, top = center_x - step * VIEW_W / 2, round(horizon[1]) - step * VIEW_H
+    bgr, inside = sample_nv12(buf, left, top, step, VIEW_W, VIEW_H)
+    bgr[~inside] = 0.0
+    rgb = np.clip(bgr[..., ::-1], 0, 255).astype(np.uint8).astype(np.float32)
+    out = self._session.run(None, {"img": rgb.transpose(2, 0, 1)[None]})[0][0]
+    return decode(out, (horizon[0] - left) / step)
+
+
+def decode(out: np.ndarray, horizon_x: float) -> list[Light]:
+  lights = []
+  for row, col in zip(*np.nonzero(out[0] * out[1] >= SCORE_KNOWN), strict=True):
+    cell = out[:, row, col]
+    color = int(np.argmax(cell[6:10]))
+    lights.append(Light(x=float((col + cell[4]) * STRIDE - horizon_x), y=float(VIEW_H - (row + cell[5]) * STRIDE),
+                        color=color if cell[6 + color] >= COLOR_SURE else UNSURE, arrow=bool(cell[11] + cell[12] > 0.5), score=float(cell[0])))
+  return lights
 
 
 @dataclass
-class VisionLights:
-  traffic_light: int = TL_NONE
-  stop_sign: bool = False
-  give_way: bool = False
-  confidence: float = 0.0
-  label: str = ""
+class Track:
+  """One light over time. `driven` is how far the car had come, so the light's own place on that scale stays the same."""
+  x: float
+  y: float
+  color: int
+  driven: deque = field(default_factory=lambda: deque(maxlen=40))
+  ys: deque = field(default_factory=lambda: deque(maxlen=40))
+  colors: deque = field(default_factory=lambda: deque(maxlen=VOTES))
+  arrows: deque = field(default_factory=lambda: deque(maxlen=15))
+  unseen_s: float = 0.0
+  could_go: bool = False  # it was green or yellow before
+  passing: bool = False
+  place: float = 0.0
+  height: float = HEIGHT
+  moves: bool = False
+
+  def see(self, light: Light, driven: float) -> None:
+    self.x, self.y, self.color, self.unseen_s = light.x, light.y, light.color, 0.0
+    self.driven.append(driven)
+    self.ys.append(max(light.y, 1.0))
+    self.colors.append(light.color)
+    self.arrows.append(light.arrow)
+    self.could_go |= light.color in (GREEN, YELLOW)
+    self._locate()
+
+  def _locate(self) -> None:
+    """A light that stands still rises in the picture as the car comes closer, and how fast gives its height and distance."""
+    s, y = np.array(self.driven), np.array(self.ys)
+    places = s + REFERENCE_FOCAL_PX * HEIGHTS[:, None] / y
+    weights = (y ** 2 / (SIGMA_PX * REFERENCE_FOCAL_PX * HEIGHTS[:, None])) ** 2
+    mean = np.sum(places * weights, axis=1) / np.sum(weights, axis=1)
+    misfit = np.sum(weights * (places - mean[:, None]) ** 2, axis=1)
+    best = int(np.argmin(misfit + ((HEIGHTS - HEIGHT) / HEIGHT_SIGMA) ** 2))
+    self.place, self.height = float(mean[best]), float(HEIGHTS[best])
+    self.moves = s[-1] - s[0] > MOVES_AFTER_M and misfit[best] / len(s) > MOVES_CHI2
+
+  def expected(self, driven: float) -> tuple[float, float]:
+    y = REFERENCE_FOCAL_PX * self.height / max(self.place - driven, 1.0)
+    return self.x * y / max(self.y, 1.0), y
+
+  def side_m(self) -> float:
+    return self.x * self.height / max(self.y, 1.0)
+
+  def votes(self, color: int) -> int:
+    return sum(c == color for c in self.colors)
+
+  @property
+  def for_us(self) -> bool:
+    return not self.moves and sum(self.arrows) * 2 <= len(self.arrows) and abs(self.side_m()) < MAX_SIDE_M
 
 
-def _softmax_label(logits: np.ndarray, classes: list[str]) -> tuple[str, float]:
-  x = np.asarray(logits, dtype=np.float32).reshape(-1)
-  x = x - float(np.max(x))
-  e = np.exp(x)
-  p = e / max(float(np.sum(e)), 1e-6)
-  idx = int(np.argmax(p))
-  name = classes[idx] if 0 <= idx < len(classes) else ""
-  return name, float(p[idx])
+class RedLightTracker:
+  """Says how far the car may still drive when a red light is ahead, or None."""
 
-
-def label_to_lights(label: str, confidence: float) -> VisionLights:
-  out = VisionLights(confidence=confidence, label=label)
-  if confidence < 0.45:
-    return out
-  if label.endswith("traffic_light_red"):
-    out.traffic_light = TL_RED
-  elif label.endswith("traffic_light_amber"):
-    out.traffic_light = TL_YELLOW
-  elif label.endswith("traffic_light_green"):
-    out.traffic_light = TL_GREEN
-  elif label.endswith("traffic_light_off"):
-    out.traffic_light = TL_NONE
-  elif label.endswith(":stop") or label == "other_sign:stop":
-    out.stop_sign = True
-  elif label.endswith("give_way"):
-    out.give_way = True
-  return out
-
-
-def _resize_rgb(img: np.ndarray, width: int, height: int) -> np.ndarray:
-  # Nearest-neighbour keeps the daemon free of OpenCV.
-  h, w = img.shape[:2]
-  ys = (np.linspace(0, h - 1, height)).astype(np.int32)
-  xs = (np.linspace(0, w - 1, width)).astype(np.int32)
-  return img[ys][:, xs]
-
-
-class LightVision:
   def __init__(self) -> None:
-    self.ready = False
-    self._cutter: Any = None
-    self._classifier: Any = None
-    self._classes: list[str] = []
-    self._finetuned = False
-    try:
-      import onnxruntime as ort  # type: ignore[import-not-found]
-      if not CUTTER_PATH.exists() or not CLASSIFIER_PATH.exists():
-        return
-      opts = ort.SessionOptions()
-      opts.intra_op_num_threads = 1
-      opts.inter_op_num_threads = 1
-      providers = ["CPUExecutionProvider"]
-      self._cutter = ort.InferenceSession(str(CUTTER_PATH), sess_options=opts, providers=providers)
-      if FINETUNED_CLASSIFIER_PATH.exists():
-        self._classifier = ort.InferenceSession(str(FINETUNED_CLASSIFIER_PATH), sess_options=opts, providers=providers)
-        self._classes = list(FINETUNED_CLASSES)
-        self._finetuned = True
-      else:
-        self._classifier = ort.InferenceSession(str(CLASSIFIER_PATH), sess_options=opts, providers=providers)
-        contract = json.loads(CONTRACT_PATH.read_text())
-        self._classes = list(contract["output"]["classes"])
-      self.ready = True
-    except Exception:
-      self.ready = False
+    self.tracks: list[Track] = []
+    self.driven = 0.0
+    self.target: Track | None = None
 
-  def infer(self, rgb: np.ndarray) -> VisionLights:
-    if not self.ready or rgb is None or rgb.ndim != 3:
-      return VisionLights()
-    frame_h, frame_w = rgb.shape[:2]
-    scale = BAND_W / float(max(frame_w, 1))
-    band_src_h = min(frame_h, int(round(BAND_H / scale)))
-    band = _resize_rgb(rgb[:band_src_h], BAND_W, BAND_H).astype(np.float32) / 255.0
-    inp = np.transpose(band, (2, 0, 1))[None, ...]
-    out = self._cutter.run(None, {self._cutter.get_inputs()[0].name: inp})[0][0]
-    heat, log_w, log_h, off_x, off_y = out
-    boxes: list[tuple[float, float, float, float, float]] = []
-    for y in range(1, heat.shape[0] - 1):
-      for x in range(1, heat.shape[1] - 1):
-        score = float(heat[y, x])
-        if score < CUTTER_SCORE:
-          continue
-        if score < float(np.max(heat[y - 1:y + 2, x - 1:x + 2])):
-          continue
-        cx = (x + float(off_x[y, x])) * 8.0
-        cy = (y + float(off_y[y, x])) * 8.0
-        bw = float(np.exp(log_w[y, x]))
-        bh = float(np.exp(log_h[y, x]))
-        boxes.append((score, cx, cy, bw, bh))
-    boxes.sort(reverse=True)
-    best = VisionLights()
-    frame_scale = frame_w / float(BAND_W)
-    for _score, cx, cy, bw, bh in boxes[:MAX_BOXES]:
-      x0 = int(max(0, (cx - bw / 2.0) * frame_scale))
-      y0 = int(max(0, (cy - bh / 2.0) * frame_scale))
-      x1 = int(min(frame_w, (cx + bw / 2.0) * frame_scale))
-      y1 = int(min(frame_h, (cy + bh / 2.0) * frame_scale))
-      if x1 - x0 < 2 or y1 - y0 < 2:
-        continue
-      crop = _resize_rgb(rgb[y0:y1, x0:x1], CROP, CROP).astype(np.float32) / 255.0
-      crop = (crop - IMAGENET_MEAN) / IMAGENET_STD
-      tensor = np.transpose(crop, (2, 0, 1))[None, ...].astype(np.float32)
-      logits = self._classifier.run(None, {self._classifier.get_inputs()[0].name: tensor})[0]
-      label, conf = _softmax_label(logits, self._classes)
-      if self._finetuned:
-        label = FINETUNED_LABELS.get(label, label)
-      seen = label_to_lights(label, conf)
-      if seen.traffic_light != TL_NONE and _LIGHT_RANK[seen.traffic_light] > _LIGHT_RANK[best.traffic_light]:
-        best = seen
-      elif seen.stop_sign and not best.stop_sign and best.traffic_light == TL_NONE:
-        best = seen
-      elif seen.give_way and not best.give_way and best.traffic_light == TL_NONE and not best.stop_sign:
-        best = seen
-      elif best.label == "" and seen.confidence > best.confidence:
-        best = seen
-    return best
+  def update(self, dt: float, v_ego: float, lights: list[Light], gas_pressed: bool = False) -> float | None:
+    self.driven += max(0.0, v_ego) * dt
+    self._match(dt, lights)
+    if gas_pressed:
+      # The driver knows better, also about the lights beside this one
+      for track in self.tracks:
+        track.passing = True
+      self.target = None
+      return None
+    if self.target is not None and not self._still_red(self.target):
+      self.target = None
+    reds = [t for t in self.tracks if t.unseen_s == 0.0 and self._is_red(t, v_ego)]
+    if reds:
+      self.target = min(reds, key=lambda t: t.place)
+    return None if self.target is None else max(0.5, self.target.place - self.driven - STOP_BEFORE_LIGHT_M)
+
+  def _match(self, dt: float, lights: list[Light]) -> None:
+    free = list(lights)
+    for track in sorted(self.tracks, key=lambda t: -len(t.ys)):
+      x, y = track.expected(self.driven)
+      near = [li for li in free if max(abs(li.x - x), abs(li.y - y)) < GATE_PX]
+      if near:
+        light = min(near, key=lambda li: math.hypot(li.x - x, li.y - y))
+        free.remove(light)
+        track.see(light, self.driven)
+      else:
+        track.unseen_s += dt
+        track.colors.append(None)
+    self.tracks = [t for t in self.tracks if t is self.target or t.unseen_s <= LOST_S]
+    for light in free:
+      if light.score >= SCORE:
+        self.tracks.append(Track(light.x, light.y, light.color))
+        self.tracks[-1].see(light, self.driven)
+
+  def _is_red(self, track: Track, v_ego: float) -> bool:
+    if track is self.target:
+      return track.color == RED
+    distance = track.place - self.driven
+    if track.passing or track.color != RED or track.votes(RED) < RED_VOTES or not track.for_us or not 0.0 < distance < MAX_M:
+      return False
+    if self._green_beside(track) or v_ego > MAX_START_SPEED:
+      return False
+    # It just turned red and the car can't stop at the line any more, or it can't even stop before the light
+    committed = track.could_go and v_ego ** 2 > 2 * COMMITTED_BRAKE * max(distance - STOP_BEFORE_LIGHT_M, 0.0)
+    track.passing = v_ego > 2.0 and (committed or v_ego ** 2 > 2 * MAX_BRAKE * distance)
+    return not track.passing
+
+  def _still_red(self, track: Track) -> bool:
+    if self.driven > track.place or track.moves or self._green_beside(track):
+      return False
+    if track.unseen_s == 0.0:
+      return track.color in (RED, OFF, UNSURE)
+    # Close to the light it leaves the picture at the top, and the red still counts
+    return track.expected(self.driven)[1] > VIEW_H - GATE_PX or track.unseen_s <= LOST_S
+
+  def _green_beside(self, red: Track) -> bool:
+    """Green for driving on at the same junction or a nearer one, so the red is for another lane, or not reached yet."""
+    reach = 1.3 * (red.place - self.driven) + 10.0
+    return any(t.for_us and t.unseen_s <= 0.5 and t.color == GREEN and t.votes(GREEN) >= 2 and 0.0 < t.place - self.driven < reach
+               for t in self.tracks)
