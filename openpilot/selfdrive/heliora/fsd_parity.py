@@ -22,8 +22,9 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any
 
-from openpilot.selfdrive.heliora.nav_lane_change import Lane, NavLaneChangePlanner, NavLaneInputs
+from openpilot.selfdrive.heliora.nav_lane_change import SETTLE_S, Lane, NavLaneChangePlanner, NavLaneInputs, Steady
 
+OVERTAKE_LANE_CONFIRM_S = 1.0  # the lane to the left must be seen this long without a break
 TESLA_ACCEL_MIN = -3.48
 TESLA_ACCEL_MAX = 2.0
 KPH_TO_MS = 1.0 / 3.6
@@ -362,6 +363,8 @@ class FSDPlanner:
   _stop_sign_done: bool = False
   _nav_lanes: NavLaneChangePlanner = field(default_factory=NavLaneChangePlanner)
   _t: float = 0.0
+  _overtake_lane: Steady = field(default_factory=lambda: Steady(OVERTAKE_LANE_CONFIRM_S, 0.0))
+  _overtake_after: float = -math.inf
 
   def reset(self) -> None:
     self._prev_light = TL_NONE
@@ -376,9 +379,10 @@ class FSDPlanner:
     self._stop_dwell_s = 0.0
     self._stop_sign_done = False
     self._nav_lanes.reset()
+    self._overtake_lane = Steady(OVERTAKE_LANE_CONFIRM_S, 0.0)
+    self._overtake_after = -math.inf
 
   def _plan_nav_lanes(self, inp: FSDInputs, v: float):
-    self._t = inp.t_s if math.isfinite(inp.t_s) else self._t + 0.05
     return self._nav_lanes.update(NavLaneInputs(
       t=self._t, v_ego=v,
       maneuver_type=inp.nav_maneuver_type, modifier=inp.nav_modifier, desire=inp.nav_desire,
@@ -400,6 +404,7 @@ class FSDPlanner:
 
   def update(self, inp: FSDInputs) -> FSDOutputs:
     out = FSDOutputs()
+    self._t = inp.t_s if math.isfinite(inp.t_s) else self._t + 0.05
     v = max(0.0, float(inp.v_ego) if math.isfinite(inp.v_ego) else 0.0)
     a_candidates: list[tuple[float, str]] = []
 
@@ -753,8 +758,14 @@ class FSDPlanner:
 
     # --- Auto lane change for speed (keep-right UAE: pass on the left) ---
     route_owns_lane = nav is not None and nav.hold_other_changes
+    # The driver may leave the indicator on after a change, so an offer starts the next one at once.
+    # It takes a lane that is really there, and a pause to look at the new neighbor first.
+    if inp.lane_change_active:
+      self._overtake_after = self._t + SETTLE_S
+      self._overtake_lane = Steady(OVERTAKE_LANE_CONFIRM_S, 0.0)
+    overtake_ok = self._overtake_lane.update(bool(inp.lane_to_left and inp.nav_lane_left_ok), self._t) and self._t >= self._overtake_after
     if self.enable_auto_lc and out.proposed_lane_change == "none" and not inp.no_lane_change_zone and not route_owns_lane:
-      if inp.slower_lead and inp.lane_to_left and not inp.left_blindspot and v > 12.0:
+      if inp.slower_lead and overtake_ok and not inp.left_blindspot and v > 12.0:
         out.proposed_lane_change = "left"
 
     # UAE law: never steer across a line unless the indicator is on.

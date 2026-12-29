@@ -9,8 +9,8 @@ import openpilot.cereal.messaging as messaging
 from openpilot.selfdrive.heliora.fsd_parity import FSDInputs, FSDPlanner
 from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime
 from openpilot.selfdrive.heliora.nav_lane_change import (
-  APPROACH_DECEL_MAX, COMMIT_MIN_M, Kind, Lane, NavLaneChangePlanner, NavLaneInputs, Phase, adjacent_lane_ok, classify, commit_distance_m, format_distance,
-  planning_horizon_m,
+  APPROACH_DECEL_MAX, COMMIT_MIN_M, Kind, Lane, NavLaneChangePlanner, NavLaneInputs, Phase, Steady, adjacent_lane_ok, classify, commit_distance_m,
+  format_distance, planning_horizon_m, signal_distance_m,
 )
 from openpilot.selfdrive.heliora.offline_nav import RoutePlan, RouteStep, UAEOfflineRouter, is_maneuver, maneuver_legs
 from openpilot.selfdrive.navigation.navd import RouteEngine, set_banner
@@ -56,6 +56,24 @@ class TestClassify(unittest.TestCase):
       (("exit roundabout", "left"), (Kind.ROUNDABOUT_EXIT, "right")),
       (("continue", "slight left"), (Kind.THROUGH, "none")),
       (("arrive", "right"), (Kind.NONE, "none")),
+      (("depart", ""), (Kind.NONE, "none")),
+      ((None, None, None), (Kind.NONE, "none")),
+      (("uturn", ""), (Kind.TURN, "left")),
+      (("turn", "u-turn"), (Kind.TURN, "left")),
+      (("turn", ""), (Kind.THROUGH, "none")),
+      (("end of road", "sharp right"), (Kind.TURN, "right")),
+      (("continue", "left"), (Kind.TURN, "left")),
+      (("continue", "straight"), (Kind.THROUGH, "none")),
+      (("exit", ""), (Kind.EXIT, "right")),
+      (("on ramp", "left"), (Kind.EXIT, "left")),
+      (("rotary", "right"), (Kind.ROUNDABOUT, "right")),
+      (("exit rotary", ""), (Kind.ROUNDABOUT_EXIT, "right")),
+      (("roundabout", "", "keepRight"), (Kind.ROUNDABOUT, "none")),
+      (("roundabout", "", "turnRight"), (Kind.ROUNDABOUT, "right")),
+      (("roundabout", "left", "keepRight"), (Kind.ROUNDABOUT, "left")),
+      (("merge", "slight left"), (Kind.MERGE, "left")),
+      (("merge", ""), (Kind.NONE, "none")),
+      (("fork", ""), (Kind.THROUGH, "none")),
     ):
       with self.subTest(args=args):
         self.assertEqual(classify(*args), expected)
@@ -95,6 +113,12 @@ class TestNeighbourLane(unittest.TestCase):
     self.assertFalse(adjacent_lane_ok(1.8, 5.4, 3.0, 0.1))   # barrier inside the "lane"
     self.assertFalse(adjacent_lane_ok(1.8, 3.0))
     self.assertFalse(adjacent_lane_ok(1.8, float("nan")))
+    self.assertFalse(adjacent_lane_ok(float("nan"), 5.4))
+    self.assertFalse(adjacent_lane_ok(1.8, 6.8))              # two lanes away
+    self.assertTrue(adjacent_lane_ok(1.8, 4.8, 6.0, 0.1))    # narrow lane with room beyond it
+    self.assertTrue(adjacent_lane_ok(1.8, 4.8, 5.5, 0.1))
+    for edge, std in ((float("nan"), 0.1), (4.9, None), (4.9, 0.6), (None, 0.1)):  # an unknown edge proves nothing
+      self.assertTrue(adjacent_lane_ok(1.8, 4.8, edge, std))
 
   def test_width_limits(self):
     for width, ok in ((2.5, False), (2.7, True), (4.7, True), (4.9, False)):
@@ -169,6 +193,277 @@ class TestPlannerRules(unittest.TestCase):
     self.assertEqual(commit_distance_m(0.0), COMMIT_MIN_M)
 
 
+  def test_numbers_the_driver_feels(self):
+    """Written out on purpose: a change to any of these is a change to how the car behaves."""
+    self.assertEqual([commit_distance_m(v) for v in (10.0, 20.0, 40.0)], [40.0, 60.0, 120.0])
+    self.assertAlmostEqual(planning_horizon_m(30.0, 1), 450.0)
+    self.assertAlmostEqual(planning_horizon_m(30.0, 3), 1170.0)
+    self.assertEqual((planning_horizon_m(2.0, 1), planning_horizon_m(40.0, 6)), (150.0, 2000.0))
+    self.assertEqual([signal_distance_m(Kind.TURN, v) for v in (8.0, 20.0)], [60.0, 100.0])
+    self.assertAlmostEqual(signal_distance_m(Kind.EXIT, V120), 344.4, delta=0.1)
+    self.assertAlmostEqual(signal_distance_m(Kind.EXIT, 60.0 / 3.6), 83.3, delta=0.1)
+
+  def times(self, seconds, **kw):
+    """Times of the chimes while stuck in one situation."""
+    p = NavLaneChangePlanner()
+    return [round(i * 0.05, 2) for i in range(int(seconds / 0.05)) if self.step(p, i * 0.05, **kw).chime]
+
+  def test_reminder_timing(self):
+    self.assertEqual(self.times(60.0, distance_m=1200.0), [0.0, 8.0, 16.0])
+    self.assertEqual(self.times(60.0, distance_m=300.0), [0.0, 8.0, 16.0])  # urgent from the start, so no extra one
+    self.assertEqual(self.times(8.0, distance_m=1200.0, driver_steer="right"), [0.0, 3.0, 6.0])
+    self.assertEqual(self.times(8.0, distance_m=1200.0, driver_steer="left"), [0.0])
+
+  def test_one_urgent_reminder_when_time_runs_short(self):
+    p = NavLaneChangePlanner()
+    chimes, texts = [], {}
+    for i in range(2400):
+      d = 1700.0 - 1.0 * i  # 20 m/s
+      if d < 70.0:
+        break
+      plan = self.step(p, i * 0.05, v_ego=20.0, distance_m=d)
+      texts[d] = plan.advisory
+      if plan.chime:
+        chimes.append(d)
+    self.assertEqual(len(chimes), 4)
+    self.assertAlmostEqual(chimes[3], 60.0 + 4 * 7.0 * 20.0, delta=2.0)
+    self.assertFalse(texts[700.0].endswith("now"))
+    self.assertTrue(texts[600.0].endswith("tap right indicator now"))
+
+  def test_never_two_chimes_within_three_seconds(self):
+    """The side fills and clears, and the maneuver changes, all just after a chime."""
+    p = NavLaneChangePlanner()
+    chimes = []
+    for i in range(400):
+      t = i * 0.05
+      plan = self.step(p, t, distance_m=1200.0, right_occupied=0.5 < t < 1.0, modifier="right" if t < 1.5 else "left", lane_left=True)
+      if plan.chime:
+        chimes.append(t)
+    self.assertGreaterEqual(min(b - a for a, b in itertools.pairwise(chimes)), 3.0 - 1e-6)
+
+  def test_signal_reminders_for_the_maneuver_itself(self):
+    p = NavLaneChangePlanner()
+    chimes = []
+    for d in range(250, 0, -1):  # 20 m/s, already in the right lane
+      plan = self.step(p, (250 - d) * 0.05, maneuver_type="turn", v_ego=20.0, distance_m=float(d), lane_right=False)
+      self.assertEqual(plan.advisory.endswith("tap right indicator"), d <= 100)
+      if plan.chime:
+        chimes.append(d)
+    self.assertEqual(len(chimes), 2)
+    self.assertEqual(chimes[0], 100)
+    self.assertLessEqual(chimes[1], 50)
+
+  def test_opposite_indicator_silences_the_signal_reminder(self):
+    for kw in ({"left_indicator": True}, {"left_indicator": True, "right_indicator": True}):
+      plan = self.step(NavLaneChangePlanner(), 0.0, distance_m=60.0, lane_right=False, **kw)
+      self.assertEqual((plan.chime, plan.desire, plan.a_approach), (False, "none", float("inf")))
+      self.assertNotIn("tap", plan.advisory)
+
+  def test_slowing_starts_late_and_stays_gentle(self):
+    p = NavLaneChangePlanner()
+    accel = {}
+    for d in range(400, 0, -5):
+      accel[d] = self.step(p, (400 - d) * 0.01, maneuver_type="turn", modifier="right", v_ego=20.0, distance_m=float(d), lane_right=False).a_approach
+    # (20^2 - 8.33^2) / (2 * 1.2) = 138 m
+    self.assertEqual([d for d, a in accel.items() if a < 0.0][0], 135)
+    self.assertAlmostEqual(accel[135], -1.224, delta=0.001)
+    self.assertEqual(min(accel.values()), -1.8)
+
+  def test_slowing_holds_the_target_speed(self):
+    p = NavLaneChangePlanner()
+    self.step(p, 0.0, maneuver_type="turn", v_ego=20.0, distance_m=100.0, lane_right=False)
+    turn: dict[str, Any] = {"maneuver_type": "turn", "distance_m": 60.0, "lane_right": False}
+    self.assertAlmostEqual(self.step(p, 1.0, v_ego=30.0 / 3.6, **turn).a_approach, 0.0, delta=1e-6)
+    self.assertAlmostEqual(self.step(p, 1.1, v_ego=30.0 / 3.6 - 1.0, **turn).a_approach, 0.5, delta=1e-6)
+    self.assertAlmostEqual(self.step(p, 1.2, v_ego=2.0, **turn).a_approach, 1.0, delta=1e-6)
+    self.assertLess(self.step(p, 1.3, v_ego=9.0, **turn).a_approach, 0.0)
+
+  def test_exit_slows_only_while_signalled(self):
+    p = NavLaneChangePlanner()
+    kw: dict[str, Any] = {"distance_m": 250.0, "lane_right": False}
+    self.assertLess(self.step(p, 0.0, right_indicator=True, **kw).a_approach, -1.2)
+    self.assertEqual(self.step(p, 0.1, **kw).a_approach, float("inf"))
+    self.assertEqual(self.step(p, 0.2, right_indicator=True, left_indicator=True, **kw).a_approach, float("inf"))
+
+  def test_forks_and_merges_never_slow_the_car(self):
+    for kind in ("fork", "merge"):
+      plan = self.step(NavLaneChangePlanner(), 0.0, maneuver_type=kind, distance_m=60.0, lane_right=False, right_indicator=True)
+      self.assertEqual((plan.a_approach, plan.desire), (float("inf"), "keepRight"))
+
+  def test_desires(self):
+    for mtype, modifier, v, desire in (
+      ("turn", "left", 10.0, "turnLeft"), ("turn", "right", 10.0, "turnRight"), ("turn", "right", 15.0, "none"),
+      ("off ramp", "left", 30.0, "keepLeft"), ("fork", "slight left", 30.0, "keepLeft"), ("roundabout", "right", 8.0, "turnRight"),
+    ):
+      with self.subTest((mtype, modifier, v)):
+        side = {"left_indicator": "left" in modifier, "right_indicator": "left" not in modifier}
+        near: dict[str, Any] = {"maneuver_type": mtype, "modifier": modifier, "v_ego": v, "lane_right": False}
+        self.assertEqual(self.step(NavLaneChangePlanner(), 0.0, distance_m=30.0, **near, **side).desire, desire)
+        self.assertEqual(self.step(NavLaneChangePlanner(), 0.0, distance_m=30.0, **near).desire, "none")
+        self.assertEqual(self.step(NavLaneChangePlanner(), 0.0, distance_m=max(60.0, 4.0 * v) + 1.0, **near, **side).desire, "none")
+
+  def test_labels(self):
+    for mtype, modifier, text in (
+      ("off ramp", "right", "Exit right in 100 m"), ("fork", "slight left", "Keep left in 100 m"), ("merge", "slight left", "Merge left in 100 m"),
+      ("turn", "left", "Turn left in 100 m"), ("roundabout", "straight", "Roundabout in 100 m"), ("exit roundabout", "", "Leave the roundabout"),
+    ):
+      plan = self.step(NavLaneChangePlanner(), 0.0, maneuver_type=mtype, modifier=modifier, distance_m=105.0, v_ego=10.0, lane_right=False)
+      self.assertTrue(plan.advisory.startswith(text), plan.advisory)
+    plan = self.step(NavLaneChangePlanner(), 0.0, maneuver_type="continue", modifier="straight", lanes=(Lane(True), Lane(False)), distance_m=105.0,
+                     v_ego=10.0, lane_right=False, lane_left=True)
+    self.assertTrue(plan.advisory.startswith("Continue straight in 100 m: tap left"), plan.advisory)
+
+  def test_missed_text_names_the_maneuver_and_a_fork_is_never_missed(self):
+    for mtype, modifier, text in (("off ramp", "right", "Exit missed"), ("turn", "right", "Turn missed"), ("roundabout", "right", "Lane missed")):
+      plan = self.step(NavLaneChangePlanner(), 0.0, maneuver_type=mtype, modifier=modifier, distance_m=30.0, v_ego=10.0)
+      self.assertEqual((plan.missed, plan.phase, plan.proposal, plan.chime), (True, Phase.MISSED, "none", True))
+      self.assertTrue(plan.advisory.startswith(text), plan.advisory)
+    p = NavLaneChangePlanner()
+    self.assertFalse(self.step(p, 0.0, maneuver_type="fork", modifier="slight right", distance_m=90.0).missed)
+
+  def test_overtakes_are_held_back_near_the_maneuver(self):
+    self.assertFalse(self.step(NavLaneChangePlanner(), 0.0, v_ego=20.0, distance_m=1300.0, lane_right=False).hold_other_changes)
+    self.assertTrue(self.step(NavLaneChangePlanner(), 0.0, v_ego=20.0, distance_m=1200.0, lane_right=False).hold_other_changes)
+
+  def cross(self, p, t, side, occupied=False, **kw):
+    """Four seconds of crossing, then the wait until the next change may start."""
+    ind = {f"{side}_indicator": True}
+    self.step(p, t, **ind, **kw)
+    for i in range(1, 81):
+      plan = self.step(p, t + i * 0.05, lane_change_active=True, **ind, **kw, **({f"{side}_occupied": True} if occupied else {}))
+      self.assertEqual((plan.phase, plan.proposal), (Phase.CHANGING, "none"))
+    for i in range(81, 140):
+      plan = self.step(p, t + i * 0.05, **kw)
+      self.assertEqual(plan.proposal, "none")
+      self.assertFalse(plan.chime)
+    return t + 7.2
+
+  def test_guidance_counts_lanes_across_changes(self):
+    """Five lanes, the route uses the second from the right. The lane index has to survive seeing lanes on both sides."""
+    p = NavLaneChangePlanner()
+    lanes = (Lane(False), Lane(False), Lane(False), Lane(True), Lane(False))
+    kw: dict[str, Any] = {"lanes": lanes, "distance_m": 1200.0}
+    t = 0.0
+    for lane in range(3):
+      self.assertEqual(self.step(p, t, lane_left=lane > 0, **kw).proposal, "right", lane)
+      t = self.cross(p, t, "right", lane_left=True, **kw)
+    plan = self.step(p, t, lane_left=True, **kw)
+    self.assertEqual((plan.proposal, plan.phase), ("none", Phase.IN_POSITION))
+    # Overshooting to the edge is corrected
+    for i in range(40):
+      plan = self.step(p, t + 1.0 + i * 0.05, lane_left=True, **(kw | {"lane_right": False}))
+    self.assertEqual(plan.proposal, "left")
+
+  def test_an_aborted_change_does_not_count(self):
+    p = NavLaneChangePlanner()
+    kw: dict[str, Any] = {"lanes": (Lane(False), Lane(True)), "distance_m": 450.0}
+    self.assertEqual(self.step(p, 0.0, **kw).proposal, "right")
+    t = self.cross(p, 0.0, "right", occupied=True, **kw)
+    self.assertEqual(self.step(p, t, **kw).proposal, "right")
+    t = self.cross(p, t, "right", **(kw | {"lane_left": True, "lane_right": False}))
+    self.assertEqual(self.step(p, t, **(kw | {"lane_left": True, "lane_right": False})).proposal, "none")
+
+  def test_an_aborted_fork_change_is_offered_again(self):
+    for side in ("left", "right"):
+      p = NavLaneChangePlanner()
+      kw: dict[str, Any] = {"maneuver_type": "fork", "modifier": f"slight {side}", "distance_m": 300.0, "lane_left": True}
+      self.step(p, 0.0, **kw)
+      t = self.cross(p, 0.0, side, occupied=True, **kw)
+      self.assertEqual(self.step(p, t, **kw).proposal, side)
+
+  def test_lane_index_with_no_neighbors_in_view(self):
+    """Two lanes in the guidance but none visible: the position is unknown, so follow the maneuver side."""
+    p = NavLaneChangePlanner()
+    lanes = (Lane(False), Lane(True))
+    self.assertEqual(self.step(p, 0.0, lanes=lanes, lane_right=False, distance_m=300.0).proposal, "right")
+
+  def test_straight_over_a_roundabout_slows_without_a_signal(self):
+    plan = self.step(NavLaneChangePlanner(), 0.0, maneuver_type="roundabout", modifier="straight", v_ego=15.0, distance_m=50.0)
+    self.assertLess(plan.a_approach, -1.2)
+    self.assertEqual((plan.desire, plan.chime), ("none", False))
+
+  def test_roundabout_chimes_wait_for_the_gap_too(self):
+    """A lane reminder just before the entry, then the exit signal in a small circle, then an indicator that should be off."""
+    for mtype, modifier, kw in (("exit roundabout", "right", {}), ("roundabout", "straight", {"right_indicator": True})):
+      p = NavLaneChangePlanner()
+      chimes = []
+      for i in range(120):
+        t = i * 0.05
+        if t < 0.1:
+          plan = self.step(p, t, maneuver_type="turn", v_ego=10.0, distance_m=200.0)
+        else:
+          plan = self.step(p, t, maneuver_type=mtype, modifier=modifier, v_ego=10.0, distance_m=12.0, lane_right=False, **kw)
+          self.assertIn("indicator", plan.advisory)  # the text does not wait
+        if plan.chime:
+          chimes.append(round(t, 2))
+      self.assertEqual(chimes[:2], [0.0, 3.0], mtype)
+
+  def test_signal_reminder_waits_for_the_gap_after_a_lane_reminder(self):
+    p = NavLaneChangePlanner()
+    chimes = []
+    for i in range(140):
+      t = i * 0.05
+      # The outer lane ends one second in, so the request turns into the one for the turn itself.
+      plan = self.step(p, t, maneuver_type="turn", v_ego=10.0, distance_m=59.0 if t > 1.0 else 200.0, lane_right=t < 0.1)
+      if plan.chime:
+        chimes.append(round(t, 2))
+    self.assertEqual(len(chimes), 2)
+    self.assertAlmostEqual(chimes[1], 3.0, delta=0.06)
+
+  def test_a_car_on_the_other_side_does_not_undo_a_change(self):
+    for side, other in (("right", "left"), ("left", "right")):
+      p = NavLaneChangePlanner()
+      kw: dict[str, Any] = {"maneuver_type": "fork", "modifier": f"slight {side}", "distance_m": 300.0, "lane_left": True, f"{other}_occupied": True}
+      self.assertEqual(self.step(p, 0.0, **kw).proposal, side)
+      t = self.cross(p, 0.0, side, **kw)
+      self.assertEqual(self.step(p, t, **kw).proposal, "none", "one change is enough for a fork")
+
+  def test_unknown_lane_with_guidance(self):
+    lanes = (Lane(True), Lane(True), Lane(False), Lane(False))
+    both: dict[str, Any] = {"lanes": lanes, "lane_left": True}
+    straight = self.step(NavLaneChangePlanner(), 0.0, maneuver_type="continue", modifier="straight", **both)
+    self.assertEqual(straight.proposal, "none")  # not worth guessing
+    fork = self.step(NavLaneChangePlanner(), 0.0, maneuver_type="fork", modifier="slight left", **both)
+    self.assertEqual(fork.proposal, "left")
+
+  def test_guidance_that_changes_lane_count_starts_over(self):
+    p = NavLaneChangePlanner()
+    self.step(p, 0.0, lanes=(Lane(True), Lane(False)), lane_right=True, maneuver_type="fork", modifier="slight left")
+    plan = self.step(p, 0.1, lanes=(Lane(False), Lane(False), Lane(True)), lane_left=False, lane_right=True, maneuver_type="fork", modifier="slight right")
+    self.assertEqual(plan.proposal, "right")
+    single = self.step(NavLaneChangePlanner(), 0.0, lanes=(Lane(True),), lane_right=False)
+    self.assertEqual(single.proposal, "none")
+
+  def test_nothing_without_a_usable_maneuver(self):
+    for kw in ({"maneuver_type": "arrive"}, {"distance_m": float("inf")}, {"distance_m": float("nan")}, {"maneuver_type": "continue", "modifier": ""}):
+      plan = self.step(NavLaneChangePlanner(), 0.0, **kw)
+      self.assertEqual((plan.kind, plan.advisory, plan.hold_other_changes), (Kind.NONE, "", False))
+
+  def test_new_maneuver_is_recognized(self):
+    """Same kind and side: only a jump in distance shows that it is another one. Map noise does not."""
+    p = NavLaneChangePlanner()
+    self.assertTrue(self.step(p, 0.0, distance_m=50.0).missed)
+    self.assertTrue(self.step(p, 0.1, distance_m=140.0).missed)
+    self.assertFalse(self.step(p, 0.2, distance_m=250.0).missed)
+    p = NavLaneChangePlanner()
+    self.assertTrue(self.step(p, 0.0, distance_m=50.0).missed)
+    self.assertFalse(self.step(p, 0.1, distance_m=60.0, maneuver_type="fork", modifier="slight left").missed)
+
+  def test_steady(self):
+    s = Steady(0.3, 1.0)
+    self.assertTrue(s.update(True, 0.0))
+    seen = [s.update(False, i * 0.1) for i in range(1, 12)]
+    self.assertEqual(seen.index(False), 9)
+    seen = [s.update(True, 1.1 + i * 0.1) for i in range(1, 6)]
+    self.assertIn(seen.index(True), (2, 3))
+
+  def test_steady_recovers_from_a_wrong_start_despite_flicker(self):
+    s = Steady(0.3, 1.0)
+    s.update(True, 0.0)
+    values = [s.update(i % 15 == 0, i * 0.05) for i in range(1, 60)]
+    self.assertFalse(values[-1])
+
+
 def near(planner, t=0.0, **kw):
   """An exit on the right, 800 m ahead at 120 km/h, with a lane to move into."""
   base: dict[str, Any] = {"t": t, "v_ego": V120, "maneuver_type": "off ramp", "modifier": "right", "distance_m": 800.0, "lane_right": True}
@@ -208,6 +503,7 @@ class TestLaneRequests(unittest.TestCase):
     self.assertEqual(planning_horizon_m(50.0, 6), 2000.0)
     horizon = planning_horizon_m(V120, 3)
     self.assertGreater(horizon, commit_distance_m(V120) + 3 * 10.0 * V120)  # at least 10 s for each of three lanes
+    horizon = planning_horizon_m(V120, 4)  # the lane count is unknown here, so allow for four
     self.assertEqual(near(NavLaneChangePlanner(), distance_m=horizon + 10.0).proposal, "none")
     self.assertEqual(near(NavLaneChangePlanner(), distance_m=horizon - 10.0).proposal, "right")
     self.assertTrue(near(NavLaneChangePlanner(), distance_m=horizon + 10.0).hold_other_changes)  # no overtake just before
@@ -245,13 +541,14 @@ class TestLaneRequests(unittest.TestCase):
   def test_lane_must_be_seen_before_it_is_offered(self):
     p = NavLaneChangePlanner()
     self.assertEqual(hold(p, 0.0, 1.0, lane_right=False).proposal, "none")
-    self.assertEqual(hold(p, 1.1, 0.2).proposal, "none")
-    self.assertEqual(hold(p, 1.35, 0.2).proposal, "right")
-    self.assertEqual(hold(p, 1.6, 0.8, lane_right=False).proposal, "right")  # a short dropout
-    self.assertEqual(hold(p, 2.45, 0.6, lane_right=False).proposal, "none")
-    self.assertEqual(hold(p, 3.1, 0.2).proposal, "none")
-    hold(p, 3.35, 0.05, lane_right=False)
-    self.assertEqual(hold(p, 3.45, 0.2).proposal, "none")  # the count starts again
+    self.assertEqual(hold(p, 1.05, 0.15).proposal, "none")
+    self.assertEqual(hold(p, 1.25, 0.2).proposal, "right")
+    self.assertEqual(hold(p, 1.5, 0.8, lane_right=False).proposal, "right")  # a short dropout
+    self.assertEqual(hold(p, 2.35, 0.6, lane_right=False).proposal, "none")
+    self.assertEqual(hold(p, 3.0, 0.15).proposal, "none")
+    near(p, 3.2, lane_right=False)
+    self.assertEqual(near(p, 3.25).proposal, "none")  # one wrong frame delays the offer, but does not restart the count
+    self.assertEqual(hold(p, 3.3, 0.15).proposal, "right")
 
 
 class TestReminders(unittest.TestCase):
@@ -273,7 +570,7 @@ class TestReminders(unittest.TestCase):
     times = self.chimes(NavLaneChangePlanner(), 14.0, lambda t: 499.0 - V120 * t, **one_lane)
     self.assertEqual([round(t) for t in times], [0, 5, 12])  # first, 7 s before the last chance, and "missed"
     times = self.chimes(NavLaneChangePlanner(), 34.0, lambda t: 1200.0 - V120 * t)
-    self.assertEqual([round(t) for t in times], [0, 8, 12, 20, 33])  # three lanes to go, so the urgent one comes earlier
+    self.assertEqual([round(t) for t in times], [0, 5, 13, 21, 33])  # maybe four lanes to go, so the urgent one comes earlier
 
   def test_wording_gets_urgent(self):
     self.assertTrue(near(NavLaneChangePlanner(), distance_m=1200.0).advisory.endswith("tap right indicator"))
@@ -289,8 +586,8 @@ class TestReminders(unittest.TestCase):
 
   def test_final_signal_is_asked_for_twice(self):
     p, times = NavLaneChangePlanner(), []
-    for i in range(160):  # already in the exit lane, 260 m to go
-      d = 260.0 - V120 * i * 0.05
+    for i in range(260):  # already in the exit lane, 400 m to go
+      d = 400.0 - V120 * i * 0.05
       if d <= 0.0:
         break
       plan = near(p, i * 0.05, distance_m=d, lane_right=False)
@@ -299,7 +596,7 @@ class TestReminders(unittest.TestCase):
         self.assertIn("tap right indicator", plan.advisory)
       self.assertEqual(plan.desire, "none")
     self.assertEqual(len(times), 2)
-    self.assertTrue(150.0 < times[0] <= 167.0 and 75.0 < times[1] <= 84.0, times)  # 5 s before, and at half of that
+    self.assertTrue(335.0 < times[0] <= 345.0 and 165.0 < times[1] <= 173.0, times)  # in time to slow down for the ramp, and at half of that
 
   def test_final_signal_is_not_asked_of_a_driver_going_elsewhere(self):
     plan = near(NavLaneChangePlanner(), distance_m=120.0, lane_right=False, left_indicator=True)
@@ -456,11 +753,35 @@ class TestApproach(unittest.TestCase):
   def test_labels(self):
     for kind, modifier, text in (("off ramp", "right", "Exit right in 300 m"), ("fork", "slight left", "Keep left in 300 m"),
                                  ("merge", "slight right", "Merge right in 300 m"), ("turn", "left", "Turn left in 300 m")):
-      plan = near(NavLaneChangePlanner(), maneuver_type=kind, modifier=modifier, distance_m=320.0, lane_right=False)
+      plan = near(NavLaneChangePlanner(), maneuver_type=kind, modifier=modifier, distance_m=320.0, v_ego=25.0, lane_right=False)
       self.assertEqual(plan.advisory, text)
 
 
 class TestPlannerIntegration(unittest.TestCase):
+  def overtake(self, p, t, **kw):
+    base: dict[str, Any] = {"t_s": t, "v_ego": 30.0, "slower_lead": True, "lead_present": True, "lead_d_rel": 80.0, "lead_v": 25.0, "lane_to_left": True}
+    return p.update(FSDInputs(**(base | kw))).proposed_lane_change
+
+  def test_indicator_left_on_does_not_chain_overtakes(self):
+    p = FSDPlanner()
+    self.assertEqual(self.overtake(p, 0.0, left_blinker=True), "left")
+    for i in range(1, 80):
+      self.overtake(p, i * 0.05, left_blinker=True, lane_change_active=True)
+    offers = [t for t in (4.0 + i * 0.05 for i in range(100)) if self.overtake(p, t, left_blinker=True) == "left"]
+    self.assertAlmostEqual(offers[0], 6.95, delta=0.06)
+
+  def test_a_flicker_of_a_lane_is_no_overtaking_lane(self):
+    p = FSDPlanner()
+    self.assertEqual(self.overtake(p, 0.0, lane_to_left=False), "none")
+    for i in range(1, 100):
+      self.assertEqual(self.overtake(p, i * 0.05, lane_to_left=i % 10 < 3), "none")
+    offers = [self.overtake(p, 5.0 + i * 0.05) for i in range(30)]
+    self.assertIn(offers.index("left"), (19, 20, 21))
+    self.assertEqual(self.overtake(p, 7.0, lane_to_left=False), "none")
+
+  def test_a_shoulder_is_no_overtaking_lane(self):
+    self.assertEqual(self.overtake(FSDPlanner(), 0.0, nav_lane_left_ok=False), "none")
+
   def test_far_maneuver_leaves_the_car_alone(self):
     for mtype, desire in (("off ramp", "turnRight"), ("fork", "keepLeft"), ("roundabout", "turnLeft")):
       out = FSDPlanner().update(FSDInputs(v_ego=V120, nav_desire=desire, nav_maneuver_type=mtype, nav_maneuver_m=5000.0, posted_limit_kph=120.0))
