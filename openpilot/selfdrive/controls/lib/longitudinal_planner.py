@@ -23,6 +23,8 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.heliora.uae import apply_speed_limit_cap
 from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime, apply_longitudinal
 from openpilot.selfdrive.heliora.fsd_parity import clip_accel
+from openpilot.selfdrive.heliora.speed_bump_vision import SeenBump
+from openpilot.selfdrive.heliora.speed_bumps import SpeedBumpPlanner
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -91,6 +93,9 @@ class LongitudinalPlanner:
     self.extra_lead = None
     self.rear_cross_decel = 0.0
     self.speed_limit_mps = None
+    self.speed_bumps = SpeedBumpPlanner(dt)
+    self.seen_bumps: list[SeenBump] | None = None  # set by plannerd when a new camera result arrives
+    self.seen_bumps_age = 0.0
 
   def update_uae_params(self):
     try:
@@ -163,6 +168,7 @@ class LongitudinalPlanner:
         check.reset()
       self.standstill_hold.reset()
       self.heliora_long_safety.reset()
+      self.speed_bumps.reset()
 
     self.heliora_long_safety.refresh_param(self._heliora_params)
     self.mpc.heliora_long_safety_enabled = self.heliora_long_safety.enabled
@@ -239,6 +245,12 @@ class LongitudinalPlanner:
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
                   (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
 
+    # Only lowers the acceleration, so every stronger reason to brake still wins
+    path = sm['modelV2'].position
+    a_bump = self.speed_bumps.update(v_ego, a_prev, self.seen_bumps, self.seen_bumps_age,
+                                     (np.array(path.x), np.array(path.y)), sm['carState'].gasPressed)
+    candidates.append((a_bump, LongitudinalPlanSource.cruise, False))
+
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     if rear_cross_decel < 0.0:
       # Rear-cross awareness may only add braking, never raise accel above stock
@@ -249,8 +261,7 @@ class LongitudinalPlanner:
       urgency = float('inf')
     if not reset_state:
       output_a_target = self.brake_jerk_limiter.update(output_a_target, a_prev, v_ego, urgency)
-    self.output_should_stop = self.standstill_hold.update(any(should_stop for _, _, should_stop in candidates),
-                                                          sm['carState'].standstill, sm['radarState'].leadOne)
+    self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     cs = sm['carState']
@@ -272,6 +283,9 @@ class LongitudinalPlanner:
       a_fsd, stop_fsd = apply_longitudinal(float(self.output_a_target), bool(self.output_should_stop), fsd_out)
       self.output_a_target = float(np.clip(clip_accel(a_fsd), ACCEL_MIN, ACCEL_MAX))
       self.output_should_stop = stop_fsd
+
+    # Last, so that it holds a stop from any source, and only once
+    self.output_should_stop = self.standstill_hold.update(self.output_should_stop, sm['carState'].standstill, sm['radarState'].leadOne)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
 

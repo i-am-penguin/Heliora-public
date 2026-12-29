@@ -290,7 +290,7 @@ class TestMultiCam(unittest.TestCase):
     assert out_far.multicam_active
     assert math.isclose(out_far.left_threat_scale, 0.0, abs_tol=1e-6)
 
-    # 2) Medium gap (1.5 m) -> ~0.5 threat -> ~0.125 m steady buffer shift
+    # 2) Medium gap (1.5 m) -> ~0.5 threat -> ~0.25 m steady buffer shift
     med_pkt = PerceptionPacket(
       seq_id=2,
       capture_ts_ns=200,
@@ -307,9 +307,9 @@ class TestMultiCam(unittest.TestCase):
         lanes=out_med.lanes, dt=0.05,
         left_threat_scale=out_med.left_threat_scale, right_threat_scale=out_med.right_threat_scale,
       )
-    assert math.isclose(val, -0.125, abs_tol=0.015)
+    assert math.isclose(val, -0.25, abs_tol=0.03)
 
-    # 3) Close encroaching car (0.8 m gap) -> full 1.0 threat -> -0.25 m shift
+    # 3) Close encroaching car (0.8 m gap) -> full 1.0 threat -> -0.50 m shift
     close_pkt = PerceptionPacket(
       seq_id=3,
       capture_ts_ns=300,

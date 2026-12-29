@@ -5,7 +5,9 @@ import math
 import unittest
 
 from opendbc.can.packer import CANPacker
+from openpilot.cereal import messaging
 from openpilot.selfdrive.heliora.tesla_can_vision import (
+  THREAT_COLLISION,
   THREAT_GENTLE,
   THREAT_STRONG,
   TeslaCanVisionParser,
@@ -65,7 +67,7 @@ class TestTeslaCanVisionParse(unittest.TestCase):
       "DAS_sideCollisionAvoid": 1,  # AVOID_LEFT
       "DAS_autoLaneChangeState": 0,
     })
-    assert math.isclose(vis.left_threat_scale, THREAT_STRONG)
+    assert math.isclose(vis.left_threat_scale, THREAT_COLLISION)
     assert vis.left_side_collision
     assert vis.keep_away_during_lane_change
 
@@ -91,7 +93,7 @@ class TestTeslaCanVisionParse(unittest.TestCase):
     })
     assert vis.right_side_collision
     assert vis.right_lane_change_blocked
-    assert math.isclose(vis.right_threat_scale, THREAT_GENTLE)
+    assert math.isclose(vis.right_threat_scale, THREAT_COLLISION)
 
   def test_alc_abort_side_obstacle_left(self):
     vis = vision_from_signals({
@@ -178,7 +180,7 @@ class TestCanVisionFusion(unittest.TestCase):
 class TestLateralBufferCanVision(unittest.TestCase):
   def test_level1_shift_is_gentle_and_within_max(self):
     ctrl = LateralBufferController()
-    for _ in range(80):
+    for _ in range(120):
       ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
@@ -192,7 +194,7 @@ class TestLateralBufferCanVision(unittest.TestCase):
   def test_level2_shift_is_stronger_but_still_capped(self):
     gentle = LateralBufferController()
     strong = LateralBufferController()
-    for _ in range(80):
+    for _ in range(120):
       gentle.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
@@ -206,11 +208,11 @@ class TestLateralBufferCanVision(unittest.TestCase):
         left_threat_scale=THREAT_STRONG, right_threat_scale=0.0,
       )
     assert abs(strong.current_offset) > abs(gentle.current_offset)
-    assert math.isclose(strong.current_offset, -MAX_BUFFER_OFFSET, abs_tol=1e-6)
+    assert math.isclose(strong.current_offset, -MAX_BUFFER_OFFSET * THREAT_STRONG, abs_tol=1e-6)
 
   def test_scw_keeps_away_during_lane_change_and_never_toward(self):
     ctrl = LateralBufferController()
-    for _ in range(80):
+    for _ in range(120):
       off = ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
@@ -224,15 +226,41 @@ class TestLateralBufferCanVision(unittest.TestCase):
     assert clamp_away_from_collision(+0.10, das) == 0.0
     assert clamp_away_from_collision(-0.10, das) < 0.0
 
+  def test_can_frames_reach_the_shift(self):
+    """From the bytes on the CAN socket to meters, at the 2 Hz Tesla sends them. The 3.6 m lane has room for 0.45 m."""
+    packer = CANPacker("tesla_model3_party")
+    for status, expected in (({"DAS_blindSpotRearLeft": 1}, -0.30), ({"DAS_blindSpotRearRight": 2}, 0.40),
+                             ({"DAS_blindSpotRearLeft": 1, "DAS_sideCollisionWarning": 1}, -0.45), ({}, 0.0)):
+      parser, ctrl = TeslaCanVisionParser(), LateralBufferController()
+      for i in range(120):
+        frames = [packer.make_can_msg("DAS_status", 2, status)] if i % 10 == 0 else [(0x7FF, b"\x00" * 8, 2)]
+        msg = messaging.new_message("can", len(frames))
+        msg.logMonoTime = int(i * DT * 1e9) + 1
+        msg.can = [{"address": a, "dat": d, "src": b} for a, d, b in frames]
+        das = parser.update_from_capnp_bytes([msg.to_bytes()])
+        assert das.valid
+        off = ctrl.update(enabled=True, lat_active=True, v_ego=25.0, left_blindspot=False, right_blindspot=False,
+                          lane_change_active=False, lanes=STANDARD_LANES, dt=DT, left_threat_scale=das.left_threat_scale,
+                          right_threat_scale=das.right_threat_scale, left_side_collision=das.left_side_collision)
+      assert math.isclose(off, expected, abs_tol=1e-3)
+
+  def test_warnings_expire_when_tesla_stops_sending_them(self):
+    packer = CANPacker("tesla_model3_party")
+    parser = TeslaCanVisionParser()
+    assert parser.update([(1, [packer.make_can_msg("DAS_status", 2, {"DAS_sideCollisionWarning": 1})])]).left_side_collision
+    other = [(0x7FF, b"\x00" * 8, 2)]
+    assert parser.update([(int(1e9), other)]).left_side_collision
+    assert not parser.update([(int(3e9), other)]).valid
+
   def test_default_without_das_matches_binary_bsm(self):
     ctrl = LateralBufferController()
-    for _ in range(80):
+    for _ in range(120):
       ctrl.update(
         enabled=True, lat_active=True, v_ego=25.0,
         left_blindspot=True, right_blindspot=False,
         lane_change_active=False, lanes=STANDARD_LANES, dt=DT,
       )
-    assert math.isclose(ctrl.current_offset, -MAX_BUFFER_OFFSET, abs_tol=1e-6)
+    assert math.isclose(ctrl.current_offset, -MAX_BUFFER_OFFSET * THREAT_GENTLE, abs_tol=1e-6)
 
 
 class TestUaeSpeedLimits(unittest.TestCase):

@@ -1,9 +1,8 @@
-"""Road-camera traffic-light and stop-sign vision, fused with Tesla DAS CAN.
+"""Road-camera traffic-light and stop-sign classifier. For comparison only: nothing brakes for its readings.
 
-Uses the public sunnypilot speed-limit cutter + classifier (CC BY-NC-SA 4.0).
-CAN stays primary when DAS reports a light or stop sign. Vision covers misses.
-When the two disagree, the more cautious class wins. Inference is capped at 5 Hz
-so cutter (~30 ms) plus up to five classifier crops stays inside a comma four
+Uses the public sunnypilot speed-limit cutter + classifier (CC BY-NC-SA 4.0). The networks were made for
+speed signs. On comma's public demo drive they read red at green lights and on roads without a light.
+Inference is capped at 5 Hz so cutter (~30 ms) plus up to five classifier crops stays inside a comma four
 budget beside the driving model.
 """
 from __future__ import annotations
@@ -90,28 +89,6 @@ def label_to_lights(label: str, confidence: float) -> VisionLights:
   elif label.endswith("give_way"):
     out.give_way = True
   return out
-
-
-def fuse_traffic_sources(
-  can_light: int,
-  vision_light: int,
-  can_stop: bool,
-  vision_stop: bool,
-  can_give_way: bool = False,
-  vision_give_way: bool = False,
-) -> tuple[int, bool, bool]:
-  """CAN primary when it reports a light; otherwise vision. Conflicts take the cautious class."""
-  can_light = int(can_light or 0)
-  vision_light = int(vision_light or 0)
-  if can_light == TL_NONE:
-    light = vision_light
-  elif vision_light == TL_NONE:
-    light = can_light
-  elif _LIGHT_RANK.get(vision_light, 0) > _LIGHT_RANK.get(can_light, 0):
-    light = vision_light
-  else:
-    light = can_light
-  return light, bool(can_stop or vision_stop), bool(can_give_way or vision_give_way)
 
 
 def _resize_rgb(img: np.ndarray, width: int, height: int) -> np.ndarray:
