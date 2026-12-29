@@ -16,10 +16,11 @@ MAX_RANGE_M = 140.0
 # Noise of one look, measured on recorded drives with tools/heliora_object_det/evaluate.py.
 BOTTOM_STD_RAD = 0.007  # of the angle down to where the object meets the road: box, nodding of the car and slope of the road
 SIDE_STD_RAD = 0.003
+SIDE_STD_M = 0.25  # the middle of the box isn't the middle of the object, which matters close by
 # People are all about as tall, and so are cars, so their height in the picture tells their distance too, and far away it does so better.
 # COCO class: meters, and how much they differ (of the height). Children are the reason that this is not smaller for people.
 KNOWN_HEIGHT = {0: (1.75, 0.13), 2: (1.66, 0.13)}
-OVERHANG_M = 1.0  # from the bumper of a vehicle to where its wheels stand on the road
+OVERHANG_M, OVERHANG_STD_M = 1.0, 0.7  # from the bumper of a vehicle to where its wheels stand on the road
 HEIGHT_STD_RAD = 0.0025  # of the height in the picture
 
 
@@ -66,10 +67,10 @@ class RoadCamera:
       other = max((y2 - y1) / focal, 1e-4) / height
       other_var = (differ * other) ** 2 + (HEIGHT_STD_RAD / height) ** 2
       inverse, var = (inverse * other_var + other * var) / (var + other_var), var * other_var / (var + other_var)
-    behind = OVERHANG_M if det.cls == "vehicle" else 0.0
+    behind, behind_std = (OVERHANG_M, OVERHANG_STD_M) if det.cls == "vehicle" else (0.0, 0.0)
     d = float(np.clip(1.0 / max(inverse, 1e-4) - behind, MIN_RANGE_M, MAX_RANGE_M))
-    d_std = min(math.sqrt(var) * d * d, 0.5 * d)
-    return Position(d, float(-bearing * d), d_std, math.hypot(SIDE_STD_RAD * d, bearing * d_std))
+    d_std = min(math.hypot(math.sqrt(var) * d * d, behind_std), 0.5 * d)
+    return Position(d, float(-bearing * d), d_std, math.hypot(SIDE_STD_M, SIDE_STD_RAD * d, bearing * d_std))
 
 
 def closing_speed(prev_d: float | None, d_rel: float, dt: float, v_ego: float) -> float:
