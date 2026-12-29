@@ -38,6 +38,8 @@ SURE_IN_WAY = 0.6  # chance that they really are in the way, to brake as hard as
 MAYBE_IN_WAY = 0.12  # to ease off, more the surer it gets
 EASE_OFF_V = [1.4, 3.0]  # m/s^2, from maybe to sure
 WALKS = ((0.0, 0.7), (0.8, 0.05), (1.4, 0.05), (2.2, 0.05), (-0.8, 0.05), (-1.4, 0.05), (-2.2, 0.05))  # m/s across our path, and how common
+APPEARS_T = 2.5  # s: somebody first seen this close was hidden, so they are probably walking into the road rather than waiting
+APPEARS_WAITING = 0.2  # how much less common it then is that they stand still or walk away
 SPEED_SIGMAS = 1.5  # a vehicle counts as this much faster than measured
 NOISE_PRIOR_LOOKS = 10  # how many looks the expected noise is worth
 NOISE_MEMORY = 0.98  # per look
@@ -49,6 +51,7 @@ SURE_SIGMAS = 3.3  # sure enough to brake as hard as it takes
 class _Crosser:
   looks: deque = field(default_factory=deque)  # time, position along the road, position left of our path, expected error of both positions
   raw: tuple[float, float] = (0.0, 0.0)
+  appeared: bool = False  # close by, from behind something
 
   def fit(self) -> tuple[np.ndarray, np.ndarray, float, float] | None:
     """The line through all looks: its middle and slope in time, along the road and across it. Then the expected noise of
@@ -72,11 +75,14 @@ def _below(x: float, error: float) -> float:
   return 0.5 * (1.0 + math.erf(x / (max(error, 1e-3) * math.sqrt(2.0))))
 
 
-def _chance_will_be_in_way(y: float, vy: float, age: float, side_error: float, speed_error: float, t_arrive: float, reach: float) -> float:
+def _chance_will_be_in_way(y: float, vy: float, age: float, side_error: float, speed_error: float, t_arrive: float, reach: float,
+                           appeared: bool = False) -> float:
   """For somebody on foot: weighs standing still against walking either way, by how well the measured movement fits each."""
   total = in_way = 0.0
   for v, prior in WALKS:
     weight = prior * (math.exp(-0.5 * ((vy - v) / speed_error) ** 2) if math.isfinite(speed_error) else 1.0) + 1e-9
+    if appeared and v * y >= 0.0:
+      weight *= APPEARS_WAITING
     # Where they have to be now to be in the way when we get there
     toward, away = v * (age + max(0.0, t_arrive - BEFORE_T)), v * (age + t_arrive + AFTER_T)
     lo, hi = -reach - max(toward, away), reach - min(toward, away)
@@ -128,7 +134,7 @@ class CrossingUsers:
       cls = str(getattr(tr, "class"))
       if tr.prob < MIN_PROB or tr.occluded or tr.dRel <= 0.4 or cls not in CLASSES:
         continue
-      c = self.seen.setdefault((tr.trackId, cls), _Crosser())
+      c = self.seen.setdefault((tr.trackId, cls), _Crosser(appeared=tr.dRel < APPEARS_T * v_ego))
       raw = (tr.dRel, tr.yRel)
       if raw == c.raw:
         continue  # it was the other camera's turn, or the track is no longer seen
@@ -167,7 +173,7 @@ class CrossingUsers:
       return
     if cls in ("pedestrian", "animal"):
       reach = ANIMAL_IN_WAY_M if cls == "animal" else IN_WAY_M
-      chance = _chance_will_be_in_way(float(recent[:, 2].mean()), vy, float(age.mean()), side_error, error, t_arrive, reach)
+      chance = _chance_will_be_in_way(float(recent[:, 2].mean()), vy, float(age.mean()), side_error, error, t_arrive, reach, c.appeared)
       if chance > MAYBE_IN_WAY:
         user = Lead(max(d, 0.0), 0.0, 0.0)
         if chance > SURE_IN_WAY:

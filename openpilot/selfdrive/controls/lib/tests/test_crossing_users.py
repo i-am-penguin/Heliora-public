@@ -102,6 +102,20 @@ class TestCrossingUsers(unittest.TestCase):
     self.assertLessEqual(max(hardest), 3.0)
     self.assertGreater(max(hardest), 2.5)
 
+  def test_brakes_sooner_for_somebody_who_first_appears_close(self):
+    def hardest(d, look_from):
+      users = CrossingUsers()
+      for _ in range(200):
+        d -= 8.3 * DT_MDL
+        if d < look_from:
+          msg = tracks(d, -2.6)
+          msg.tracks[0].dRelStd, msg.tracks[0].yRelStd = 0.05 * d, 0.4
+          if d < 11.0:
+            return 9.0 if users.update(msg, 8.3, (), ()) else max([0.0, *(h for _, h in users.maybe)])
+          users.update(msg, 8.3, (), ())
+      return 0.0
+    self.assertGreater(hardest(60.0, 15.0), hardest(60.0, 45.0) + 0.3)  # from between parked cars, or waiting in plain sight
+
   def test_noisy_speeds_do_not_make_a_car_ahead_look_slow(self):
     slow = [u.vLead for seed in range(50) for *_, users in measured_drive(20.0, 40.0, 0.0, 0.0, seed, cls="vehicle", v=20.0) for u in users]
     self.assertTrue(slow)
