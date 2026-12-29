@@ -31,8 +31,16 @@ ALLOWED_LARGE_FILES = {
 
 # Build outputs for the car, tracked because the device runs this tree without building it.
 ALLOWED_LARGE_FILES |= {
+  "openpilot/common/hardware/comma/updater",
   "openpilot/common/libparams_c.so",
   "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/acados_ocp_solver_pyx.so",
+  "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/c_generated_code/libacados.so",
+  "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/c_generated_code/libacados_ocp_solver_long.so",
+  "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/c_generated_code/libblasfeo.so",
+  "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/c_generated_code/libhpipm.so",
+  "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/c_generated_code/libqpOASES_e.so.3.1",
+  "openpilot/selfdrive/locationd/models/generated/libcar.so",
+  "openpilot/selfdrive/locationd/models/generated/libpose.so",
   "openpilot/selfdrive/modeld/models/dm_warp_1344x760_tinygrad.safetensors",
   "openpilot/selfdrive/modeld/models/dm_warp_1928x1208_tinygrad.safetensors",
   "openpilot/selfdrive/modeld/models/dmonitoring_model_tinygrad.safetensors",
@@ -47,6 +55,10 @@ ALLOWED_LARGE_FILES |= {
 }
 
 
+# The UI's images, fonts and sounds. The comma clones without Git LFS, so they are stored in git.
+ALLOWED_LARGE_DIRS = ("openpilot/selfdrive/assets/", "docs/assets/")
+
+
 def check_added_large_files(filenames: list[str], max_kb: int) -> int:
   failed = False
   ignored = lfs_files(filenames)
@@ -57,7 +69,7 @@ def check_added_large_files(filenames: list[str], max_kb: int) -> int:
     "openpilot/system/heliora_multicam/models/yolox_nano.onnx",
   })
   for filename in filenames:
-    if filename in ignored or filename in ALLOWED_LARGE_FILES:
+    if filename in ignored or filename in ALLOWED_LARGE_FILES or filename.startswith(ALLOWED_LARGE_DIRS):
       continue
     # Fork-only Heliora ONNX weights are stored in git, not LFS, because CI
     # fetches LFS from the openpilot Hugging Face bucket.

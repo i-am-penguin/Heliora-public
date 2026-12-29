@@ -11,6 +11,7 @@ from openpilot.cereal import log
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
+from openpilot.selfdrive.controls.lib.drive_helpers import should_stop
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -105,7 +106,7 @@ class Drive:
     self.accels: list[float] = []
     self.speeds = [self.v]
 
-  def step(self, model_accel=None, model_stop_m=None, nav=None, unresponsive=False, tracks=None, tracks_age=0.0, **car_state):
+  def step(self, model_accel=None, model_stop_m=None, nav=None, unresponsive=False, tracks=None, model_go=None, cc_enabled=None, tracks_age=0.0, **car_state):
     now = int((self.t + 100.0) * 1e9)
     model = log.ModelDataV2()
     model.action.desiredAcceleration = self.a + 0.5 if model_accel is None else model_accel
@@ -118,12 +119,16 @@ class Drive:
     else:
       speeds = [self.v] * len(times)
       model.position.x = [self.v * t for t in times]
+    if model_go is not None:
+      model.position.x = [4.0 * t if model_go else 0.0 for t in times]
     model.position.t = times
     model.velocity.x = speeds
     model.orientationRate.z = [0.0] * len(times)
     for m in model.init("leadsV3", 3):
       m.t = ModelConstants.LEAD_T_IDXS
       m.x, m.v, m.a = [200.0] * 6, [self.v] * 6, [0.0] * 6
+
+    model.action.shouldStop = should_stop(self.v, model.action.desiredAcceleration)  # as modeld does
 
     sm = FakeSM()
     sm.set("modelV2", model, now)
@@ -133,6 +138,7 @@ class Drive:
     long_state = LongCtrlState.pid if self.engaged else LongCtrlState.off
     sm.set("controlsState", log.ControlsState(longControlState=long_state), now)
     sm.set("selfdriveState", log.SelfdriveState(enabled=self.engaged, active=self.engaged, personality="standard"), now)
+    sm.set("carControl", car.CarControl(enabled=self.engaged if cc_enabled is None else cc_enabled), now)
     sm.set("vehicleParameters", log.VehicleParameters(), now)
     sm.set("driverMonitoringState", log.DriverMonitoringState(noResponseForceDecel=unresponsive), now)
     if nav is not None:

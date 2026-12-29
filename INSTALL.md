@@ -1,24 +1,24 @@
 # Install Heliora on a comma four
 
-This guide is for the owner of the 2026 Tesla Model Y. You do not need to be a developer. Follow the steps in order. Keep the car parked, the comma powered, and yourself able to watch the comma screen.
+This guide is for the owner of the 2026 Tesla Model Y. You do not need to be a developer. Keep the car parked, the comma powered, and yourself able to watch the comma screen.
 
-Heliora is a private copy of openpilot. The comma downloads it over SSH using a key that only this comma holds.
+Heliora is a fork of openpilot. One command over SSH installs it. Your current software is kept as a backup.
 
 ## What you need
 
-- A comma four already running openpilot, mounted in the Model Y
-- The comma four powered (car on, or comma powered from USB)
+- A comma four already running openpilot or sunnypilot, on AGNOS 20.8 or 20.8-sunnypilot.1, mounted in the Model Y
+- The comma four powered (car on, or comma powered from USB) and on Wi-Fi
 - A laptop or phone that can join the same Wi-Fi as the comma, or a USB-C tether from the comma to a computer
-- A GitHub account that can add a deploy key to the private Heliora repository (the owner of `i-am-penguin/Heliora`)
 - About 15 minutes, plus a reboot
 
-You will use three software branches:
+You will use these software branches:
 
 | Branch | What it is | When to use it |
 |---|---|---|
-| `cloud/final-full` | Installable Heliora prebuilt for this Model Y | Normal install |
+| `heliora/v6-candidate` | Installable Heliora for this Model Y | Normal install |
 | `device` | comma's openpilot v1.0.1 plus the Model Y fingerprint fix | Known-good fallback. Never edit this branch |
-| `master` | Source code used to build Heliora | Developers only |
+
+If SSH already works, go straight to step 3.
 
 ## 1. Turn on SSH on the comma four
 
@@ -68,73 +68,31 @@ Replace the address if yours is different. The username is `comma`. If asked whe
 
 You should see a prompt on the comma. Leave this SSH window open.
 
-## 3. Copy the installer onto the comma
+## 3. Install
 
-The Heliora repository is private, so the comma cannot download the installer until a deploy key exists. Copy the installer from a computer that already has the Heliora files.
-
-On your computer, from the Heliora folder:
+On the comma (in the SSH window), run this one command:
 
 ```bash
-ssh comma@192.168.43.1 "mkdir -p /data/heliora_deploy"
-scp scripts/install/heliora_common.sh \
-    scripts/install/heliora_install.sh \
-    scripts/install/heliora_rollback.sh \
-    scripts/install/heliora_healthcheck.sh \
-    scripts/install/heliora_healthcheck.py \
-    comma@192.168.43.1:/data/heliora_deploy/
-```
-
-If `scp` asks to trust the host, type `yes`.
-
-## 4. Optional: dry run
-
-A dry run creates the deploy key and prints what the installer would do. It does not replace openpilot and does not reboot.
-
-On the comma (in the SSH window):
-
-```bash
-bash /data/heliora_deploy/heliora_install.sh --branch cloud/final-full --dry-run
-```
-
-You should see the deploy public key and the line `dry-run complete; no software was changed`.
-
-## 5. Run the installer
-
-On the comma:
-
-```bash
-bash /data/heliora_deploy/heliora_install.sh --branch cloud/final-full
+curl -fsSL https://raw.githubusercontent.com/i-am-penguin/Heliora-public/heliora/v6-candidate/scripts/install/heliora_install.sh | bash
 ```
 
 The installer will:
 
-1. Create `/data/heliora_deploy` if needed
-2. Create a deploy key if the comma does not already have one
-3. Print the public key
-4. Wait until that key can read the private Heliora repository
-5. Download `cloud/final-full` into `/data/openpilot.heliora`
-6. Check that the download is the expected prebuilt (`git_src_commit`, aarch64 binaries, free space)
-7. Move the current `/data/openpilot` aside as a backup
-8. Put Heliora in `/data/openpilot`
-9. Set safe default params (updates off, km/h on, UAE display on, speed-changing options off)
-10. Reboot
+1. Download the branch into `/data/openpilot.heliora`, next to your current software
+2. Check it on your comma: no missing files, every library loads, every process can start, and a camera buffer can be allocated
+3. Stop there, with nothing changed, if any check fails
+4. Move the current `/data/openpilot` aside as a backup
+5. Put Heliora in `/data/openpilot`
+6. Set safe default params (updates off, km/h on, UAE display on, speed-changing options off)
+7. Reboot
 
-When the public key appears, copy the whole line that starts with `ssh-ed25519`.
+It never updates or reflashes AGNOS when the comma runs 20.8 or a rebuild of it such as 20.8-sunnypilot.1.
 
-## 6. Add the deploy key on GitHub
+If you already accepted openpilot's or sunnypilot's terms and finished the training guide on this comma, nothing else is needed. If not, the comma's screen asks for them after the reboot, and the comma stays offroad until they are done.
 
-The repository owner does this once:
+To see what would happen without changing anything, end the command with `| bash -s -- --dry-run`. To install another branch, end it with `| bash -s -- --branch NAME`.
 
-1. Open the private Heliora repository on GitHub
-2. Go to **Settings → Deploy keys → Add deploy key**
-3. Title: `comma four Heliora`
-4. Paste the public key
-5. Leave **Allow write access** unchecked
-6. Save
-
-The installer keeps checking. When GitHub accepts the key, the install continues by itself. You do not need to type the install command again.
-
-## 7. What success looks like
+## 4. What success looks like
 
 After the reboot:
 
@@ -145,6 +103,8 @@ After the reboot:
 ```bash
 ssh comma@192.168.43.1 "bash /data/heliora_deploy/heliora_healthcheck.sh"
 ```
+
+With the car on, it also prints `onroad: True`. If the comma stays offroad with the car on, it prints the reason.
 
 - The car is recognized as a Tesla Model Y, not MOCK
 - Driving settings show the adjacent-vehicle buffer toggle (off by default)
@@ -158,8 +118,6 @@ On that first drive, confirm:
 - `DAS_road` is present on the Tesla party bus
 - Wiper polarity matches the stalk: wipers on should set the weather overlay, and wipers off should clear it
 
-You can also install from the comma screen: **Settings → Software**, then enter the custom software URL for branch `cloud/final-full` if that screen accepts a branch URL. The SSH installer above is the path that uses a read-only deploy key for this private repository.
-
 Useful params (optional, after you are happy with the install):
 
 ```bash
@@ -170,7 +128,7 @@ echo -n 1 > /data/params/d/HelioraLateralBuffer
 echo -n 0.05 > /data/params/d/CameraOffset
 ```
 
-## 8. How to roll back
+## 5. How to roll back
 
 If Heliora does not boot cleanly, the health check tries to roll back by itself.
 
@@ -195,9 +153,9 @@ After rollback the comma reboots. Confirm the home screen returns, then drive on
 | What you see | What to do |
 |---|---|
 | `Permission denied (publickey)` when you SSH | Re-enter your GitHub username on the comma under Developer → SSH Keys |
-| Installer keeps printing `no access yet` | The deploy key is missing, pasted incompletely, or write access was required by mistake. Add the read-only key again |
+| Installer keeps printing `no access yet` | The comma cannot reach GitHub. Check its Wi-Fi |
 | `not enough free space` | Delete old routes from the comma, then run the installer again |
-| `git_src_commit mismatch` | Stop. Do not drive that download. Roll back and ask for a rebuilt `release-candidate` |
+| `this release does not run on this comma` | Nothing was changed. Copy the lines above it and ask for a fixed release |
 | Health check fails after boot | Wait for the automatic rollback and reboot. If the screen stays dark, run `heliora_rollback.sh --device` |
 | You want the previous software back | `bash /data/heliora_deploy/heliora_rollback.sh` |
 
