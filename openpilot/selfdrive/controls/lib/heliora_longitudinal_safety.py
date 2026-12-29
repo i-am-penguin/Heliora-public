@@ -211,6 +211,8 @@ def leads_from_object_tracks(object_tracks: Any, min_prob: float = 0.55) -> list
   tracks = getattr(object_tracks, "tracks", None) if not isinstance(object_tracks, dict) else object_tracks.get("tracks", [])
   out: list[LeadCandidate] = []
   for tr in tracks or []:
+    if _track_class_name(tr) == "debris":  # reported only: too many of them are a mark on the road or a post
+      continue
     if isinstance(tr, dict):
       prob = float(tr.get("prob", 0.0))
       d_rel = float(tr.get("dRel", 0.0))
@@ -225,8 +227,6 @@ def leads_from_object_tracks(object_tracks: Any, min_prob: float = 0.55) -> list
       v_lead = float(getattr(tr, "vLead", 0.0))
       kind = _track_class_name(tr)
       occluded = bool(getattr(tr, "occluded", False))
-    if kind == "debris":  # reported only: too many of them are a mark on the road or a post
-      continue
     if occluded or prob < min_prob or d_rel <= 0.4:
       continue
     # Crossing / near-path objects only. Adjacent-lane vehicles stay with leadTwo.
