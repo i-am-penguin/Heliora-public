@@ -75,3 +75,13 @@ class TestRegistration(OpenpilotTestCase):
     assert m.call_count == 1
     assert dongle == UNREGISTERED_DONGLE_ID
     assert self.params.get("DongleId") == dongle
+
+  def test_server_unreachable(self, mocker):
+    # start anyway after a minute, and try again on the next boot
+    self._generate_keys()
+    mocker.patch("openpilot.system.athena.registration.Spinner")
+    mocker.patch("openpilot.system.athena.registration.api_get", side_effect=ConnectionError)
+    clock = mocker.patch("openpilot.system.athena.registration.time")
+    clock.monotonic.side_effect = range(0, 1000, 5)
+    assert register(show_spinner=True) == UNREGISTERED_DONGLE_ID
+    assert self.params.get("DongleId") is None

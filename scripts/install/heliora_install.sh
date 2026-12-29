@@ -1,10 +1,32 @@
 #!/usr/bin/env bash
-# One-command Heliora installer for the comma four.
-# Run over SSH as the comma user:
-#   bash /data/heliora_deploy/heliora_install.sh
-#   bash heliora_install.sh --dry-run
-#   bash heliora_install.sh --branch release-candidate
+# One-command Heliora installer for the comma four. Run over SSH as the comma user:
+#   curl -fsSL https://raw.githubusercontent.com/i-am-penguin/Heliora-public/heliora/v6-candidate/scripts/install/heliora_install.sh | bash
+# To install another branch, or see the options:
+#   curl -fsSL <the same URL> | bash -s -- --branch NAME
+#   curl -fsSL <the same URL> | bash -s -- --help
 set -euo pipefail
+
+# From a pipe there is no script directory: download all the scripts from the branch, then run them from there.
+if [[ -z "${BASH_SOURCE[0]:-}" ]]; then
+  deploy="${HELIORA_DEPLOY_DIR:-${HELIORA_DATA_ROOT:-/data}/heliora_deploy}"
+  branch="${HELIORA_DEFAULT_BRANCH:-heliora/v6-candidate}"
+  args=("$@")
+  for ((i = 0; i + 1 < ${#args[@]}; i++)); do
+    if [[ "${args[i]}" == "--branch" ]]; then
+      branch="${args[i + 1]}"
+    fi
+  done
+  raw="${HELIORA_RAW_URL:-https://raw.githubusercontent.com/i-am-penguin/Heliora-public}/${branch}/scripts/install"
+  new="$(mktemp -d)"
+  for f in heliora_common.sh heliora_install.sh heliora_rollback.sh heliora_healthcheck.sh heliora_healthcheck.py heliora_lfs_fetch.py heliora_verify_release.py; do
+    curl -fsSL --retry 3 "${raw}/${f}" -o "${new}/${f}" || { echo "ERROR: could not download ${raw}/${f}; nothing was changed" >&2; exit 1; }
+  done
+  mkdir -p "${deploy}"
+  mv -f "${new}"/heliora_* "${deploy}/"
+  rm -rf "${new}"
+  chmod +x "${deploy}"/heliora_*
+  exec bash "${deploy}/heliora_install.sh" "$@" < /dev/null
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 # shellcheck source=heliora_common.sh
@@ -14,6 +36,7 @@ BRANCH="${HELIORA_DEFAULT_BRANCH}"
 WAIT_FOR_ACCESS=1
 DO_REBOOT=1
 PRINT_KEY_ONLY=0
+ACCEPT_TERMS=0
 
 usage() {
   cat << 'EOF'
@@ -23,9 +46,12 @@ Usage:
   heliora_install.sh [options]
 
 Options:
-  --branch NAME         Branch to install (default: release-candidate)
-  --repo URL            Git remote (default: git@github.com:i-am-penguin/Heliora.git)
-  --dry-run             Print actions; generate/print the deploy key; do not clone, swap, or reboot
+  --branch NAME         Branch to install (default: heliora/v6-candidate)
+  --repo URL            Git remote (default: the public Heliora repository). An SSH
+                        URL makes a deploy key and waits until GitHub accepts it
+  --accept-terms        Accept openpilot's terms and skip its training guide, if the screen still asks for them.
+                        You must have read https://comma.ai/terms and know how to supervise openpilot
+  --dry-run             Print actions; do not clone, swap, or reboot
   --print-key           Generate the deploy key if needed, print it, and exit
   --no-wait             Do not wait for GitHub deploy-key access
   --wait-timeout SEC    Seconds to wait for deploy-key access (default: 1800)
@@ -53,6 +79,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --dry-run)
       HELIORA_DRY_RUN=1
+      shift
+      ;;
+    --accept-terms)
+      ACCEPT_TERMS=1
       shift
       ;;
     --print-key)
@@ -92,10 +122,9 @@ if [[ "${BRANCH}" == "device" ]]; then
 fi
 
 heliora_need_cmd git
-heliora_need_cmd ssh-keygen
 heliora_need_cmd df
 heliora_need_cmd awk
-heliora_need_cmd file
+heliora_need_cmd od
 heliora_require_device_or_override
 heliora_ensure_deploy_dir
 
@@ -103,7 +132,12 @@ heliora_log "Heliora installer starting (branch=${BRANCH}, dry_run=${HELIORA_DRY
 heliora_log "repo=${HELIORA_REPO_URL}"
 heliora_log "data root=${HELIORA_DATA_ROOT}"
 
+uses_ssh() {
+  [[ "${HELIORA_REPO_URL}" == git@* || "${HELIORA_REPO_URL}" == ssh://* ]]
+}
+
 ensure_deploy_key() {
+  heliora_need_cmd ssh-keygen
   if [[ -f "${HELIORA_KEY_PATH}" && -f "${HELIORA_KEY_PATH}.pub" ]]; then
     heliora_log "deploy key already exists at ${HELIORA_KEY_PATH}"
     return 0
@@ -130,17 +164,17 @@ wait_for_access() {
   local deadline now
   heliora_export_git_ssh
   heliora_log "waiting for GitHub access to ${HELIORA_REPO_URL} (branch ${BRANCH})"
-  deadline=$(( $(date +%s) + HELIORA_WAIT_TIMEOUT_S ))
+  deadline=$(( $(heliora_uptime_s) + HELIORA_WAIT_TIMEOUT_S ))
   while true; do
-    if git ls-remote --heads "${HELIORA_REPO_URL}" "${BRANCH}" 2>/dev/null | grep -q "refs/heads/${BRANCH}"; then
+    if [[ "$(git ls-remote --heads "${HELIORA_REPO_URL}" "refs/heads/${BRANCH}" 2>/dev/null || true)" == *"refs/heads/${BRANCH}"* ]]; then
       heliora_log "GitHub access confirmed for branch ${BRANCH}"
       return 0
     fi
-    now="$(date +%s)"
+    now="$(heliora_uptime_s)"
     if (( now >= deadline )); then
-      heliora_die "timed out waiting for deploy-key access after ${HELIORA_WAIT_TIMEOUT_S}s"
+      heliora_die "could not reach branch ${BRANCH} of ${HELIORA_REPO_URL} within ${HELIORA_WAIT_TIMEOUT_S}s"
     fi
-    heliora_log "no access yet; add the deploy key, then wait. Retrying in ${HELIORA_WAIT_INTERVAL_S}s..."
+    heliora_log "no access yet (check the network, and the deploy key for a private repository). Retrying in ${HELIORA_WAIT_INTERVAL_S}s..."
     sleep "${HELIORA_WAIT_INTERVAL_S}"
   done
 }
@@ -156,7 +190,8 @@ clone_branch() {
     heliora_log "DRY-RUN: git clone --branch ${BRANCH} --single-branch --depth 1 ${HELIORA_REPO_URL} ${HELIORA_STAGING_DIR}"
     return 0
   fi
-  git clone --branch "${BRANCH}" --single-branch --depth 1 "${HELIORA_REPO_URL}" "${HELIORA_STAGING_DIR}"
+  # AGNOS may have Git LFS without credentials for this repository; every file the comma needs is in git
+  GIT_LFS_SKIP_SMUDGE=1 git clone --branch "${BRANCH}" --single-branch --depth 1 "${HELIORA_REPO_URL}" "${HELIORA_STAGING_DIR}"
 }
 
 set_heliora_params() {
@@ -172,8 +207,28 @@ set_heliora_params() {
   heliora_put_param "SshEnabled" "1"
 }
 
-ensure_deploy_key
-print_deploy_key
+# openpilot does not start driving until these are done. sunnypilot and openpilot use the same params, so usually they are.
+check_terms() {
+  local versions terms training
+  versions="${HELIORA_OPENPILOT_DIR}/openpilot/common/version.py"
+  terms="$(sed -n 's/^terms_version.*"\(.*\)"$/\1/p' "${versions}" 2>/dev/null || true)"
+  training="$(sed -n 's/^training_version.*"\(.*\)"$/\1/p' "${versions}" 2>/dev/null || true)"
+  if [[ -z "${terms}" || -z "${training}" ]]; then
+    return 0
+  fi
+  if (( ACCEPT_TERMS == 1 )); then
+    heliora_put_param "HasAcceptedTerms" "${terms}"
+    heliora_put_param "CompletedTrainingVersion" "${training}"
+  elif [[ "$(cat "${HELIORA_PARAMS_DIR}/HasAcceptedTerms" 2>/dev/null)" != "${terms}" ||
+          "$(cat "${HELIORA_PARAMS_DIR}/CompletedTrainingVersion" 2>/dev/null)" != "${training}" ]]; then
+    heliora_log "NOTE: after the reboot, accept the terms and finish the training guide on the comma's screen. It stays offroad until then."
+  fi
+}
+
+if uses_ssh || (( PRINT_KEY_ONLY == 1 )); then
+  ensure_deploy_key
+  print_deploy_key
+fi
 
 if (( PRINT_KEY_ONLY == 1 )); then
   heliora_log "print-key complete"
@@ -197,11 +252,18 @@ fi
 
 heliora_check_free_space "${HELIORA_DATA_ROOT}" "${HELIORA_MIN_FREE_MB}"
 clone_branch
+heliora_fetch_lfs "${HELIORA_STAGING_DIR}"
 heliora_verify_prebuilt "${HELIORA_STAGING_DIR}" "${BRANCH}"
-heliora_copy_deploy_scripts "${SCRIPT_DIR}"
+if [[ -f "${HELIORA_STAGING_DIR}/scripts/install/heliora_common.sh" ]]; then
+  heliora_copy_deploy_scripts "${HELIORA_STAGING_DIR}/scripts/install"
+else
+  heliora_copy_deploy_scripts "${SCRIPT_DIR}"
+fi
+heliora_accept_agnos_rebuild "${HELIORA_STAGING_DIR}"
 heliora_install_boot_hook "${HELIORA_STAGING_DIR}"
 heliora_atomic_swap "${HELIORA_OPENPILOT_DIR}" "${HELIORA_STAGING_DIR}" "${HELIORA_BACKUP_DIR}" "${HELIORA_BACKUP_PREV_DIR}"
 set_heliora_params
+check_terms
 
 if heliora_is_dry_run; then
   :

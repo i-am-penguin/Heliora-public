@@ -37,7 +37,9 @@ msgq_python = envNanobind.Program(f'msgq/_ipc{python_suffix}', ['msgq/ipc_py.cc'
 
 # Build Vision IPC
 vipc_files = ['visionipc.cc', 'visionipc_server.cc', 'visionipc_client.cc']
-if File('/dev/ion').exists():
+if arch == "comma_arm64" or File('/dev/ion').exists():
+  # AGNOS runs kernel 4.9, which has /dev/ion and no /dev/dma_heap. Go by the target and not by the build machine's
+  # device nodes, since the comma binaries are also built off the device.
   vipc_files += ['visionbuf_ion.cc']
 elif os.access('/dev/dma_heap/system', os.R_OK | os.W_OK):
   # TODO: test this in CI, the heap is root-only on the runners
