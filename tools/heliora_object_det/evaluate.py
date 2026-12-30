@@ -21,7 +21,7 @@ import numpy as np
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.controls.lib.heliora_detector.geometry import OVERHANG_M, RoadCamera
 from openpilot.selfdrive.controls.lib.heliora_detector.views import FAR, NEAR, VIEW_H, VIEW_W, cut_off, cut_view
-from openpilot.selfdrive.controls.lib.heliora_detector.yolox import ObjectNet
+from openpilot.selfdrive.controls.lib.heliora_detector.yolox import COCO_ANIMALS, ObjectNet
 from tools.heliora_object_det.pandaset import CAMERA_HEIGHT_M, MOUNTING, Scene
 from tools.heliora_object_det.train_objects import warp
 
@@ -111,10 +111,10 @@ def in_path(pos) -> bool:
 
 
 def photos(data: Path, model: Path | None) -> dict[str, list[tuple[float, int]]]:
-  """Camels and debris that were not used for training, shown at several sizes. Real pictures, but not from a car's camera."""
+  """Animals and debris that were not used for training, shown at several sizes. Real pictures, but not from a car's camera."""
   net = ObjectNet(model)
-  sets = {"animal": [(r["file"], [b[1:] for b in r["boxes"] if b[0] >= 0]) for r in json.loads((data / "data.json").read_text())
-                     if r["kind"] == "camel" and r["split"] == "val"],
+  sets = {"animal": [(r["file"], [b[1:] for b in r["boxes"] if b[0] in COCO_ANIMALS and b[4] - b[2] > 80])
+                     for r in json.loads((data / "data.json").read_text()) if r["kind"] == "coco" and r["split"] == "val"],
           "debris": [(f"debris_test/{r['file']}", r["boxes"]) for r in json.loads((Path(__file__).parent / "debris_test.json").read_text())]}
   out: dict = {}
   for cls, rows in sets.items():
@@ -131,7 +131,7 @@ def photos(data: Path, model: Path | None) -> dict[str, list[tuple[float, int]]]
           hits.append(any(overlap(d.box, truth) > 0.3 for d in net.infer(warp(image, scale, left, top))
                           if d.prob >= SURE and (d.cls == cls or cls == "debris")))
       out[f"photos {cls} {height} px"] = (round(float(np.mean(hits)), 3), len(hits))
-  print("\nfound in photos, by height in the view (a camel at 50 m has 46, a box of half a meter at 30 m has 19)")
+  print("\nfound in photos, by height in the view (a box of half a meter at 30 m has 19)")
   for cls in sets:
     print(f"  {cls:<8}" + "  ".join(f"{h} px {100 * out[f'photos {cls} {h} px'][0]:3.0f}% ({out[f'photos {cls} {h} px'][1]})" for h in HEIGHTS_PX))
   return out

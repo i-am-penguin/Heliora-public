@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Fine-tune YOLOX (Apache-2.0) for the road object detector: far-away people, camels and debris. See README.md.
+"""Fine-tune YOLOX (Apache-2.0) for the road object detector: far-away people and debris. See README.md.
 
-The model keeps the 80 COCO classes and gets two more, camel and debris. Every sample is a 640x256 picture at the
+The model keeps the 80 COCO classes and gets one more, debris. Every sample is a 640x256 picture at the
 scale the car sees, because detectord cuts its views out of the camera at a fixed number of pixels per degree.
 """
 from __future__ import annotations
@@ -19,14 +19,13 @@ import numpy as np
 
 VIEW_W, VIEW_H = 640, 256
 FOCAL_PX = 1141.5  # comma four road camera
-CAMEL, DEBRIS = 80, 81
-CLASSES = 82
+DEBRIS = 80
+CLASSES = 81
 PERSON = 0
-LIKE_CAMEL, LIKE_DEBRIS = (17, 18, 19, 20, 23), (24, 26, 28)  # horse, sheep, cow, elephant, giraffe; backpack, handbag, suitcase
+LIKE_DEBRIS = (24, 26, 28)  # backpack, handbag, suitcase
 MIN_BOX_PX = 5.0
 MAX_BOXES = 50
 DRIVES = 0.6  # of the samples. The others are photos, 1 to 10 in one view
-CAMELS = 0.35  # of the photos
 GRIDS = ((1, 1), (2, 1), (3, 1), (3, 2), (5, 2))
 
 
@@ -63,14 +62,10 @@ class Pasted:
   """Cut-outs of real objects, put on the road at the size they have at some distance."""
 
   def __init__(self, folder: Path) -> None:
-    whole = set((Path(__file__).parent / "whole_camels.txt").read_text().split())
-    self.camels = [p for p in sorted(folder.glob("Camel_*.png")) if p.stem.split("_")[1] in whole]
-    self.debris = [p for p in sorted(folder.glob("*.png")) if not p.name.startswith("Camel_")]
+    self.debris = sorted(folder.glob("*.png"))
 
-  def _cutout(self, camel: bool, rng: np.random.Generator) -> tuple[np.ndarray, float]:
+  def _cutout(self, rng: np.random.Generator) -> tuple[np.ndarray, float]:
     """The picture with its mask, and its height in meters."""
-    if camel:
-      return cv2.imread(str(self.camels[rng.integers(len(self.camels))]), cv2.IMREAD_UNCHANGED), rng.uniform(1.7, 2.4)
     if rng.random() < 0.2:
       return self._scrap(rng), rng.uniform(0.1, 0.5)
     cut = cv2.imread(str(self.debris[rng.integers(len(self.debris))]), cv2.IMREAD_UNCHANGED)
@@ -93,11 +88,10 @@ class Pasted:
     light = np.linspace(rng.uniform(1.0, 1.5), rng.uniform(0.4, 0.9), h)[:, None, None]
     return np.dstack([np.clip(color * light + 18 * texture, 0, 255).astype(np.uint8), mask])
 
-  def add(self, view: np.ndarray, boxes: np.ndarray, focal: float, horizon: float, camera_height: float, camel: bool,
-          rng: np.random.Generator) -> np.ndarray:
+  def add(self, view: np.ndarray, boxes: np.ndarray, focal: float, horizon: float, camera_height: float, rng: np.random.Generator) -> np.ndarray:
     for _ in range(8):
-      distance = float(np.exp(rng.uniform(math.log(8), math.log(120 if camel else 75))))
-      cut, height_m = self._cutout(camel, rng)
+      distance = float(np.exp(rng.uniform(math.log(8), math.log(75))))
+      cut, height_m = self._cutout(rng)
       h = height_m * focal / distance
       w = h * cut.shape[1] / cut.shape[0]
       bottom = horizon + camera_height * focal / distance + rng.normal(0, 1.5)
@@ -117,7 +111,7 @@ class Pasted:
       color = cut[..., :3].astype(np.float32) * np.clip(road / 105 * rng.uniform(0.65, 1.35), 0.12, 1.6)
       region = view[y1:y2, x1:x2]
       region[:] = np.clip(alpha * color + (1 - alpha) * region, 0, 255)
-      return np.vstack([boxes, [[CAMEL if camel else DEBRIS, x1, y1, x2, y2]]])
+      return np.vstack([boxes, [[DEBRIS, x1, y1, x2, y2]]])
     return boxes
 
   @staticmethod
@@ -173,7 +167,7 @@ class Samples:
   def __init__(self, root: Path, length: int, seed: int) -> None:
     data = json.loads((root / "data.json").read_text())
     self.root, self.length, self.seed = root, length, seed
-    self.rows = {kind: [r for r in data if r["kind"] == kind and r["split"] == "train"] for kind in ("drive", "coco", "camel")}
+    self.rows = {kind: [r for r in data if r["kind"] == kind and r["split"] == "train"] for kind in ("drive", "coco")}
     # People and cyclists are what this is for, so show the streets that have them more often.
     people = [1 + min(6, sum(b[0] in (0, 1, 3) for b in r["boxes"])) for r in self.rows["drive"]]
     self.paste = Pasted(root / "cutouts")
@@ -212,19 +206,18 @@ class Samples:
     focal = row["focal"] * scale
     for _ in range(rng.integers(0, 3)):
       self.paste.stain(view, focal, above, row["height"], rng)
-    for _ in range(rng.integers(1, 6)):
-      boxes = self.paste.add(view, boxes, focal, above, row["height"], rng.random() < 0.3, rng)
+    for _ in range(rng.integers(1, 5)):
+      boxes = self.paste.add(view, boxes, focal, above, row["height"], rng)
     return view, boxes
 
   def _photos(self, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
-    """A grid of photos. In a fine one, camels are as small as they are far down the road."""
+    """A grid of photos."""
     cols, rows = GRIDS[rng.integers(len(GRIDS))]
     w, h = VIEW_W // cols, VIEW_H // rows
     view, found = np.full((VIEW_H, VIEW_W, 3), 114, np.uint8), [np.zeros((0, 5), np.float32)]
     for col in range(cols):
       for r in range(rows):
-        photos = self.rows["camel" if rng.random() < CAMELS else "coco"]
-        image, boxes = self._read(photos[rng.integers(len(photos))])
+        image, boxes = self._read(self.rows["coco"][rng.integers(len(self.rows["coco"]))])
         scale = max(w / image.shape[1], h / image.shape[0]) * float(np.exp(rng.uniform(0.0, 0.7)))
         left = rng.uniform(0, max(0.0, image.shape[1] - w / scale))
         top = rng.uniform(0, max(0.0, image.shape[0] - h / scale))
@@ -244,14 +237,14 @@ def build(yolox_root: Path, size: str, classes: int = CLASSES):
 
 
 def load_weights(model, path: Path) -> None:
-  """COCO weights fill the first 80 classes. The new ones start from the COCO classes that look most like them."""
+  """COCO weights fill the first 80 classes. Debris starts from the COCO classes that look most like it."""
   import torch
   state = torch.load(path, map_location="cpu", weights_only=True)
   state = state.get("model", state)
   for key in [k for k in state if "cls_preds" in k]:
     old = state[key]
     if old.shape[0] == 80:
-      state[key] = torch.cat([old, old[list(LIKE_CAMEL)].mean(0, keepdim=True), old[list(LIKE_DEBRIS)].mean(0, keepdim=True)])
+      state[key] = torch.cat([old, old[list(LIKE_DEBRIS)].mean(0, keepdim=True)])
   model.load_state_dict(state)
 
 

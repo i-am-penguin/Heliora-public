@@ -21,7 +21,6 @@ import numpy as np
 import requests
 
 from tools.heliora_object_det.pandaset import Scene, scenes
-from tools.heliora_object_det.train_objects import CAMEL
 
 PANDASET = "https://huggingface.co/datasets/georghess/pandaset/resolve/main/pandaset.zip"
 OPEN_IMAGES = "https://storage.googleapis.com/openimages"
@@ -29,9 +28,8 @@ OPEN_IMAGES_PICTURES = "https://open-images-dataset.s3.amazonaws.com"
 COCO = "http://images.cocodataset.org"
 OBSTACLES = "https://zenodo.org/api/records/5281633/files/dataset_ObstacleTrack.zip/content"
 TEACHER = "ustc-community/dfine-large-obj2coco-e25"  # Apache-2.0
-CAMEL_ID = "/m/01x_v"
 COCO_LICENCES = {4, 5, 7, 8}  # BY, BY-SA, no known restrictions, US government
-CUTOUTS = {"Camel": 2000, "Box": 450, "Wheel": 350, "Plastic bag": 450, "Barrel": 350, "Suitcase": 300, "Waste container": 300, "Backpack": 250}
+CUTOUTS = {"Box": 450, "Wheel": 350, "Plastic bag": 450, "Barrel": 350, "Suitcase": 300, "Waste container": 300, "Backpack": 250}
 CUTOUTS |= dict.fromkeys(("Luggage and bags", "Toy", "Football", "Boot", "Pillow", "Couch", "Chest of drawers", "Flowerpot", "Toilet", "Surfboard",
                           "Skateboard", "Teddy bear", "Bottle", "Bowl", "Jug", "Canoe", "Towel", "Studio couch", "Washing machine", "Filing cabinet",
                           "Handbag", "Ball (Object)", "Punching bag", "Hat", "Kettle", "Briefcase", "Glove", "Pumpkin", "Trousers"), 110)
@@ -75,22 +73,6 @@ def drives(root: Path) -> None:
     list(pool.map(get, groups.values()))
 
 
-def camels(root: Path) -> None:
-  for split, table in (("train", "v6/oidv6-train-annotations-bbox.csv"), ("validation", "v5/validation-annotations-bbox.csv"),
-                       ("test", "v5/test-annotations-bbox.csv")):
-    out = root / f"camels_{split}.json"
-    if out.exists():
-      continue
-    boxes = collections.defaultdict(list)
-    with fetch(f"{OPEN_IMAGES}/{table}", root / "tables" / f"{split}.csv").open() as f:
-      for r in csv.DictReader(f):
-        if r["LabelName"] == CAMEL_ID:
-          boxes[r["ImageID"]].append([float(r[k]) for k in ("XMin", "YMin", "XMax", "YMax")] + [r["IsGroupOf"] == "1"])
-    with ThreadPoolExecutor(24) as pool:
-      list(pool.map(lambda i, s=split: fetch(f"{OPEN_IMAGES_PICTURES}/{s}/{i}.jpg", root / "camels" / s / f"{i}.jpg"), boxes))
-    out.write_text(json.dumps(boxes))
-
-
 def cutouts(root: Path) -> None:
   """Objects cut out along their outline, to be put on roads."""
   from remotezip import RemoteZip
@@ -101,7 +83,7 @@ def cutouts(root: Path) -> None:
     x1, x2, y1, y2 = (float(r[k]) for k in ("BoxXMin", "BoxXMax", "BoxYMin", "BoxYMax"))
     name = names.get(r["LabelName"], "")
     whole = float(r["PredictedIoU"]) > 0.85 and (x2 - x1) * (y2 - y1) > 0.03 and min(x1, y1) > 0.01 and max(x2, y2) < 0.99
-    if name in CUTOUTS and (whole or name == "Camel"):
+    if name in CUTOUTS and whole:
       rows[name].append((r["MaskPath"], r["ImageID"]))
   archives = collections.defaultdict(list)
   for name, members in rows.items():
@@ -240,16 +222,16 @@ def label(root: Path, frames: int, use_teacher: bool) -> None:
   cache.mkdir(exist_ok=True)
   teacher: Teacher | None = None
 
-  def found_in(name: str, path: Path, rows: slice | None = None) -> np.ndarray | None:
+  def found_in(name: str, path: Path, rows: slice) -> np.ndarray | None:
     nonlocal teacher
     saved = cache / f"{name}.npy"
     if not saved.exists():
       if not use_teacher:
         return None
       teacher = teacher or Teacher()
-      image = cv2.imread(str(path))[rows or slice(None)]
+      image = cv2.imread(str(path))[rows]
       found = teacher(image)
-      found[:, [3, 5]] += rows.start if rows else 0
+      found[:, [3, 5]] += rows.start
       np.save(saved, found)
     return without_doubles(np.load(saved))
 
@@ -262,17 +244,6 @@ def label(root: Path, frames: int, use_teacher: bool) -> None:
       if (found := found_in(f"{scene.name}_{i:02d}", path, slice(183, 951))) is not None:
         data.append({"kind": "drive", "split": "train", "file": str(path.relative_to(root)), "focal": scene.focal, "horizon": scene.horizon,
                      "height": 2.18, "boxes": drive_boxes(scene, i, found)})
-  for split in ("train", "validation", "test"):
-    for name, camel_boxes in json.loads((root / f"camels_{split}.json").read_text()).items():
-      path = root / "camels" / split / f"{name}.jpg"
-      h, w = cv2.imread(str(path)).shape[:2]
-      boxes = [[-1 if group else CAMEL, x1 * w, y1 * h, x2 * w, y2 * h] for x1, y1, x2, y2, group in camel_boxes]
-      if split == "train":
-        # Only the camels have boxes. The teacher adds the rest, and its other animals are camels again.
-        if (found := found_in(f"camel_{name}", path)) is None:
-          continue
-        boxes += [[float(r[0]), *map(float, r[2:])] for r in found if r[1] > 0.4 and not 14 <= r[0] < 24]
-      data.append({"kind": "camel", "split": "train" if split == "train" else "val", "file": str(path.relative_to(root)), "boxes": boxes})
   for split in ("train", "val"):
     data += [{"kind": "coco", "split": split, **row} for row in json.loads((root / f"coco_{split}2017.json").read_text())]
   (root / "data.json").write_text(json.dumps(data))
@@ -282,11 +253,11 @@ def label(root: Path, frames: int, use_teacher: bool) -> None:
 def main() -> None:
   p = argparse.ArgumentParser(description=__doc__)
   p.add_argument("--out", type=Path, required=True)
-  p.add_argument("--frames", type=int, default=40, help="pictures of each drive. The model in this repo had 8")
+  p.add_argument("--frames", type=int, default=40, help="pictures of each drive. The model in this repo had 15")
   p.add_argument("--no-teacher", action="store_true", help="only use the pictures that the teacher has labeled already")
   args = p.parse_args()
   args.out.mkdir(parents=True, exist_ok=True)
-  for step in (drives, camels, cutouts, coco, debris_test, label):
+  for step in (drives, cutouts, coco, debris_test, label):
     print(step.__name__, flush=True)
     step(args.out, args.frames, not args.no_teacher) if step is label else step(args.out)
 

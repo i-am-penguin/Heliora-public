@@ -20,8 +20,7 @@ COCO_BUS = 5
 COCO_TRUCK = 7
 COCO_ANIMALS = range(16, 24)  # dog to giraffe
 # Added to the 80 COCO classes by tools/heliora_object_det
-CAMEL = 80
-DEBRIS = 81
+DEBRIS = 80
 KEEP_CLASSES = {
   COCO_PERSON: "pedestrian",
   COCO_BICYCLE: "cyclist",
@@ -29,7 +28,6 @@ KEEP_CLASSES = {
   COCO_MOTORCYCLE: "cyclist",
   COCO_BUS: "vehicle",
   COCO_TRUCK: "vehicle",
-  CAMEL: "animal",
   DEBRIS: "debris",
 } | dict.fromkeys(COCO_ANIMALS, "animal")
 DEFAULT_MODEL = Path(__file__).resolve().parents[3] / "heliora" / "models" / "heliora_objects.onnx"
@@ -167,7 +165,7 @@ class YoloxNano:
     boxes_cxcywh, cls_scores = pred[:, :4], pred[:, 5:]
     groups = {n: [c for c, m in KEEP_CLASSES.items() if m == n and c < cls_scores.shape[1]] for n in dict.fromkeys(KEEP_CLASSES.values())}
     groups = {n: ids for n, ids in groups.items() if ids}
-    # A camel that is half a horse and half a cow is an animal for sure, so the classes of one kind count together.
+    # An animal that is half a horse and half a cow is an animal for sure, so the classes of one kind count together.
     kinds = np.stack([1.0 - np.prod(1.0 - cls_scores[:, ids], axis=1) for ids in groups.values()], axis=1)
     best = np.argmax(kinds, axis=1)
     sure = kinds[np.arange(len(kinds)), best]
