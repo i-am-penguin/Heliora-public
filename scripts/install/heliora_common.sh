@@ -259,18 +259,6 @@ heliora_fetch_lfs() {
   heliora_python "${fetch}" "${tree}" || heliora_die "some files could not be downloaded; nothing was changed. Check the network and run the installer again"
 }
 
-# The detectors only run on the comma once they are compiled for its GPU. Driving does not need them, so this never stops
-# an installation: launch_chffrplus.sh tries again after each start.
-heliora_compile_models() {
-  local tree="$1"
-  local compile="${tree}/scripts/install/heliora_compile_models.py"
-  if [[ ! -f "${compile}" ]]; then
-    return 0
-  fi
-  heliora_log "preparing the detectors for this comma (can take a few minutes)"
-  heliora_python "${compile}" "${tree}" || heliora_log "NOTE: some detectors are not ready. The comma tries again by itself when the car is off"
-}
-
 heliora_put_param() {
   local key="$1"
   local value="$2"

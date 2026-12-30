@@ -14,7 +14,6 @@ import numpy as np
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import INPUT_SIZE, Detection, YoloxNano
 
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "heliora_speed_bumps.onnx"
-COMPILED_PATH = Path(__file__).resolve().parents[1] / "modeld" / "models" / "heliora_speed_bumps_tinygrad.safetensors"
 SCORE = 0.5
 REFERENCE_FOCAL_PX = 1141.5  # comma four road camera
 ROWS_ABOVE_HORIZON = 100
@@ -33,38 +32,15 @@ class SeenBump:
   prob: float
 
 
-class _TinygradSession:
-  """The compiled model, with the one onnxruntime call that YoloxNano uses. This is what runs on the comma."""
-
-  def __init__(self, name: str):
-    from tinygrad.tensor import Tensor
-    from openpilot.selfdrive.modeld.helpers import load_model
-    artifact = load_model(name)
-    self._run = artifact["run"]
-    ((self._input, (shape, dtype, device)),) = artifact["input_specs"].items()
-    self._host = np.zeros(shape, dtype=dtype)
-    self._host_buffer = Tensor(self._host, device="NPY")._buffer()
-    self._tensor = Tensor(self._host, device=device).contiguous().realize()
-    self._outputs = {k: Tensor(np.zeros(s, dtype=t), device=d).contiguous().realize() for k, (s, t, d) in artifact["output_specs"].items()}
-
-  def run(self, _names, inputs: dict[str, np.ndarray]) -> list[np.ndarray]:
-    self._host[:] = next(iter(inputs.values()))
-    self._tensor._buffer().copy_from(self._host_buffer)
-    self._run(output_buffers=self._outputs, **{self._input: self._tensor})
-    return [out.numpy() for out in self._outputs.values()]
-
-
 class BumpNet(YoloxNano):
-  """YOLOX decoding with a one-class model, compiled with tinygrad like the driving model, or an ONNX file on a PC."""
+  """YOLOX decoding with a one-class model, on the CPU like the other detectors."""
 
   def __init__(self, model_path: str | Path = MODEL_PATH, score_thr: float = SCORE):
     super().__init__(model_path, score_thr)
 
   def _load(self) -> None:
     try:
-      if self.model_path == MODEL_PATH and COMPILED_PATH.exists():
-        self.session = _TinygradSession(MODEL_PATH.stem)
-      elif self.model_path.exists():
+      if self.model_path.exists():
         import importlib
         ort = importlib.import_module("onnxruntime")
         options = ort.SessionOptions()

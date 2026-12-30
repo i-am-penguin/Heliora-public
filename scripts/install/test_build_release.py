@@ -15,6 +15,7 @@ NEEDED = [
   "panda/board/obj/panda_h7.bin.signed",
   "tinygrad_repo/examples/openpilot/helpers.py",
   "tools/heliora_tapbox/protocol.py",
+  "openpilot/selfdrive/heliora/models/heliora_objects.onnx",
 ]
 
 

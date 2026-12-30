@@ -297,7 +297,6 @@ else
 fi
 heliora_accept_agnos_rebuild "${HELIORA_STAGING_DIR}"
 heliora_keep_agnos_updater "${HELIORA_STAGING_DIR}"
-heliora_compile_models "${HELIORA_STAGING_DIR}"
 heliora_install_boot_hook "${HELIORA_STAGING_DIR}"
 heliora_atomic_swap "${HELIORA_OPENPILOT_DIR}" "${HELIORA_STAGING_DIR}" "${HELIORA_BACKUP_DIR}" "${HELIORA_BACKUP_PREV_DIR}"
 set_heliora_params

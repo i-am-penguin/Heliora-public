@@ -54,6 +54,7 @@ ONROAD_FEEDS = {
   "driverStateV2": ("driver monitoring model", None),
 }
 FEED_HZ = 20.
+MAX_FRAME_DROP = 1.  # percent of the camera frames, as in selfdrived, which warns the driver above it
 
 # service: what it is called, and the options that use it. Each says itself whether its model is loaded
 DETECTORS = {
@@ -126,14 +127,19 @@ def _detector_problem(sm, service: str) -> str | None:
   # until the first drive there is no calibration, but by then the model is loaded
   if state.available or state.fallbackReason == "not calibrated":
     return None
-  return f"not loaded: {state.fallbackReason or 'no reason given'}. Turn the car off for a few minutes, so that the comma can prepare it"
+  return f"not loaded: {state.fallbackReason or 'no reason given'}"
+
+
+def _enabled_detectors() -> list[str]:
+  from openpilot.common.params import Params
+  params = Params()
+  return [service for service, (_, options) in DETECTORS.items() if any(params.get_bool(o) for o in options)]
 
 
 def _report_detectors(sm, report) -> None:
-  from openpilot.common.params import Params
-  params = Params()
-  for service, (name, options) in DETECTORS.items():
-    if any(params.get_bool(o) for o in options):
+  enabled = _enabled_detectors()
+  for service, (name, _) in DETECTORS.items():
+    if service in enabled:
       report(f"detector for {name}", _detector_problem(sm, service))
     else:
       print(f"INFO  detector for {name}: off")
@@ -277,7 +283,7 @@ def _measure_feeds(sm, seconds: float) -> dict[str, float]:
   return rates
 
 
-def check_parked(timeout_s: float, start_timeout_s: float = 60., measure_s: float = 10.) -> bool:
+def check_parked(timeout_s: float, start_timeout_s: float = 60., measure_s: float = 10., drop_timeout_s: float = 45.) -> bool:
   messaging = _try_messaging()
   if messaging is None:
     print("FAIL  Heliora's messaging can't be loaded")
@@ -316,8 +322,9 @@ def check_parked(timeout_s: float, start_timeout_s: float = 60., measure_s: floa
     return False
   report("onroad start", None)
 
-  # The models take a while to load
-  wait_for(lambda: all(sm.alive[s] for s in ONROAD_FEEDS) and not _check_processes(sm) and not _check_panda(sm), start_timeout_s)
+  # The models take a while to load. The detectors too, and they must run while the driving model is measured
+  detectors = _enabled_detectors()
+  wait_for(lambda: all(sm.alive[s] for s in [*ONROAD_FEEDS, *detectors]) and not _check_processes(sm) and not _check_panda(sm), start_timeout_s)
   rates = _measure_feeds(sm, measure_s)
   for service, (name, stream) in ONROAD_FEEDS.items():
     rate = rates[service]
@@ -329,6 +336,15 @@ def check_parked(timeout_s: float, start_timeout_s: float = 60., measure_s: floa
     elif stream is not None:
       problem = _image_problem(stream)
     report(name, problem, f"{rate:.1f} frames per second")
+
+  # The rates above come from the numbers of the camera frames, which don't show the ones that the driving model skipped.
+  # It counts those over the last 10 s, so what it skipped while everything started gets time to fade.
+  if rates["modelV2"] > 0:
+    wait_for(lambda: sm["modelV2"].frameDropPerc <= MAX_FRAME_DROP, drop_timeout_s)
+    dropped = sm["modelV2"].frameDropPerc
+    running = [DETECTORS[s][0] for s in detectors if sm.alive[s] and sm[s].available]
+    detail = f"{dropped:.1f}% of the camera frames skipped, with {f'the detector for {" and ".join(running)}' if running else 'no detector'} running"
+    report("driving model keeps up", detail if dropped > MAX_FRAME_DROP else None, detail)
 
   sm.update(1000)
   report("panda", "; ".join(_check_panda(sm, allow_past_faults=False)) or None)

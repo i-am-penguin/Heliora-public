@@ -26,7 +26,8 @@ def device(monkeypatch):
   monkeypatch.setenv("OPENPILOT_PREFIX", f"health{os.getpid()}")
   Path("/dev/shm", f"msgq_health{os.getpid()}").mkdir(exist_ok=True)
   monkeypatch.setattr(healthcheck, "_pgrep_running", lambda name: True)
-  state = {"dead": (), "started": False, "ignition": False, "safety": "noOutput", "silent": (), "blank": (), "faults": (), "interrupts": 0, "detector": None}
+  state = {"dead": (), "started": False, "ignition": False, "safety": "noOutput", "silent": (), "blank": (), "faults": (), "interrupts": 0,
+           "detector": None, "dropped": 0.}
   done = threading.Event()
 
   def publish():
@@ -47,6 +48,8 @@ def device(monkeypatch):
             continue
           msg = messaging.new_message(service)
           getattr(msg, service).frameId = i
+          if service == "modelV2":
+            msg.modelV2.frameDropPerc = state["dropped"]
           pm.send(service, msg)
           if stream is not None:
             vipc.send(stream, bytes(len(image)) if service in state["blank"] else image, i, 0, 0)
@@ -159,6 +162,18 @@ def test_parked_check_says_if_a_detector_that_is_on_has_loaded(device, capsys, d
   assert healthcheck.check_parked(10, 3, 1) == result.startswith("PASS")
   out = capsys.readouterr().out
   assert result in out and "INFO  detector for speed bumps: off" in out
+
+
+@pytest.mark.parametrize("dropped, detector, result", [
+  (0.2, None, "PASS  driving model keeps up: 0.2% of the camera frames skipped, with no detector running"),
+  (0.2, (True, ""), "PASS  driving model keeps up: 0.2% of the camera frames skipped, with the detector for people and objects running"),
+  (30., (True, ""), "FAIL  driving model keeps up: 30.0% of the camera frames skipped, with the detector for people and objects running"),
+])
+def test_parked_check_says_if_the_driving_model_skips_frames(device, capsys, dropped, detector, result):
+  Params().put_bool("HelioraObjectDetector", detector is not None, block=True)
+  device.update(ignition=True, started=True, detector=detector, dropped=dropped)
+  assert healthcheck.check_parked(10, 3, 1, 1) == result.startswith("PASS")
+  assert result in capsys.readouterr().out
 
 
 def test_other_faults_and_a_busy_bus_still_fail(device):

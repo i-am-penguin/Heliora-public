@@ -17,12 +17,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from heliora_compile_models import PC_ONLY, SOURCES
 from heliora_verify_release import BUILD_ONLY
 
 UNUSED = re.compile("|".join((
-  # AGNOS has no onnxruntime. The comma compiles the other models in SOURCES, see heliora_compile_models.py
-  rf"^(?!{SOURCES}/).*\.onnx$", rf"^{SOURCES}/({'|'.join(sorted(PC_ONLY))})\.onnx$",
+  r"^(?!openpilot/selfdrive/heliora/models/).*\.onnx$",  # the driving models run from their compiled copies
   r"^openpilot/common/hardware/comma/updater$",  # only to reflash AGNOS. The installer keeps a copy if that is needed
   r"^openpilot/selfdrive/assets/training/",  # pictures for the comma 3X's bigger screen
   r"\.(o|os)$",  # left over from the build

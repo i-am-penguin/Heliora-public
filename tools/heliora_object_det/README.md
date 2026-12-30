@@ -109,21 +109,20 @@ cp ~/objdet/new.onnx openpilot/selfdrive/heliora/models/heliora_objects.onnx
 ```
 
 `--size tiny` with `yolox_tiny.pth`, or `--size s` with `yolox_s.pth`, sees further but needs about six or ten times the computing
-of nano. Measure `inferenceMs` in `helioraObjectTracks` on the comma before using one: the detector shares its GPU with the driving model.
+of nano. Measure `inferenceMs` in `helioraObjectTracks` on the comma before using one.
 
 A new model reports other scores for the same certainty. `SURE_SCORE` in `yolox.py` has the score of each kind from which the planner
 acts. Set it again from the boxes on nothing that `evaluate.py` prints.
 
 ## On the comma
 
-The comma runs a compiled copy, `openpilot/selfdrive/modeld/models/heliora_objects_tinygrad.safetensors`. It isn't in git, because it can
-only be made on the comma: the compiler runs the model on that GPU to check the result. `scripts/install/heliora_compile_models.py` does
-that by itself, during the installation or when the car is next off. Until it is there the detector reports that it is unavailable.
-`heliora_healthcheck.sh --parked` shows if it has loaded. A new model is compiled again with the next installation.
+The detector only runs on the CPU. The driving models leave about 5 ms of each 50 ms frame on the comma's GPU, and this model is as large
+as the driving model. AGNOS has no onnxruntime, so until a release brings one the detector reports that it is unavailable, whatever the
+setting. `heliora_healthcheck.sh --parked` shows if it has loaded, and if the driving model still keeps up.
 
 `custom.capnp` has a new object class, so the native programs need a rebuild as well.
 
-Before relying on it, check that `inferenceMs` stays below 50 and that the driving model drops no frames, then record a few drives
+Before relying on it, check that the driving model drops no frames, then record a few drives
 with the option on and `HelioraLongitudinalSafety` off, and look at what it reported.
 
 The planner does nothing with debris so far.
