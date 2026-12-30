@@ -229,3 +229,11 @@ class TestOnTheCar(unittest.TestCase):
 
   def test_only_known_road_users_are_leads(self):
     self.assertEqual(self.run_overlay(20.0, tracks=[track("debris", 25.0, 0.0)]), [0.0] * 20)
+
+  def test_brakes_at_once_when_the_lead_brakes_hard(self):
+    def measured(a, d=50.0):
+      return [SimpleNamespace(present=True, dRel=d, vLead=27.0, aLeadK=a)]
+    self.assertLess(self.run_overlay(30.0, one=lead(50.0, 27.0), measured_leads=measured(-3.5), frames=1)[0], -2.0)
+    for name, leads in (("steady lead", measured(0.0)), ("noise", measured(-0.8)), ("far away", measured(-3.5, d=150.0))):
+      with self.subTest(name):
+        self.assertEqual(self.run_overlay(30.0, one=lead(leads[0].dRel, 27.0), measured_leads=leads, frames=1)[0], 0.0)
