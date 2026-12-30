@@ -20,5 +20,5 @@ the comma four road camera, not from the speed sign networks in `lightd`.
    These are models, not data: they draw boxes, and a person has to check colour and arrows. Check each model's licence first.
 2. Add frames without lights, tail lights, street lights and UAE signals as negatives and positives. Keep whole drives apart for testing.
 3. Measure false reds per minute while moving, and reds found before the comfortable braking distance, on whole drives.
-4. Time it on the comma four next to the driving model. `onnxruntime` is not among openpilot's dependencies, so the detector needs a tinygrad build.
+4. Time it on the comma four next to the driving model. `onnxruntime` is not among openpilot's dependencies, so a release has to bring it, for the CPU.
 5. Colour is not enough to brake: a red arrow for another lane is also a red light. Until the detector knows the lane, use it only for alerts.

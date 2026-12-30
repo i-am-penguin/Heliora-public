@@ -20,7 +20,13 @@ function agnos_init {
       sudo reboot
     fi
     while true; do
-      "$DIR/openpilot/common/hardware/comma/updater" "$AGNOS_PY" "$MANIFEST"
+      if [ -x "$DIR/openpilot/common/hardware/comma/updater" ]; then
+        "$DIR/openpilot/common/hardware/comma/updater" "$AGNOS_PY" "$MANIFEST"
+      else
+        # a release leaves out the updater's screen, see scripts/install/build_release.py
+        "$AGNOS_PY" --swap "$MANIFEST" && sudo reboot
+        sleep 10
+      fi
     done
   fi
 }

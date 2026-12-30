@@ -93,6 +93,7 @@ class YoloxNano:
     self._load()
 
   def _load(self) -> None:
+    # Only ever on the CPU: the driving models leave about 5 ms of each 50 ms frame on the comma's GPU, and this needs more
     try:
       self.session = vision_runtime.load(self.model_path, self.hz)
       self.input_name = self.session.input_name
