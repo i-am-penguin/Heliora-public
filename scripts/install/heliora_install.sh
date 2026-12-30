@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-command Heliora installer for the comma four. Run over SSH as the comma user:
-#   curl -fsSL https://raw.githubusercontent.com/i-am-penguin/Heliora-public/heliora/v6-candidate/scripts/install/heliora_install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/i-am-penguin/Heliora-public/heliora/v6-release/scripts/install/heliora_install.sh | bash
 # To install another branch, or see the options:
 #   curl -fsSL <the same URL> | bash -s -- --branch NAME
 #   curl -fsSL <the same URL> | bash -s -- --help
@@ -9,7 +9,7 @@ set -euo pipefail
 # From a pipe there is no script directory: download all the scripts from the branch, then run them from there.
 if [[ -z "${BASH_SOURCE[0]:-}" ]]; then
   deploy="${HELIORA_DEPLOY_DIR:-${HELIORA_DATA_ROOT:-/data}/heliora_deploy}"
-  branch="${HELIORA_DEFAULT_BRANCH:-heliora/v6-candidate}"
+  branch="${HELIORA_DEFAULT_BRANCH:-heliora/v6-release}"
   args=("$@")
   for ((i = 0; i + 1 < ${#args[@]}; i++)); do
     if [[ "${args[i]}" == "--branch" ]]; then
@@ -46,7 +46,7 @@ Usage:
   heliora_install.sh [options]
 
 Options:
-  --branch NAME         Branch to install (default: heliora/v6-candidate)
+  --branch NAME         Branch to install (default: heliora/v6-release)
   --repo URL            Git remote (default: the public Heliora repository). An SSH
                         URL makes a deploy key and waits until GitHub accepts it
   --accept-terms        Accept openpilot's terms and skip its training guide, if the screen still asks for them.
@@ -199,11 +199,14 @@ set_heliora_params() {
   heliora_put_param "DisableUpdates" "1"
   heliora_put_param "IsMetric" "1"
   heliora_put_param "HelioraUAE" "1"
-  heliora_put_param "HelioraLateralBuffer" "0"
   heliora_put_param "CameraOffset" "0.0"
-  heliora_put_param "HelioraUAESpeedLimitControl" "0"
   heliora_put_param "HelioraUAESpeedLimitOffsetKph" "0"
-  heliora_put_param "HelioraUAECurveSlowdown" "0"
+  # Every option that is off by default starts off. An earlier install may have saved it as on, when that was its default.
+  # The Tesla account options stay, since they only work after the owner has set them up.
+  local key
+  while read -r key; do
+    heliora_put_param "${key}" "0"
+  done < <(sed -nE 's/^ *\{"(Heliora[A-Za-z0-9]+)", \{PERSISTENT, BOOL, "0"\}\}.*/\1/p' "${HELIORA_OPENPILOT_DIR}/openpilot/common/params_keys.h" 2>/dev/null | grep -v '^HelioraTesla')
   heliora_put_param "SshEnabled" "1"
 }
 
