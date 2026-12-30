@@ -306,7 +306,9 @@ def test_an_indicator_for_the_route_is_not_for_a_lane_change(monkeypatch, out, v
 def test_where_an_indicator_is_for_the_route():
   assert not FSDPlanner().update(FSDInputs(v_ego=15.0, lat_active=True)).indicator_is_for_route
   for place in ("roundabout", "toll_gantry", "no_lane_change_zone"):
-    assert FSDPlanner().update(FSDInputs(v_ego=15.0, lat_active=True, **{place: True})).indicator_is_for_route, place
+    inp = FSDInputs(v_ego=15.0, lat_active=True)
+    setattr(inp, place, True)
+    assert FSDPlanner().update(inp).indicator_is_for_route, place
 
 
 @pytest.mark.parametrize("params", [None, "raises"])

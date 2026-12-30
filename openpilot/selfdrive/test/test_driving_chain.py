@@ -6,6 +6,7 @@ import numpy as np
 from opendbc.can import CANPacker
 from opendbc.car import Bus
 from opendbc.car.structs import car
+from opendbc.car.tesla.carstate import CarState
 from opendbc.car.tesla.interface import CarInterface
 from openpilot.cereal import log
 from openpilot.common.parameterized import parameterized
@@ -154,6 +155,7 @@ class TestTeslaInput(OpenpilotTestCase):
   def test_only_moving_wipers_mean_rain(self, _, speed, setting, rain):
     """UI_warning.wiperSettings reads 177 in dry weather on the real car, which used to cap the speed at 80 km/h on every drive."""
     CI = CarInterface(car_params())
+    assert isinstance(CI.CS, CarState)
     packer = CANPacker("tesla_model3_party")
     frames = [packer.make_can_msg("DAS_bodyControls", 2, {"DAS_wiperSpeed": speed}),
               packer.make_can_msg("UI_warning", 0, {"wiperSettings": setting})]

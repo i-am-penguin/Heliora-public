@@ -6,6 +6,7 @@ import math
 import threading
 import unittest
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 from openpilot.selfdrive.heliora.fsd_parity import (
@@ -57,7 +58,7 @@ class TestTrafficLights(unittest.TestCase):
   def test_red_light_waits_until_braking_is_needed(self):
     """The driving model leads. The overlay joins in only when the line comes too close, and never lets go before the line."""
     self.assertIsNone(light_stop_accel(15.0, 120.0, False))
-    self.assertLess(light_stop_accel(15.0, 60.0, False), -1.0)
+    self.assertLess(light_stop_accel(15.0, 60.0, False) or 0.0, -1.0)
     self.assertIsNone(light_stop_accel(3.0, 40.0, True), "slowed too early: roll on to the line")
     for v in (5.0, 10.0, 15.0, 20.0):
       stop_m, speed, braking, hardest = 95.0, v, False, 0.0
@@ -72,12 +73,12 @@ class TestTrafficLights(unittest.TestCase):
 
   def test_red_light_behind_the_car_is_over(self):
     self.assertIsNone(light_stop_accel(5.0, 1.5, False))
-    self.assertLess(light_stop_accel(2.8, 1.5, True), -0.9, "still braking for this line")
+    self.assertLess(light_stop_accel(2.8, 1.5, True) or 0.0, -0.9, "still braking for this line")
     self.assertEqual(light_stop_accel(0.0, 3.0, True), 0.0)
 
   def test_stock_plan_keeps_its_own_leads(self):
     """Next to the stock planner, following a lead twice braked twice. Hazards still count."""
-    lead = {"v_ego": 20.0, "lead_present": True, "lead_d_rel": 15.0, "lead_v": 10.0, "long_active": True}
+    lead: dict[str, Any] = {"v_ego": 20.0, "lead_present": True, "lead_d_rel": 15.0, "lead_v": 10.0, "long_active": True}
     self.assertIn("follow_gap", FSDPlanner().update(FSDInputs(**lead)).reasons)
     out = FSDPlanner().update(FSDInputs(**lead, stock_plan=True))
     self.assertNotIn("follow_gap", out.reasons)
@@ -258,8 +259,9 @@ class TestSpeedWeatherFollow(unittest.TestCase):
 
   def test_a_lower_limit_or_rain_slows_gently(self):
     """Rain used to count as a hazard and braked at the limit."""
-    for name, inputs in (("limit", {"posted_limit_kph": 40.0}), ("rain", {"posted_limit_kph": 120.0, "wipers_active": True}),
-                         ("fog", {"posted_limit_kph": 120.0, "fog": True})):
+    cases: dict[str, dict[str, Any]] = {"limit": {"posted_limit_kph": 40.0}, "rain": {"posted_limit_kph": 120.0, "wipers_active": True},
+                                        "fog": {"posted_limit_kph": 120.0, "fog": True}}
+    for name, inputs in cases.items():
       with self.subTest(name):
         p = FSDPlanner()
         lowest = min(p.update(FSDInputs(v_ego=30.0, long_active=True, stock_plan=True, **inputs)).a_target for _ in range(60))
