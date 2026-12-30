@@ -29,6 +29,10 @@ DESCRIPTIONS = {
     "Gently shift laterally (0.3 m, up to 0.5 m if it drifts close) away from a vehicle beside the car " +
     "above 15 km/h, staying inside lane lines and smoothly returning to center when clear."
   ),
+  "HelioraKeepRight": tr_noop(
+    "On roads without lane markings, move over to the right-hand side at up to 60 km/h, with room for the road edge " +
+    "and parked cars. Does nothing at junctions, in open areas and on roads too narrow for two cars."
+  ),
   "HelioraLongitudinalSafety": tr_noop(
     "Brake earlier for cutting-in vehicles, crossing pedestrians, and stationary leads, " +
     "using the full Tesla allowed deceleration range in emergencies. Does not change panda safety limits."
@@ -77,6 +81,12 @@ class TogglesLayout(Widget):
       "HelioraLateralBuffer": (
         lambda: tr("Adjacent-Vehicle Lateral Buffer"),
         DESCRIPTIONS["HelioraLateralBuffer"],
+        "warning.png",
+        False,
+      ),
+      "HelioraKeepRight": (
+        lambda: tr("Keep Right Without Lane Lines"),
+        DESCRIPTIONS["HelioraKeepRight"],
         "warning.png",
         False,
       ),

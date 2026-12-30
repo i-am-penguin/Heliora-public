@@ -67,6 +67,12 @@ def uae_sign_detector(started: bool, params: Params, CP: car.CarParams) -> bool:
 def heliora_vision_lights(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HelioraVisionLights")
 
+def heliora_keep_right(started: bool, params: Params, CP: car.CarParams) -> bool:
+  try:
+    return started and params.get_bool("HelioraKeepRight")
+  except UnknownKeyName:  # prebuilt params library from before this option
+    return False
+
 def heliora_speed_bumps(started: bool, params: Params, CP: car.CarParams) -> bool:
   try:
     return started and params.get_bool("HelioraSpeedBumps")
@@ -104,6 +110,7 @@ procs = [
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", only_onroad),
   PythonProcess("uae_signd", "openpilot.selfdrive.heliora.uae_signd", uae_sign_detector),
   PythonProcess("heliora_lightd", "openpilot.selfdrive.heliora.lightd", heliora_vision_lights),
+  PythonProcess("heliora_roadd", "openpilot.selfdrive.heliora.roadd", heliora_keep_right),
   PythonProcess("heliora_bumpd", "openpilot.selfdrive.heliora.bumpd", heliora_speed_bumps),
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),

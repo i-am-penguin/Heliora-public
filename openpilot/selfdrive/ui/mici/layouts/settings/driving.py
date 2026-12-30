@@ -27,6 +27,9 @@ class DrivingLayoutMici(NavScroller):
     lateral_buffer_toggle = BigParamControl("adjacent-vehicle buffer", "HelioraLateralBuffer",
                                             description="Gently shift away (up to 0.25 m) from a vehicle in your blind spot.\n" +
                                                         "Active above 40 km/h when the opposite lane line has safe clearance.")
+    keep_right_toggle = BigParamControl("keep right without lines", "HelioraKeepRight",
+                                        description="On roads without lane markings, move over to the right-hand side.\n" +
+                                                    "Up to 60 km/h, with room for the road edge and parked cars.")
     long_safety_toggle = BigParamControl("longitudinal safety", "HelioraLongitudinalSafety",
                                          description="Brake earlier for cut-ins, crossing pedestrians, and stationary leads.\n" +
                                                      "Uses the full Tesla allowed decel range in emergencies.")
@@ -47,6 +50,7 @@ class DrivingLayoutMici(NavScroller):
       always_on_dm_toggle,
       ldw_toggle,
       lateral_buffer_toggle,
+      keep_right_toggle,
       long_safety_toggle,
       detector_toggle,
       fsd_toggle,
@@ -57,6 +61,7 @@ class DrivingLayoutMici(NavScroller):
     self._refresh_toggles = (
       ("IsLdwEnabled", ldw_toggle),
       ("HelioraLateralBuffer", lateral_buffer_toggle),
+      ("HelioraKeepRight", keep_right_toggle),
       ("HelioraLongitudinalSafety", long_safety_toggle),
       ("HelioraObjectDetector", detector_toggle),
       ("HelioraFSD", fsd_toggle),
