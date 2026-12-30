@@ -134,11 +134,13 @@ def test_parked_check_says_what_blocks_onroad(device, capsys):
   assert "FAIL  onroad start: still offroad because of: accepted_terms" in capsys.readouterr().out
 
 
-def test_interrupts_from_finding_the_car(device, capsys):
+def test_past_interrupts_fail_the_parked_check_but_undo_nothing(device, capsys):
   device.update(ignition=True, started=True, faults=("interruptRateCan2",), interrupts=1500)
   assert healthcheck.check_with_cereal(15) == (True, [])
-  assert healthcheck.check_parked(10, 3, 2)
-  assert "INFO  interruptRateCan2 happened earlier" in capsys.readouterr().out
+  assert not healthcheck.check_parked(10, 3, 2)
+  out = capsys.readouterr().out
+  assert "FAIL  panda: panda[0] faultStatus=faultTemp; panda[0] faults=['interruptRateCan2']" in out
+  assert "INFO  CAN bus 1: 1500 and 0 interrupts per second" in out
 
 
 def test_other_faults_and_a_busy_bus_still_fail(device):
