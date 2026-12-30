@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cv2
@@ -18,7 +18,11 @@ import numpy as np
 SIZE = 416
 # A 3.5 m wide lane is about 400 px wide at 10 m and 80 px at 50 m on the comma four road camera.
 BUMP_WIDTH_PX = (80, 420)
-EVAL_WIDTH_PX = {"40 m": 100, "28 m": 140, "20 m": 200}
+EVAL_WIDTH_PX = {40: 100, 28: 140, 20: 200}  # of a 3.5 m wide bump at each distance
+REFERENCE_FOCAL_PX = 1141.5  # comma four road camera, as in speed_bump_vision.py
+ROWS_ABOVE_HORIZON = 100
+CAMERA_HEIGHT_M = 1.22
+WIDE_ROWS_ABOVE_HORIZON = 180  # of the frames that drive_frames.py writes
 MAX_SIDE = 1600
 SCORE = 0.5
 
@@ -33,7 +37,7 @@ class Sample:
 
 
 def subset_of(name: str) -> str:
-  """The Hugging Face set mixes three sources, recognisable by file name."""
+  """The Hugging Face set mixes three sources, recognizable by file name."""
   if name.startswith("VID"):
     return "night"
   if name.startswith("Copy of"):
@@ -89,13 +93,13 @@ def split(samples: list[Sample], val_fraction: float = 0.2, seed: int = 0) -> tu
   return [s for s in samples if s.group not in val_groups], [s for s in samples if s.group in val_groups]
 
 
-def crop_at(image: np.ndarray, boxes: np.ndarray, scale: float, center: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
+def crop_at(image: np.ndarray, boxes: np.ndarray, scale: float, center: tuple[float, float], fill: int = 114) -> tuple[np.ndarray, np.ndarray]:
   """Scale the image, then cut SIZE x SIZE around ``center`` (source pixels). Boxes keep their visible part."""
   m = np.array([[scale, 0.0, SIZE / 2 - scale * center[0]], [0.0, scale, SIZE / 2 - scale * center[1]]])
   if scale < 0.6:  # warpAffine does not average, so shrink first
     image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     m[:, :2] = np.eye(2)
-  crop = cv2.warpAffine(image, m, (SIZE, SIZE), borderValue=(114, 114, 114))
+  crop = cv2.warpAffine(image, m, (SIZE, SIZE), borderValue=(fill, fill, fill))
   out = []
   for x1, y1, x2, y2 in boxes:
     full = np.array([x1, y1, x2, y2]) * scale + np.tile(SIZE / 2 - scale * np.array(center), 2)
@@ -112,6 +116,44 @@ def darken(image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
   gain = rng.uniform(0.12, 0.35) + rng.uniform(0.2, 0.6) * pool
   out = image.astype(np.float32) * gain[..., None] * np.array([0.85, 0.95, 1.1], dtype=np.float32)
   return np.clip(out + rng.normal(0.0, rng.uniform(2.0, 9.0), image.shape), 0, 255).astype(np.uint8)
+
+
+def on_road(sample: Sample, background: np.ndarray, rng: np.random.Generator, distance: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+  """Blend the bump into a road camera frame, at the height a bump of that size has in the car's view.
+
+  Otherwise every bump comes from a phone photo and every bump-free crop from a road camera, and
+  the model can learn to tell the cameras apart instead of the roads.
+  """
+  box = sample.boxes[rng.integers(len(sample.boxes))]
+  bump_m = rng.uniform(3.5, 7.0)
+  # A tall box is a photo from close by, which would look wrong far away.
+  farthest = float(np.clip(12.0 * (box[2] - box[0]) / (bump_m * (box[3] - box[1])), 12.0, 45.0))
+  distance = distance or float(np.exp(rng.uniform(*np.log((10.0, farthest)))))
+  scale = min(REFERENCE_FOCAL_PX * bump_m / distance, BUMP_WIDTH_PX[1]) / (box[2] - box[0])
+  road = background_crop(background, rng)
+  x2 = SIZE / 2 + rng.uniform(-70, 70) + scale * (box[2] - box[0]) / 2
+  y2 = ROWS_ABOVE_HORIZON + REFERENCE_FOCAL_PX * CAMERA_HEIGHT_M / distance + rng.uniform(-15, 15)
+  center = (box[2] - (x2 - SIZE / 2) / scale, box[3] - (y2 - SIZE / 2) / scale)
+  image, boxes = crop_at(sample.image, box[None], scale, center)
+  if len(boxes) == 0:
+    return augment(sample, rng)
+
+  # Keep the bump and a rim of its own road, and fade out from there. The photo may end before the rim does.
+  x1, y1, x2, y2 = boxes[0]
+  rim = 0.15 * (y2 - y1) + 3
+  h, w = sample.image.shape[:2]
+  inside, _ = crop_at(np.full((h, w), 255, np.uint8), np.empty((0, 4)), scale, center, fill=0)
+  mask = np.zeros((SIZE, SIZE), np.uint8)
+  mask[max(0, int(y1 - rim)):int(y2 + rim), max(0, int(x1 - rim)):int(x2 + rim)] = 255
+  mask = cv2.erode(np.minimum(mask, inside), np.ones((3, 3), np.uint8), borderValue=255)
+  soft = cv2.GaussianBlur(mask, (0, 0), max(1.0, rim / 3)).astype(np.float32)[..., None] / 255
+  soft *= (inside > 0)[..., None]
+  area = mask > 0
+  if not area.any():
+    return augment(sample, rng)
+  gain = np.clip((road[area].mean(axis=0) + 8.0) / (image[area].mean(axis=0) + 8.0), 0.1, 2.5)
+  gain **= rng.uniform(0.6, 1.0)
+  return np.clip(image * gain * soft + road * (1.0 - soft), 0, 255).astype(np.uint8), boxes
 
 
 def augment(sample: Sample, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
@@ -136,8 +178,10 @@ def photometric(image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
 
 
 def background_crop(image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+  """The car's view of a drive_frames.py frame, moved about a bit for calibration and road slope."""
   h, w = image.shape[:2]
-  y, x = int(rng.integers(0, h - SIZE + 1)), int(rng.integers(0, w - SIZE + 1))
+  y = int(np.clip(WIDE_ROWS_ABOVE_HORIZON - ROWS_ABOVE_HORIZON + rng.integers(-25, 26), 0, h - SIZE))
+  x = int(np.clip((w - SIZE) // 2 + rng.integers(-150, 151), 0, w - SIZE))
   return image[y:y + SIZE, x:x + SIZE]
 
 
@@ -161,13 +205,38 @@ def build_model(weights: Path, yolox_root: Path):
   return model
 
 
-def train(model, samples: list[Sample], backgrounds: list[np.ndarray], epochs: int, batch: int, lr: float, seed: int) -> None:
+def make_sample(samples: list[Sample], chance: np.ndarray, backgrounds: list[np.ndarray], hard: list[np.ndarray],
+                rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+  """One training crop and its bumps: 40% without a bump, 35% blended into a road camera frame, 25% as photographed."""
+  kind = rng.random() if backgrounds else 1.0
+  if kind < 0.4:
+    if hard and kind < 0.2:
+      image = hard[rng.integers(len(hard))]
+    else:
+      image = background_crop(backgrounds[rng.integers(len(backgrounds))], rng)
+    return photometric(image[:, ::-1] if rng.random() < 0.5 else image, rng), np.empty((0, 4))
+  sample = samples[rng.choice(len(samples), p=chance)]
+  if sample.subset == "drive" and kind < 0.7:  # already the car's view, so only move it a little
+    center = (SIZE / 2 + rng.uniform(-60, 60), SIZE / 2 + rng.uniform(-25, 25))
+    image, boxes = crop_at(sample.image, sample.boxes, rng.uniform(0.85, 1.2), center)
+    return photometric(image, rng), boxes
+  if kind < 0.75 or (backgrounds and sample.subset == "close"):
+    image, boxes = on_road(sample, backgrounds[rng.integers(len(backgrounds))], rng)
+    return photometric(image, rng), boxes
+  return augment(sample, rng)
+
+
+def train(model, samples: list[Sample], backgrounds: list[np.ndarray], hard: list[np.ndarray], epochs: int, batch: int, lr: float,
+          seed: int, checkpoint: Path):
   import torch
+  from yolox.utils import ModelEMA
   device = "cuda" if torch.cuda.is_available() else "cpu"
   model.to(device).train()
   rng = np.random.default_rng(seed)
   # Night and unmarked bumps are rare in the data and the reason for this model, so show them more often.
-  weights = np.array([{"marked": 1.0, "night": 2.0, "unmarked": 3.0}[s.subset] for s in samples])
+  weights = np.array([{"marked": 1.0, "close": 1.0, "drive": 2.0, "night": 2.0, "unmarked": 4.0}[s.subset] for s in samples])
+  chance = weights / weights.sum()
+  average = ModelEMA(model, 0.998)
   steps = max(1, len(samples) // batch)
   opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=5e-4)
   sched = torch.optim.lr_scheduler.OneCycleLR(opt, lr, total_steps=epochs * steps, pct_start=0.1)
@@ -177,10 +246,7 @@ def train(model, samples: list[Sample], backgrounds: list[np.ndarray], epochs: i
       images = np.zeros((batch, SIZE, SIZE, 3), np.uint8)
       targets = np.zeros((batch, 20, 5), np.float32)
       for i in range(batch):
-        if backgrounds and rng.random() < 0.3:
-          images[i] = photometric(background_crop(backgrounds[rng.integers(len(backgrounds))], rng), rng)
-          continue
-        images[i], boxes = augment(samples[rng.choice(len(samples), p=weights / weights.sum())], rng)
+        images[i], boxes = make_sample(samples, chance, backgrounds, hard, rng)
         for j, (x1, y1, x2, y2) in enumerate(boxes[:20]):
           targets[i, j] = (0, (x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1)
       x = torch.from_numpy(images).to(device).permute(0, 3, 1, 2).float()
@@ -190,8 +256,11 @@ def train(model, samples: list[Sample], backgrounds: list[np.ndarray], epochs: i
       torch.nn.utils.clip_grad_norm_(model.parameters(), 10.0)
       opt.step()
       sched.step()
+      average.update(model)
       total += float(loss.detach())
     print(f"epoch {epoch + 1}/{epochs} loss {total / steps:.3f}", flush=True)
+    torch.save({"model": average.ema.state_dict()}, checkpoint)
+  return average.ema
 
 
 def export(model, out: Path) -> None:
@@ -225,15 +294,25 @@ def evaluate(onnx_path: Path, val: list[Sample], backgrounds: list[np.ndarray]) 
   for subset in ("marked", "unmarked", "night"):
     rows = [s for s in val if s.subset == subset]
     line = []
-    for label, width in EVAL_WIDTH_PX.items():
+    for meters, width in EVAL_WIDTH_PX.items():
       hits = 0
       for s in rows:
         box = s.boxes[0]
         center = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
         crop, truth = crop_at(s.image, s.boxes[:1], width / (box[2] - box[0]), center)
         hits += any(_overlaps(d.box, truth[0]) for d in net.infer(crop))
-      line.append(f"{label} {hits}/{len(rows)}")
-    print(f"recall {subset:<9}" + "  ".join(line))
+      line.append(f"{meters} m {hits}/{len(rows)}")
+    print(f"recall {subset:<9}as photographed  " + "  ".join(line))
+    if not backgrounds:
+      continue
+    line = []
+    for meters in EVAL_WIDTH_PX:
+      rng, hits = np.random.default_rng(meters), 0
+      for s in rows:
+        crop, truth = on_road(s, backgrounds[rng.integers(len(backgrounds))], rng, float(meters))
+        hits += any(_overlaps(d.box, truth[0]) for d in net.infer(crop))
+      line.append(f"{meters} m {hits}/{len(rows)}")
+    print(f"recall {subset:<9}on a drive       " + "  ".join(line))
   rng = np.random.default_rng(1)
   crops = [background_crop(b, rng) for b in backgrounds]
   print(f"false detections on {len(crops)} bump-free crops: {sum(bool(net.infer(c)) for c in crops)}")
@@ -249,7 +328,10 @@ def _overlaps(a, b) -> bool:
 def main() -> int:
   parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   parser.add_argument("--data", type=Path, required=True, help="folder with images/ and labels/ in YOLO format")
-  parser.add_argument("--background", type=Path, help="bump-free road camera frames to train on")
+  parser.add_argument("--close-ups", type=Path, help="more photos in the same layout, cut close around the bump, for training only")
+  parser.add_argument("--drives", type=Path, help="crops of real bumps from drives in the same layout, as the model sees them, for training only")
+  parser.add_argument("--background", type=Path, help="bump-free road camera frames to train on, from drive_frames.py")
+  parser.add_argument("--hard", type=Path, help="bump-free crops that an earlier model mistook for a bump, from drive_frames.py")
   parser.add_argument("--val-background", type=Path, help="bump-free frames from other drives, for the false detection count")
   parser.add_argument("--weights", type=Path, help="yolox_nano.pth")
   parser.add_argument("--yolox-root", type=Path)
@@ -271,8 +353,12 @@ def main() -> int:
   import torch
   torch.manual_seed(args.seed)
   model = build_model(args.weights, args.yolox_root)
-  train(model, train_set, load_backgrounds(args.background), args.epochs, args.batch, args.lr, args.seed)
-  torch.save({"model": model.state_dict()}, args.out.with_suffix(".pth"))
+  if args.close_ups:
+    train_set += [replace(s, subset="close") for s in load_yolo_folder(args.close_ups)]
+  if args.drives:
+    train_set += [replace(s, subset="drive") for s in load_yolo_folder(args.drives)]
+  model = train(model, train_set, load_backgrounds(args.background), load_backgrounds(args.hard), args.epochs, args.batch, args.lr, args.seed,
+                args.out.with_suffix(".pth"))
   export(model, args.out)
   evaluate(args.out, val_set, load_backgrounds(args.val_background))
   return 0
