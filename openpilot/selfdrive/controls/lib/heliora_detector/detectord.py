@@ -109,7 +109,7 @@ def main() -> None:
       rk.keep_time()
       continue
 
-    if model is None:  # only now, so that it takes no memory on the GPU while the option is off
+    if model is None:  # only now, so that it takes no memory while the option is off
       model = ObjectNet()
     if not model.available:
       _publish(pm, False, model.fallback_reason or "detector unavailable", 0.0, [])

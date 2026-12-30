@@ -179,6 +179,36 @@ wait_for_access() {
   done
 }
 
+# An update only needs the files that changed. Take the rest from a tree of this repository that is already here:
+# the server leaves out what the installed commit has. The files are hard links, so the old tree is not touched.
+clone_from_installed() {
+  local tree url head
+  for tree in "${HELIORA_OPENPILOT_DIR}" "${HELIORA_BACKUP_DIR}"; do
+    url="$(git -C "${tree}" config --get remote.origin.url 2>/dev/null || true)"
+    if [[ "${url,,}" != "${HELIORA_REPO_URL,,}" || ! -d "${tree}/.git/objects" ]]; then
+      continue
+    fi
+    heliora_log "reusing the files of ${tree}"
+    if head="$(git -C "${tree}" rev-parse --verify 'HEAD^{commit}')" &&
+       git init -q "${HELIORA_STAGING_DIR}" &&
+       rm -rf "${HELIORA_STAGING_DIR}/.git/objects" &&
+       cp -al "${tree}/.git/objects" "${HELIORA_STAGING_DIR}/.git/objects" &&
+       { [[ ! -f "${tree}/.git/shallow" ]] || cp "${tree}/.git/shallow" "${HELIORA_STAGING_DIR}/.git/shallow"; } &&
+       git -C "${HELIORA_STAGING_DIR}" update-ref refs/heliora/installed "${head}" &&
+       git -C "${HELIORA_STAGING_DIR}" remote add -t "${BRANCH}" origin "${HELIORA_REPO_URL}" &&
+       git -C "${HELIORA_STAGING_DIR}" fetch --no-tags --depth 1 origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}" &&
+       GIT_LFS_SKIP_SMUDGE=1 git -C "${HELIORA_STAGING_DIR}" checkout -q -B "${BRANCH}" "refs/remotes/origin/${BRANCH}" &&
+       git -C "${HELIORA_STAGING_DIR}" update-ref -d refs/heliora/installed &&
+       git -C "${HELIORA_STAGING_DIR}" repack -adq --window=0; then  # drops what only the old version had
+      return 0
+    fi
+    heliora_log "that did not work; downloading everything"
+    rm -rf "${HELIORA_STAGING_DIR}"
+    return 1
+  done
+  return 1
+}
+
 clone_branch() {
   heliora_export_git_ssh
   if [[ -d "${HELIORA_STAGING_DIR}" ]]; then
@@ -188,6 +218,9 @@ clone_branch() {
   heliora_log "cloning ${BRANCH} to ${HELIORA_STAGING_DIR}"
   if heliora_is_dry_run; then
     heliora_log "DRY-RUN: git clone --branch ${BRANCH} --single-branch --depth 1 ${HELIORA_REPO_URL} ${HELIORA_STAGING_DIR}"
+    return 0
+  fi
+  if clone_from_installed; then
     return 0
   fi
   # AGNOS may have Git LFS without credentials for this repository; every file the comma needs is in git
@@ -263,6 +296,7 @@ else
   heliora_copy_deploy_scripts "${SCRIPT_DIR}"
 fi
 heliora_accept_agnos_rebuild "${HELIORA_STAGING_DIR}"
+heliora_keep_agnos_updater "${HELIORA_STAGING_DIR}"
 heliora_install_boot_hook "${HELIORA_STAGING_DIR}"
 heliora_atomic_swap "${HELIORA_OPENPILOT_DIR}" "${HELIORA_STAGING_DIR}" "${HELIORA_BACKUP_DIR}" "${HELIORA_BACKUP_PREV_DIR}"
 set_heliora_params
