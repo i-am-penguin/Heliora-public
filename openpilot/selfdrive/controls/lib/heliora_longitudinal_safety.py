@@ -22,6 +22,8 @@ from typing import Any
 
 import numpy as np
 
+from openpilot.selfdrive.controls.lib.smooth_braking import CONTACT_MARGIN, URGENT_LEAD_ACCEL, required_decel
+
 # Tesla Model Y opendbc CarControllerParams / panda TESLA_LONG_LIMITS
 TESLA_ACCEL_MIN = -3.48
 TESLA_ACCEL_MAX = 2.0
@@ -49,6 +51,7 @@ CUTIN_CORRIDOR_M = 4.1
 STATIONARY_LEAD_V = 0.8
 VEHICLE_IN_WAY_M = 2.0  # half our width plus half of the other car's, and a bit of room
 STOCK_PLAN_DECEL = 2.0  # m/s^2: the stock plan handles a lead that needs less than this
+LEAD_BRAKES_DECEL = 2.0  # m/s^2 needed behind a lead that brakes, to brake for its stop right away
 CAMERA_TO_BUMPER_M = 1.52  # detector distances start at the camera, radarState's at the bumper
 SAME_VEHICLE_M = 5.0
 ANIMAL_IN_WAY_M = 2.3  # up to 3 m long
@@ -328,6 +331,14 @@ def needs_more_than_stock(v_ego: float, lead: LeadCandidate) -> bool:
           or time_to_collision(lead.d_rel, v_ego, lead.v_lead) < TTC_EMERGENCY_S)
 
 
+def lead_brakes_accel(v_ego: float, leads: Any) -> float:
+  """Brake as hard as it takes when the lead brakes hard, before it is slow or close. leads hold the measured acceleration,
+  because the driving model may predict that they don't brake at all."""
+  need = max((required_decel(v_ego, lead.dRel, lead.vLead, lead.aLeadK, CONTACT_MARGIN)
+              for lead in leads if lead.present and lead.aLeadK < URGENT_LEAD_ACCEL), default=0.0)
+  return -need if need > LEAD_BRAKES_DECEL else math.inf
+
+
 def make_room_accel(v_ego: float, lead: LeadCandidate | None) -> float:
   """Drop back from a lead that is too close, usually because it just moved in. Infinite when there is no need."""
   if lead is None or lead.d_rel >= MIN_HEADWAY_S * v_ego or lead.v_lead > v_ego + 1.0:
@@ -515,7 +526,7 @@ class HelioraLongitudinalSafety:
     return self.enabled
 
   def apply_radar(self, v_ego: float, a_target: float, radar_state: Any,
-                  object_tracks: Any = None, path_x: Any = (), path_y: Any = ()) -> SafetyDecision:
+                  object_tracks: Any = None, path_x: Any = (), path_y: Any = (), measured_leads: Any = ()) -> SafetyDecision:
     lead_one = _lead_from_radar(getattr(radar_state, "leadOne", None) if radar_state is not None else None)
     lead_two = _lead_from_radar(getattr(radar_state, "leadTwo", None) if radar_state is not None else None)
     if not self.enabled:
@@ -544,6 +555,9 @@ class HelioraLongitudinalSafety:
     precaution = min(*(make_room_accel(v_ego, c) for c in too_close), roadside_accel(v_ego, roadside))
     if precaution < decision.a_target:
       decision.a_target = max(precaution, self.a_min)
+    lead_brakes = lead_brakes_accel(v_ego, measured_leads)
+    if lead_brakes < decision.a_target:
+      decision.a_target, decision.emergency, decision.reason = max(lead_brakes, self.a_min), True, "lead_brakes_hard"
     decision = self._finish_on_car(a_target, decision)
     global ESCAPE_REQUEST_D
     ESCAPE_REQUEST_D = float(self.escape_d)

@@ -270,6 +270,7 @@ class LongitudinalPlanner:
     self.heliora_long_safety.das_fcw = bool(getattr(cs, "stockFcw", False))
     safety = self.heliora_long_safety.apply_radar(
       v_ego, self.output_a_target, sm['radarState'], object_tracks=object_tracks, path_x=path.x, path_y=path.y,
+      measured_leads=present_leads(*checked_leads),
     )
     if self.heliora_long_safety.enabled:
       # The overlay may only add braking
