@@ -14,8 +14,8 @@ from types import SimpleNamespace
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
-from openpilot.selfdrive.heliora.fsd_parity import FSDInputs, FSDPlanner, desire_to_nav
-from openpilot.selfdrive.heliora.nav_lane_change import APPROACH_DECEL_MAX, Lane, commit_distance_m
+from openpilot.selfdrive.heliora.fsd_parity import FSDInputs, FSDOutputs, FSDPlanner, desire_to_nav
+from openpilot.selfdrive.heliora.nav_lane_change import Lane, commit_distance_m
 
 KPH = 1.0 / 3.6
 CROSS_S = 4.0  # time for the model to move over one lane
@@ -42,6 +42,13 @@ class NavScenario:
   expect_exit_signal: bool = True
   slow_lead: bool = False
   steer_without_indicator: bool = False
+  hazards: bool = False
+  jams: tuple[tuple[float, float, float], ...] = ()  # (from_m, to_m, km/h)
+  busy_mid_change_s: float = 0.0       # a car fills the target side this long, once, while the ego is crossing
+  cancels_after_s: float = CROSS_S + 1.0  # indicator off this long after the driver switched it on
+  distance_noise_m: float = 0.0        # map distance at 1 Hz with this error
+  lane_dropout: float = 0.0            # share of frames in which the neighbour lanes flip
+  then: NavScenario | None = None      # next maneuver, entered in its start_lane with the same planner
   expect_lanes: tuple[int, ...] = ()   # acceptable final lanes
   expect_missed: bool = False
 
@@ -55,6 +62,8 @@ class NavResult:
   min_accel: float = 0.0
   exit_signal_m: float | None = None  # distance before the exit at which the right indicator came on
   entry_indicator: str = "none"
+  v_end_kph: float = 0.0
+  legs: list[tuple[int, bool]] = field(default_factory=list)  # (final lane, missed) of each maneuver
   desires: set[str] = field(default_factory=set)
   violations: list[str] = field(default_factory=list)
 
@@ -64,99 +73,150 @@ def previous_exit_m(sc: NavScenario) -> float:
   return sc.arc_m / {"right": 1, "left": 3, "uturn": 4}.get(sc.modifier, 2)
 
 
-def run(sc: NavScenario) -> NavResult:
-  planner, helper = FSDPlanner(), DesireHelper()
-  res = NavResult()
-  v = sc.v_kph * KPH
-  dist, t, lane = sc.start_m, 0.0, sc.start_lane
-  asked_since: float | None = None
-  asked_side = "none"
-  indicator, indicator_off_at = "none", 0.0
-  progress, crossing = 0.0, "none"
-  starting = log.LaneChangeState.laneChangeStarting
-  final_side = "left" if "left" in sc.modifier or "uturn" in sc.modifier else "right"
+class Drive:
+  """One car, one driver and one planner, kept across consecutive maneuvers."""
 
-  maneuver, modifier, inside = sc.maneuver, sc.modifier, False
-  while dist > 0.0 or (sc.arc_m > 0.0 and not inside):
-    if dist <= 0.0:
-      # Into the circle: from here the route's next maneuver is the exit
-      res.entry_indicator = indicator
-      maneuver, modifier, inside, dist, final_side = "exit roundabout", "right", True, sc.arc_m, "right"
-    side_blocked = any(b <= dist <= a for a, b in sc.occupied)
-    zone = any(b <= dist <= a for a, b in sc.no_change)
-    out = planner.update(FSDInputs(
-      t_s=t, v_ego=v, long_active=True, lat_active=True, posted_limit_kph=sc.v_kph,
-      nav_desire=desire_to_nav(maneuver, modifier), nav_maneuver_type=maneuver, nav_modifier=modifier, nav_maneuver_m=dist,
-      nav_lanes=() if inside else tuple(Lane(a, sc.markings[i] if sc.markings else ()) for i, a in enumerate(sc.guidance)),
-      lane_to_left=lane > 0, lane_to_right=lane < sc.lanes - 1,
-      left_blindspot=side_blocked, right_blindspot=side_blocked, no_lane_change_zone=zone,
-      left_blinker=indicator == "left", right_blinker=indicator == "right",
-      lane_change_active=helper.lane_change_state == starting,
-      driver_steer=final_side if sc.steer_without_indicator else "none",
-      slower_lead=sc.slow_lead, lead_present=sc.slow_lead, lead_d_rel=80.0, lead_v=v - 4.0,
-    ))
-    res.chimes += out.lane_change_chime
-    res.missed = res.missed or out.nav_phase == "missed"
-    res.min_accel = min(res.min_accel, out.a_target if out.a_target < 1e3 else 0.0)
-    if out.desire != "none":
-      res.desires.add(out.desire)
+  def __init__(self, sc: NavScenario):
+    self.planner, self.helper = FSDPlanner(), DesireHelper()
+    self.rng = random.Random(sc.name)
+    self.res = NavResult()
+    self.v, self.t = sc.v_kph * KPH, 0.0
+    self.indicator, self.indicator_off_at = "none", 0.0
+    self.asked_side, self.asked_since = "none", 0.0
+    self.last_chime = -NEVER
 
-    if out.desire in ("turnLeft", "turnRight", "keepLeft", "keepRight") and indicator != final_side:
-      res.violations.append("route desire without indicator")
+  def leg(self, sc: NavScenario) -> None:
+    res, helper = self.res, self.helper
+    dist, lane = sc.start_m, sc.start_lane
+    progress, crossing = 0.0, "none"
+    busy_until, busy_done = -NEVER, sc.busy_mid_change_s <= 0.0
+    starting = log.LaneChangeState.laneChangeStarting
+    final_side = "left" if "left" in sc.modifier or "uturn" in sc.modifier else "right"
+    missed = False
+    heard, heard_t = dist, -NEVER
 
-    # Driver: answers a request after a delay, then cancels once across. Also signals the maneuver itself.
+    maneuver, modifier, inside = sc.maneuver, sc.modifier, False
+    v_max = sc.v_kph * KPH
+    while dist > 0.0 or (sc.arc_m > 0.0 and not inside):
+      if dist <= 0.0:
+        # Into the circle: from here the route's next maneuver is the exit
+        res.entry_indicator, res.v_end_kph = self.indicator, self.v / KPH
+        maneuver, modifier, inside, dist, final_side = "exit roundabout", "right", True, sc.arc_m, "right"
+        v_max, heard_t = self.v, -NEVER
+      side_blocked = any(b <= dist <= a for a, b in sc.occupied) or self.t < busy_until
+      zone = any(b <= dist <= a for a, b in sc.no_change)
+      if self.t - heard_t >= 1.0:
+        heard, heard_t = dist + self.rng.uniform(-1.0, 1.0) * sc.distance_noise_m, self.t
+      known_dist = heard - self.v * (self.t - heard_t) if sc.distance_noise_m else dist
+      flip_left, flip_right = (self.rng.random() < sc.lane_dropout for _ in range(2))
+      left_on, right_on = sc.hazards or self.indicator == "left", sc.hazards or self.indicator == "right"
+      out = self.planner.update(FSDInputs(
+        t_s=self.t, v_ego=self.v, long_active=True, lat_active=True, posted_limit_kph=sc.v_kph,
+        nav_desire=desire_to_nav(maneuver, modifier), nav_maneuver_type=maneuver, nav_modifier=modifier, nav_maneuver_m=known_dist,
+        nav_lanes=() if inside else tuple(Lane(a, sc.markings[i] if sc.markings else ()) for i, a in enumerate(sc.guidance)),
+        lane_to_left=(lane > 0) != flip_left, lane_to_right=(lane < sc.lanes - 1) != flip_right,
+        left_blindspot=side_blocked, right_blindspot=side_blocked, no_lane_change_zone=zone,
+        left_blinker=left_on, right_blinker=right_on,
+        lane_change_active=helper.lane_change_state == starting,
+        driver_steer=final_side if sc.steer_without_indicator else "none",
+        slower_lead=sc.slow_lead, lead_present=sc.slow_lead, lead_d_rel=80.0, lead_v=self.v - 4.0,
+      ))
+      if out.lane_change_chime:
+        res.chimes += 1
+        route = out.nav_phase != "idle"  # overtake offers pace themselves
+        if route and self.t - self.last_chime < 2.9 and out.nav_phase != "missed":
+          res.violations.append(f"two chimes {self.t - self.last_chime:.1f} s apart")
+        self.last_chime = self.t if route else self.last_chime
+      missed = missed or out.nav_phase == "missed"
+      route_accel = out.a_target if out.a_target < 1e3 else NEVER
+      res.min_accel = min(res.min_accel, route_accel)
+      if out.desire != "none":
+        res.desires.add(out.desire)
+
+      if out.desire in ("turnLeft", "turnRight", "keepLeft", "keepRight") and self.indicator != final_side:
+        res.violations.append("route desire without indicator")
+      if out.desire == "turnLeft" and "roundabout" in maneuver:
+        res.violations.append("left turn into a roundabout")
+
+      self._drive_indicator(sc, out, final_side, inside)
+      if inside and self.indicator == "right" and res.exit_signal_m is None:
+        res.exit_signal_m = dist
+
+      was = helper.lane_change_state
+      cs = SimpleNamespace(vEgo=self.v, leftBlinker=sc.hazards or self.indicator == "left", rightBlinker=sc.hazards or self.indicator == "right",
+                           steeringPressed=False, steeringTorque=0.0, leftBlindspot=side_blocked, rightBlindspot=side_blocked)
+      lc_prob = 0.0 if crossing == "none" else 1.0 - progress / CROSS_S
+      helper.update(cs, True, lc_prob, auto_lane_change_dir=out.proposed_lane_change, nav_desire=out.desire)
+
+      # Plant
+      if helper.lane_change_state == starting and was != starting:
+        crossing = "left" if helper.lane_change_direction == log.LaneChangeDirection.left else "right"
+        progress = 0.0
+        if self.indicator != crossing:
+          res.violations.append(f"crossing {crossing} without indicator at {dist:.0f} m")
+        if dist < commit_distance_m(self.v) - 2.0 * sc.distance_noise_m:
+          res.violations.append(f"late change at {dist:.0f} m")
+        if inside:
+          res.violations.append("lane change inside the roundabout")
+        if zone or side_blocked:
+          res.violations.append(f"change into a blocked side at {dist:.0f} m")
+      if crossing != "none":
+        if helper.lane_change_state == starting:
+          progress += DT_MDL
+          if not busy_done and progress > 1.0:
+            busy_until, busy_done = self.t + sc.busy_mid_change_s, True
+        if progress >= CROSS_S * 0.98:
+          lane += 1 if crossing == "right" else -1
+          res.changes += 1
+          crossing = "none"
+          if not 0 <= lane < sc.lanes:
+            res.violations.append("left the carriageway")
+            break
+        elif helper.lane_change_state != starting:
+          crossing = "none"  # aborted, back to the original lane
+      jam_kph = next((kph for a, b, kph in sc.jams if b <= dist <= a), None)
+      if jam_kph is not None:
+        self.v += min(1.5, max(-2.0, jam_kph * KPH - self.v)) * DT_MDL
+      else:
+        self.v = min(v_max, max(0.0, self.v + min(1.0, route_accel) * DT_MDL))
+      if self.v < 0.5 and jam_kph is None:
+        res.violations.append(f"stopped for the route at {dist:.0f} m")
+        break
+      dist -= self.v * DT_MDL
+      self.t += DT_MDL
+
+    res.final_lane = lane
+    if not inside:
+      res.v_end_kph = self.v / KPH
+    res.missed = missed
+    res.legs.append((lane, missed))
+
+  def _drive_indicator(self, sc: NavScenario, out: FSDOutputs, final_side: str, inside: bool) -> None:
+    """The driver answers a request after a delay, then cancels once across. They also signal the maneuver itself."""
     want = out.proposed_lane_change
     if want == "none" and out.advisory.endswith("indicator") and sc.driver_signals_final:
       want = final_side
     if out.advisory.endswith("indicator off"):
-      indicator = "none"
-    if inside and want == "right" and indicator == "left" and asked_side == "right" and asked_since is not None \
-       and t - asked_since >= sc.driver_delay_s:
-      indicator = "none"  # the stalk goes straight from left to right
-    if inside and indicator == "right" and res.exit_signal_m is None:
-      res.exit_signal_m = dist
-    if want != asked_side:
-      asked_side, asked_since = want, t if want != "none" else None
-    if indicator == "none" and asked_since is not None and t - asked_since >= sc.driver_delay_s:
-      indicator, indicator_off_at = asked_side, t + (CROSS_S + 1.0 if dist > commit_distance_m(v) else NEVER)
-    elif indicator != "none" and t > indicator_off_at:
-      indicator, asked_side, asked_since = "none", "none", None
+      self.indicator = "none"
+    if inside and want == "right" and self.indicator == "left" and self.asked_side == "right" and self.t - self.asked_since >= sc.driver_delay_s:
+      self.indicator = "none"  # the stalk goes straight from left to right
+    if want != self.asked_side:
+      self.asked_side, self.asked_since = want, self.t
+    if self.indicator == "none" and self.asked_side != "none" and self.t - self.asked_since >= sc.driver_delay_s:
+      self.indicator = self.asked_side
+      self.indicator_off_at = self.t + (sc.cancels_after_s if out.proposed_lane_change != "none" or sc.cancels_after_s < CROSS_S else NEVER)
+    elif self.indicator != "none" and self.t > self.indicator_off_at:
+      self.indicator, self.asked_side = "none", "none"
 
-    was = helper.lane_change_state
-    cs = SimpleNamespace(vEgo=v, leftBlinker=indicator == "left", rightBlinker=indicator == "right", steeringPressed=False,
-                         steeringTorque=0.0, leftBlindspot=side_blocked, rightBlindspot=side_blocked)
-    lc_prob = 0.0 if crossing == "none" else 1.0 - progress / CROSS_S
-    helper.update(cs, True, lc_prob, auto_lane_change_dir=out.proposed_lane_change, nav_desire=out.desire)
 
-    # Plant
-    if helper.lane_change_state == starting and was != starting:
-      crossing = "left" if helper.lane_change_direction == log.LaneChangeDirection.left else "right"
-      progress = 0.0
-      if indicator != crossing:
-        res.violations.append(f"crossing {crossing} without indicator at {dist:.0f} m")
-      if dist < commit_distance_m(v):
-        res.violations.append(f"late change at {dist:.0f} m")
-      if inside:
-        res.violations.append("lane change inside the roundabout")
-      if zone or side_blocked:
-        res.violations.append(f"change into a blocked side at {dist:.0f} m")
-    if crossing != "none":
-      if helper.lane_change_state == starting:
-        progress += DT_MDL
-      if progress >= CROSS_S * 0.98:
-        lane += 1 if crossing == "right" else -1
-        res.changes += 1
-        crossing = "none"
-        if not 0 <= lane < sc.lanes:
-          res.violations.append("left the carriageway")
-          break
-      elif helper.lane_change_state != starting:
-        crossing = "none"  # aborted, back to the original lane
-    dist -= v * DT_MDL
-    t += DT_MDL
-
-  res.final_lane = lane
-  return res
+def run(sc: NavScenario) -> NavResult:
+  drive = Drive(sc)
+  leg: NavScenario | None = sc
+  while leg is not None:
+    drive.leg(leg)
+    drive.indicator, drive.asked_side = "none", "none"  # the stalk springs back after the maneuver
+    leg = leg.then
+  return drive.res
 
 
 THREE_LANES = (("left", "straight"), ("straight",), ("straight", "right"))
@@ -219,15 +279,52 @@ SCENARIOS = [
   NavScenario("roundabout3_into_two_forgot_indicator", "roundabout", "straight", v_kph=60.0, start_m=700.0, lanes=3, start_lane=2,
               driver_delay_s=NEVER, guidance=(True, True, False), markings=THREE_INTO_TWO, arc_m=130.0, expect_lanes=(2,), expect_missed=True,
               expect_exit_signal=False),
+  # Things going wrong halfway
+  NavScenario("exit_car_appears_mid_change", "off ramp", "right", start_lane=2, busy_mid_change_s=5.0, expect_lanes=(3,)),
+  NavScenario("exit_car_stays_mid_change", "off ramp", "right", start_lane=2, busy_mid_change_s=NEVER, expect_lanes=(2,), expect_missed=True),
+  NavScenario("exit_driver_cancels_early", "off ramp", "right", start_lane=1, cancels_after_s=1.0, expect_lanes=(3,)),
+  NavScenario("exit_hazards_on", "off ramp", "right", start_lane=2, hazards=True, expect_lanes=(2,), expect_missed=True),
+  NavScenario("exit_jam_then_free", "off ramp", "right", start_lane=2, jams=((1800.0, 1000.0, 20.0),), expect_lanes=(3,)),
+  NavScenario("exit_jam_to_the_gore", "off ramp", "right", start_lane=2, jams=((2400.0, 0.0, 20.0),), expect_lanes=(2,), expect_missed=True),
+  # Imperfect inputs
+  NavScenario("exit_noisy_map_distance", "off ramp", "right", start_lane=0, distance_noise_m=15.0, expect_lanes=(3,)),
+  NavScenario("exit_flickering_lane_lines", "off ramp", "right", start_lane=1, lane_dropout=0.1, expect_lanes=(3,)),
+  NavScenario("already_right_with_flicker", "off ramp", "right", start_lane=3, lane_dropout=0.1, distance_noise_m=15.0, expect_lanes=(3,)),
+  # Road layouts
+  NavScenario("exit_single_lane_road", "off ramp", "right", v_kph=80.0, start_m=900.0, lanes=1, start_lane=0, expect_lanes=(0,)),
+  NavScenario("exit_six_lanes_from_far_left", "off ramp", "right", lanes=6, start_lane=0, expect_lanes=(5,)),
+  NavScenario("exit_left_with_guidance", "off ramp", "left", start_lane=3, guidance=(True, False, False, False), expect_lanes=(0,)),
+  NavScenario("straight_on_out_of_an_exit_lane", "continue", "straight", start_lane=3, guidance=(True, True, True, False), expect_lanes=(2,)),
+  NavScenario("motorway_140", "off ramp", "right", v_kph=140.0, start_m=3000.0, start_lane=1, expect_lanes=(3,)),
+  NavScenario("turn_at_80", "turn", "right", v_kph=80.0, start_m=1200.0, lanes=3, start_lane=1, expect_lanes=(2,)),
+  NavScenario("roundabout_forgot_indicator", "roundabout", "left", v_kph=45.0, start_m=600.0, lanes=2, start_lane=1, driver_delay_s=NEVER,
+              expect_lanes=(1,), expect_missed=True),
+  # One maneuver straight after another, with the same planner
+  NavScenario("exit_then_fork_left", "off ramp", "right", start_lane=2, expect_lanes=(3,),
+              then=NavScenario("", "fork", "slight left", v_kph=80.0, start_m=700.0, lanes=2, start_lane=1, expect_lanes=(0,))),
+  NavScenario("missed_exit_then_next_exit", "off ramp", "right", start_m=90.0, start_lane=2, expect_lanes=(2,), expect_missed=True,
+              then=NavScenario("", "off ramp", "right", start_m=2500.0, start_lane=2, expect_lanes=(3,))),
+  NavScenario("roundabout_then_right_turn", "roundabout", "left", v_kph=45.0, start_m=500.0, lanes=2, start_lane=1, expect_lanes=(0,),
+              then=NavScenario("", "turn", "right", v_kph=60.0, start_m=500.0, lanes=2, start_lane=0, expect_lanes=(1,))),
 ]
+
+
+COMFORT_DECEL = 1.8  # written out, so that changing the planner's limit shows up here
+END_SPEED_KPH = {"turn": 30.0, "roundabout": 30.0, "off ramp": 60.0}
 
 
 def check(sc: NavScenario, res: NavResult) -> list[str]:
   problems = list(dict.fromkeys(res.violations))
-  if sc.expect_lanes and res.final_lane not in sc.expect_lanes:
-    problems.append(f"ended in lane {res.final_lane}, expected {sc.expect_lanes}")
-  if res.missed != sc.expect_missed:
-    problems.append(f"missed={res.missed}")
+  leg: NavScenario | None = sc
+  for lane, missed in res.legs:
+    assert leg is not None
+    if leg.expect_lanes and lane not in leg.expect_lanes:
+      problems.append(f"{leg.maneuver}: ended in lane {lane}, expected {leg.expect_lanes}")
+    if missed != leg.expect_missed:
+      problems.append(f"{leg.maneuver}: missed={missed}")
+    last, leg = leg, leg.then
+  if leg is not None:
+    problems.append("did not reach the last maneuver")
   if sc.arc_m > 0.0:
     if not sc.expect_exit_signal:
       if res.exit_signal_m is not None:
@@ -238,8 +335,13 @@ def check(sc: NavScenario, res: NavResult) -> list[str]:
       problems.append(f"signaled {res.exit_signal_m:.0f} m before the exit, ahead of the previous one")
     if sc.expect_exit_signal and res.entry_indicator != {"right": "right", "left": "left", "uturn": "left"}.get(sc.modifier, "none"):
       problems.append(f"entered with indicator {res.entry_indicator}")
-  if sc.modifier != "uturn" and res.min_accel < -APPROACH_DECEL_MAX - 1e-6:
+  if sc.modifier != "uturn" and res.min_accel < -COMFORT_DECEL - 1e-6:
     problems.append(f"braked at {res.min_accel:.2f} for the route")
+  # Slowing for an exit waits for the indicator, so only a driver who signals on request gets there at ramp speed.
+  target = END_SPEED_KPH.get(last.maneuver)
+  prompt_driver = last.driver_signals_final and last.driver_delay_s <= 2.0 and last.cancels_after_s >= CROSS_S
+  if target is not None and prompt_driver and not res.missed and res.v_end_kph > target + 8.0:
+    problems.append(f"reached the {last.maneuver} at {res.v_end_kph:.0f} km/h")
   return problems
 
 
@@ -254,13 +356,22 @@ def random_scenario(rng: random.Random) -> NavScenario:
     "random", maneuver, modifier, v_kph=rng.uniform(80.0, 140.0) if highway else rng.uniform(36.0, 80.0), start_m=start,
     lanes=lanes, start_lane=rng.randrange(lanes), driver_delay_s=rng.choice([0.3, 1.5, 4.0, 10.0, NEVER]),
     driver_signals_final=rng.random() < 0.7, occupied=tuple(spans), slow_lead=rng.random() < 0.3,
-    no_change=((start * 0.6, start * 0.4),) if rng.random() < 0.2 else (),
+    no_change=((start * 0.6, start * 0.4),) if rng.random() < 0.2 else (), distance_noise_m=rng.choice([0.0, 0.0, 10.0]),
+    lane_dropout=rng.choice([0.0, 0.0, 0.05]), busy_mid_change_s=rng.choice([0.0, 0.0, 4.0]), cancels_after_s=rng.choice([1.0, 5.0, 12.0]),
+    arc_m=rng.uniform(35.0, 260.0) if maneuver == "roundabout" and rng.random() < 0.5 else 0.0,
+    jams=((start * 0.7, start * 0.5, rng.uniform(5.0, 45.0)),) if rng.random() < 0.2 else (),
   )
 
 
 def run_random(count: int, seed: int = 0) -> list[tuple[NavScenario, NavResult]]:
   rng = random.Random(seed)
-  return [(sc, run(sc)) for sc in (random_scenario(rng) for _ in range(count))]
+  rows = []
+  for sc in (random_scenario(rng) for _ in range(count)):
+    res = run(sc)
+    if res.min_accel < -COMFORT_DECEL - 1e-6:
+      res.violations.append(f"braked at {res.min_accel:.2f} for the route")
+    rows.append((sc, res))
+  return rows
 
 
 def main() -> int:
@@ -270,7 +381,7 @@ def main() -> int:
     problems = check(sc, res)
     failed += bool(problems)
     print(f"{'FAIL' if problems else 'PASS'} {sc.name:32} lane {sc.start_lane}->{res.final_lane} changes={res.changes} "
-          + f"missed={res.missed} chimes={res.chimes} min_a={res.min_accel:.2f} {'; '.join(problems)}")
+          + f"missed={res.missed} chimes={res.chimes} min_a={res.min_accel:.2f} end={res.v_end_kph:.0f} km/h {'; '.join(problems)}")
   with ProcessPoolExecutor() as pool:
     rows = [r for part in pool.map(run_random, [250] * 8, range(8)) for r in part]
   bad = [(sc, res) for sc, res in rows if res.violations]

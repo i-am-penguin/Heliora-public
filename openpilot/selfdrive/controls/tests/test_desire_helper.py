@@ -29,9 +29,17 @@ def test_a_signalled_proposal_starts_the_change(side, desire):
   assert (helper.lane_change_state, helper.desire) == (State.laneChangeStarting, desire)
 
 
-@pytest.mark.parametrize("cs", [car("both"), car("right"), car("none", torque=2.0)], ids=["hazards", "wrong side", "nudge without indicator"])
-def test_left_proposal_needs_the_left_indicator(cs):
-  assert run(DesireHelper(), cs, 40, auto_lane_change_dir="left").desire == Desire.none
+@pytest.mark.parametrize("side, wrong", [("left", "right"), ("right", "left")])
+def test_a_proposal_needs_its_own_indicator(side, wrong):
+  for cs in (car("both"), car(wrong), car("none", torque=2.0)):
+    helper = DesireHelper()
+    for _ in range(40):
+      assert run(helper, cs, auto_lane_change_dir=side).desire == Desire.none
+
+
+def test_below_the_minimum_speed_nothing_arms():
+  helper = run(DesireHelper(), car("left", v=LANE_CHANGE_SPEED_MIN - 0.1))
+  assert helper.lane_change_state == State.off
 
 
 def test_unproposed_change_needs_a_nudge_the_same_way():
@@ -221,3 +229,34 @@ def test_route_desires(name):
   expected = getattr(Desire, name) if name in ("turnLeft", "turnRight", "keepLeft", "keepRight") else Desire.none
   assert run(DesireHelper(), car(), 3, nav_desire=name).desire == expected
   assert run(started("right"), car("right"), nav_desire=name).desire == Desire.laneChangeRight, "a running change comes first"
+
+
+@pytest.mark.parametrize("camera", [False, True])
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_traffic_on_the_other_side_never_interrupts(side, camera):
+  blocked = {f"{OTHER[side]}_multicam_blocked": True} if camera else {}
+  cs = car(side, blocked="none" if camera else OTHER[side])
+  helper = run(DesireHelper(), cs, 2, auto_lane_change_dir=side, **blocked)
+  for _ in range(20):
+    assert helper.lane_change_state == State.laneChangeStarting, "an abort would restart at once, so look at every frame"
+    run(helper, cs, auto_lane_change_dir=side, **blocked)
+
+
+def test_torque_without_a_steering_press_is_not_a_nudge():
+  cs = car("left", torque=2.0)
+  cs.steeringPressed = False
+  assert run(DesireHelper(), cs, 20).lane_change_state == State.preLaneChange
+
+
+def test_indicator_already_on_at_engagement_arms_the_change():
+  helper = DesireHelper()
+  helper.update(car("left"), False, 0.0)
+  assert run(helper, car("left")).lane_change_state == State.preLaneChange
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_a_change_finished_without_the_indicator_switches_off(side):
+  helper = run(started(side), car(), int(1.0 / DT_MDL))
+  assert helper.lane_change_state == State.laneChangeStarting
+  run(helper, car(), prob=0.0)
+  assert (helper.lane_change_state, helper.lane_change_direction, helper.desire) == (State.off, Direction.none, Desire.none)
