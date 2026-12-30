@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
-from openpilot.selfdrive.controls.lib.heliora_detector.geometry import box_to_range_bearing
-from openpilot.selfdrive.controls.lib.heliora_detector.yolox import YoloxNano, letterbox
+from openpilot.common.transformations.camera import DEVICE_CAMERAS, get_view_frame_from_calib_frame
+from openpilot.selfdrive.controls.lib.heliora_detector.detectord import mounted_camera
+from openpilot.selfdrive.controls.lib.heliora_detector.geometry import RoadCamera
+from openpilot.selfdrive.controls.lib.heliora_detector.views import FAR, NEAR, VIEW_H, VIEW_W, WIDE, cut_off, cut_view, view_for_turn
+from openpilot.selfdrive.controls.lib.heliora_detector.yolox import DEFAULT_MODEL, Detection, ObjectNet, YoloxNano, letterbox
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import (
   HelioraLongitudinalSafety,
   leads_from_object_tracks,
@@ -14,11 +18,66 @@ from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import (
 
 
 class TestHelioraDetector(unittest.TestCase):
-  def test_ground_plane_range_increases_as_box_rises_in_image(self):
-    near = box_to_range_bearing((900, 700, 1020, 980), 1928, 1208, 40.0, 1.22, 0.0)
-    far = box_to_range_bearing((940, 520, 990, 610), 1928, 1208, 40.0, 1.22, 0.0)
-    self.assertGreater(far[0], near[0])
-    self.assertGreater(near[0], 1.5)
+  def test_places_from_every_camera_and_mounting(self):
+    """The comma four's lens is 1.6 times as wide as the one the distances used to be worked out for, and the camera never sits quite straight."""
+    for sensor in ("os04c10", "ox03c10"):
+      for rpy in ((0.0, 0.0, 0.0), (0.0, 0.05, -0.03), (0.0, -0.03, 0.04)):
+        for wide in (False, True):
+          config = DEVICE_CAMERAS[("mici", sensor)].wide_road if wide else DEVICE_CAMERAS[("mici", sensor)].narrow_road
+          camera = RoadCamera(config, rpy, 1.3)
+          for ahead, right in ((12.0, 1.5), (30.0, -4.0), (55.0, 3.0)):
+            with self.subTest(sensor=sensor, rpy=rpy, wide=wide, ahead=ahead):
+              # corners of a sign as wide as it is flat, standing on the road
+              world = np.array([[ahead, right + dx, down] for dx in (-0.3, 0.3) for down in (1.3, 0.3)])
+              seen = (config.intrinsics @ get_view_frame_from_calib_frame(*rpy, 0.0)[:, :3] @ world.T).T
+              px = seen[:, :2] / seen[:, 2:]
+              pos = camera.locate(Detection("debris", 0.9, (*px.min(axis=0), *px.max(axis=0)), 81))
+              self.assertAlmostEqual(pos.ahead / ahead, 1.0, delta=0.01)
+              self.assertAlmostEqual(pos.left, -right, delta=0.1)
+
+  def test_a_nodding_car_does_not_move_people_much(self):
+    """5 mrad is a usual amount. From the road alone, somebody 50 m away would be 42 or 63 m away."""
+    camera = RoadCamera(DEVICE_CAMERAS[("mici", "os04c10")].narrow_road, (0.0, 0.0, 0.0), 1.25)
+    f, d = camera.config.focal_length, 50.0
+    for nod in (-0.005, 0.005):
+      feet = 380 + f * (1.25 / d + nod)
+      person = Detection("pedestrian", 0.9, (660.0, feet - f * 1.75 / d, 680.0, feet), 0)
+      self.assertAlmostEqual(camera.locate(person).ahead, d, delta=5.0)
+    beyond = camera.locate(Detection("debris", 0.9, (660.0, 300.0, 680.0, 370.0), 81))
+    self.assertEqual(beyond.ahead, 140.0)
+    self.assertGreater(beyond.ahead_std, 50.0)
+
+  def test_views_read_the_rows_as_camerad_writes_them(self):
+    """Every row of a camera buffer has padding at its end. Without skipping it, the whole picture is sheared."""
+    width, height, stride = 1344, 760, 1408
+    y = np.full((height, stride), 50, np.uint8)
+    y[100:700, 700:710] = 200  # an upright post
+    y[:, width:] = 255  # padding, which must never be seen
+    uv = np.full((height // 2, stride), 128, np.uint8)
+    buf = SimpleNamespace(data=np.concatenate([y.ravel(), uv.ravel()]).tobytes(), width=width, height=height, stride=stride, uv_offset=y.size)
+    for view, focal in ((FAR, 1141.5), (NEAR, 1141.5), (WIDE, 425.25)):
+      with self.subTest(view.name):
+        cut = cut_view(buf, view, (672.0, 380.0), focal)
+        self.assertEqual(cut.image.shape, (VIEW_H, VIEW_W, 3))
+        self.assertLess(cut.image.max(), 201)
+        rows, cols = np.nonzero(cut.image[..., 1] > 150)
+        x1, _, x2, _ = cut.to_frame((cols.min(), rows.min(), cols.max(), rows.max()))
+        self.assertAlmostEqual(x1, 700, delta=cut.step)
+        self.assertAlmostEqual(x2, 709, delta=cut.step)
+        self.assertGreater(len(set(rows)), 200)
+    np.testing.assert_array_equal(cut_view(buf, NEAR, (100.0, 380.0), 1141.5).image[:, 0], np.full((VIEW_H, 3), 114))  # left of the frame
+
+  def test_every_view_gets_its_turn(self):
+    self.assertEqual([view_for_turn(i, 20.0).name for i in range(5)], ["far", "near", "far", "wide", "far"])
+    self.assertEqual([view_for_turn(i, 3.0).name for i in range(5)], ["far", "wide", "near", "wide", "far"])
+
+  def test_the_far_view_leaves_what_it_cuts_off_to_the_others(self):
+    close, whole = (240.0, 20.0, 400.0, 255.0), (300.0, 80.0, 320.0, 120.0)
+    self.assertEqual([cut_off(v, b) for v in (FAR, NEAR) for b in (close, whole)], [True, False, False, False])
+
+  def test_waits_for_the_calibration(self):
+    sm = SimpleNamespace(seen={"extrinsicsCalibration": True, "deviceState": True, "narrowRoadCameraState": False})
+    self.assertIsNone(mounted_camera(sm, False))
 
   def test_overlay_falls_back_when_detector_absent(self):
     safety = HelioraLongitudinalSafety()
@@ -60,11 +119,50 @@ class TestHelioraDetector(unittest.TestCase):
       raw[row, 5 + coco_class] = 0.9
     self.assertEqual([d.cls for d in model.decode(raw, 1.0, 0, 0, 416, 416)], ["animal", "animal"])
 
+  def test_a_van_is_one_vehicle(self):
+    raw = np.zeros((2, 85), dtype=np.float32)
+    raw[:, :5] = [[100, 200, 40, 40, 1.0], [101, 200, 40, 41, 1.0]]
+    raw[0, 5 + 2], raw[1, 5 + 7] = 0.9, 0.8  # car, truck
+    found = YoloxNano("/no/model").decode(raw, 1.0, 0, 0, 416, 416)
+    self.assertEqual([(d.cls, d.coco_class) for d in found], [("vehicle", 2)])
+
+  def test_classes_of_one_kind_count_together(self):
+    raw = np.zeros((3, 85), dtype=np.float32)
+    raw[:, :5] = [[100, 200, 40, 40, 1.0], [250, 200, 40, 40, 1.0], [350, 200, 40, 40, 1.0]]
+    raw[0, [5 + 17, 5 + 18, 5 + 19]] = 0.3  # a horse, a sheep or a cow
+    raw[1, [5 + 17, 5 + 13]] = 0.4, 0.8  # rather a bench
+    raw[2, 5 + 39] = 0.3  # hardly a bottle
+    found = YoloxNano("/no/model", 0.55).decode(raw, 1.0, 0, 0, 416, 416)
+    self.assertEqual([d.cls for d in found], ["animal"])
+    self.assertAlmostEqual(found[0].prob, 1 - 0.7 ** 3, places=5)
+
   def test_yolox_letterbox_and_blank_infer(self):
     img = np.zeros((240, 320, 3), dtype=np.uint8)
     canvas, _scale, _pad = letterbox(img, 416)
     self.assertEqual(canvas.shape, (416, 416, 3))
-    model = YoloxNano()
-    # Weights are downloaded on demand. Infer must not throw if they are absent.
-    dets = model.infer(img)
-    self.assertIsInstance(dets, list)
+    self.assertEqual(YoloxNano("/no/model").infer(img), [])
+
+  def test_road_users_and_debris_come_from_two_models(self):
+    """Each says 80 classes for every cell of a 640x256 picture."""
+    self.assertTrue(DEFAULT_MODEL.exists())
+    cells = sum((VIEW_H // s) * (VIEW_W // s) for s in (8, 16, 32))
+    road, debris = np.zeros((2, 1, 85, cells), np.float32)
+
+    def put(raw, row, col, coco_class, score):  # in the finest grid
+      raw[0, 2:4, 640 // 8 * row + col] = 1.0  # 22 px
+      raw[0, [4, 5 + coco_class], 640 // 8 * row + col] = 1.0, score
+    put(road, 5, 40, 0, 0.9)  # a person
+    put(debris, 5, 40, 26, 0.9)  # with a handbag
+    put(debris, 20, 10, 24, 0.4)  # a backpack on the road
+    put(debris, 20, 50, 2, 0.9)  # a car, which only the other model may report
+    put(debris, 5, 70, 9, 0.9)  # a traffic light
+
+    net = ObjectNet("/no/model")
+    net.session, net.available = SimpleNamespace(run=lambda _names, _inputs: [road, debris]), True
+    found = net.infer(np.zeros((VIEW_H, VIEW_W, 3), np.uint8))
+    self.assertEqual([(d.cls, d.coco_class) for d in found], [("pedestrian", 0), ("debris", 24)])
+    self.assertGreater(found[1].prob, 0.55)
+
+
+if __name__ == "__main__":
+  unittest.main()

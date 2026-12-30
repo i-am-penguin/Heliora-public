@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """On-device Heliora detector daemon.
 
-Runs YOLOX-Nano (Apache-2.0) on comma road and wide cameras, estimates
+Runs YOLOX-Nano (Apache-2.0) on parts of the comma's road and wide cameras (views.py), estimates
 distance/velocity with camera geometry, and publishes helioraObjectTracks.
 
 If the model, runtime, or cameras are missing, the daemon stays alive and
@@ -12,22 +12,18 @@ from __future__ import annotations
 
 import time
 
-import numpy as np
-
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper, config_realtime_process, Priority
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.controls.lib.heliora_detector.geometry import (
-  ROAD_FOV_DEG,
-  WIDE_FOV_DEG,
-  box_to_range_bearing,
-)
-from openpilot.selfdrive.controls.lib.heliora_detector.tracker import ObjectTracker, wide_camera_turn
-from openpilot.selfdrive.controls.lib.heliora_detector.yolox import YoloxNano
+from openpilot.common.transformations.camera import DEVICE_CAMERAS
+from openpilot.selfdrive.controls.lib.heliora_detector.geometry import RoadCamera
+from openpilot.selfdrive.controls.lib.heliora_detector.tracker import ObjectTracker
+from openpilot.selfdrive.controls.lib.heliora_detector.views import WIDE, cut_off, cut_view, view_for_turn
+from openpilot.selfdrive.controls.lib.heliora_detector.yolox import ObjectNet
 
-CLASS_TO_CAPNP = {"pedestrian": "pedestrian", "cyclist": "cyclist", "vehicle": "vehicle", "animal": "animal"}
-CAM_TO_CAPNP = {"road": "road", "wideRoad": "wideRoad"}
+CLASS_TO_CAPNP = {"pedestrian": "pedestrian", "cyclist": "cyclist", "vehicle": "vehicle", "animal": "animal", "debris": "debris"}
+MODEL_NAME = "heliora-objects-yolox-nano"
 
 
 def _try_vision_client():
@@ -39,35 +35,29 @@ def _try_vision_client():
     return None, None
 
 
-def _frame_to_bgr(buf, width: int, height: int) -> np.ndarray | None:
-  if buf is None or width <= 0 or height <= 0:
+def mounted_camera(sm, wide: bool) -> RoadCamera | None:
+  """The camera with its real lens and mounting, once the calibration is known."""
+  if not (sm.seen["extrinsicsCalibration"] and sm.seen["deviceState"] and sm.seen["narrowRoadCameraState"]):
     return None
-  arr = np.frombuffer(buf, dtype=np.uint8)
-  # VisionIPC NV12: Y plane + interleaved UV. Convert with a cheap nearest path.
-  expected = width * height * 3 // 2
-  if arr.size < expected:
-    if arr.size >= width * height * 3:
-      return arr[:width * height * 3].reshape((height, width, 3))
+  calib = sm["extrinsicsCalibration"]
+  if len(calib.rpyCalib) != 3 or not len(calib.height):
     return None
-  y = arr[:width * height].reshape((height, width)).astype(np.float32)
-  uv = arr[width * height:expected].reshape((height // 2, width))
-  u = uv[:, 0::2].repeat(2, axis=0).repeat(2, axis=1).astype(np.float32) - 128.0
-  v = uv[:, 1::2].repeat(2, axis=0).repeat(2, axis=1).astype(np.float32) - 128.0
-  r = np.clip(y + 1.402 * v, 0, 255)
-  g = np.clip(y - 0.344 * u - 0.714 * v, 0, 255)
-  b = np.clip(y + 1.772 * u, 0, 255)
-  return np.stack([b, g, r], axis=-1).astype(np.uint8)
+  cameras = DEVICE_CAMERAS[(str(sm["deviceState"].deviceType), str(sm["narrowRoadCameraState"].sensor))]
+  if not wide:
+    return RoadCamera(cameras.narrow_road, tuple(calib.rpyCalib), calib.height[0])
+  from_device = tuple(calib.wideFromDeviceEuler) if len(calib.wideFromDeviceEuler) == 3 else (0.0, 0.0, 0.0)
+  return RoadCamera(cameras.wide_road, tuple(calib.rpyCalib), calib.height[0], from_device)
 
 
-def _publish(pm, available: bool, reason: str, inference_ms: float, tracks, model_name: str) -> None:
+def _publish(pm, available: bool, reason: str, inference_ms: float, tracks, frame_age_ms: float = 0.0) -> None:
   msg = messaging.new_message("helioraObjectTracks")
   out = msg.helioraObjectTracks
   out.available = bool(available)
-  out.modelName = model_name
+  out.modelName = MODEL_NAME
   out.modelLicense = "Apache-2.0"
   out.inferenceMs = float(inference_ms)
   out.fallbackReason = reason
-  out.frameAgeMs = 0.0
+  out.frameAgeMs = float(frame_age_ms)
   out.init("tracks", len(tracks))
   for i, tr in enumerate(tracks):
     t = out.tracks[i]
@@ -77,10 +67,10 @@ def _publish(pm, available: bool, reason: str, inference_ms: float, tracks, mode
     t.yRel = float(tr.y_rel)
     t.vLead = float(tr.v_lead)
     t.vLat = float(tr.v_lat)
-    t.dRelStd = 0.08 * max(1.0, tr.d_rel)
-    t.yRelStd = 0.15
+    t.dRelStd = float(tr.d_rel_std)
+    t.yRelStd = float(tr.y_rel_std)
     t.prob = float(tr.prob)
-    t.sourceCamera = CAM_TO_CAPNP.get(tr.source_camera, "unknown")
+    t.sourceCamera = WIDE.camera if tr.view == WIDE.name else "road"
     t.occluded = False
   pm.send("helioraObjectTracks", msg)
 
@@ -89,8 +79,8 @@ def main() -> None:
   config_realtime_process(6, Priority.CTRL_LOW)
   params = Params()
   pm = messaging.PubMaster(["helioraObjectTracks"])
-  sm = messaging.SubMaster(["carState", "extrinsicsCalibration"])
-  model = YoloxNano()
+  sm = messaging.SubMaster(["carState", "extrinsicsCalibration", "deviceState", "narrowRoadCameraState"])
+  model: ObjectNet | None = None
   tracker = ObjectTracker()
   VisionIpcClient, VisionStreamType = _try_vision_client()
   clients = {}
@@ -115,58 +105,51 @@ def main() -> None:
       enabled = False
 
     if not enabled:
-      _publish(pm, False, "HelioraObjectDetector/HelioraLongitudinalSafety off", 0.0, [], "yolox-nano")
+      _publish(pm, False, "HelioraObjectDetector/HelioraLongitudinalSafety off", 0.0, [])
       rk.keep_time()
       continue
 
+    if model is None:  # only now, so that it takes no memory on the GPU while the option is off
+      model = ObjectNet()
     if not model.available:
-      _publish(pm, False, model.fallback_reason or "detector unavailable", 0.0, [], "yolox-nano")
+      _publish(pm, False, model.fallback_reason or "detector unavailable", 0.0, [])
       rk.keep_time()
       continue
 
     v_ego = float(sm["carState"].vEgo) if sm.seen["carState"] else 0.0
-    cam_name = "wideRoad" if wide_camera_turn(frame_count, v_ego) else "road"
+    view = view_for_turn(frame_count, v_ego)
     frame_count += 1
-    client = clients.get(cam_name)
-    frame = None
-    width = height = 0
+    camera = mounted_camera(sm, view is WIDE)
+    if camera is None:
+      _publish(pm, False, "not calibrated", 0.0, [])
+      rk.keep_time()
+      continue
+
+    client = clients.get(view.camera)
+    buf = None
+    frame_ms = 0.0
     if client is not None:
       try:
         if not client.is_connected():
           client.connect(True)
         buf = client.recv()
-        if buf is not None:
-          width, height = int(client.width), int(client.height)
-          frame = _frame_to_bgr(buf.data if hasattr(buf, "data") else buf, width, height)
+        frame_ms = client.timestamp_eof / 1e6
       except Exception as exc:
-        cloudlog.warning(f"heliora detectord camera {cam_name} failed: {exc}")
+        cloudlog.warning(f"heliora detectord camera {view.camera} failed: {exc}")
 
-    if frame is None:
-      _publish(pm, False, "camera frame unavailable", 0.0, [], "yolox-nano")
+    if buf is None:
+      _publish(pm, False, "camera frame unavailable", 0.0, [])
       rk.keep_time()
       continue
 
     t0 = time.monotonic()
-    dets = model.infer(frame)
-    inference_ms = (time.monotonic() - t0) * 1000.0
-    height_m = 1.22
-    pitch = 0.0
-    if sm.seen["extrinsicsCalibration"]:
-      calib = sm["extrinsicsCalibration"]
-      if len(calib.height):
-        height_m = float(calib.height[0])
-      if len(calib.rpyCalib) >= 2:
-        pitch = float(calib.rpyCalib[1])
-    fov = WIDE_FOV_DEG if cam_name == "wideRoad" else ROAD_FOV_DEG
-    ranged = []
-    for det in dets:
-      d_rel, y_rel = box_to_range_bearing(det.box, width, height, fov, height_m, pitch)
-      ranged.append((det, d_rel, y_rel))
+    cut = cut_view(buf, view, camera.horizon, camera.config.focal_length)
+    found = [(det, camera.locate(det, cut.to_frame(det.box))) for det in model.infer(cut.image) if not cut_off(view, det.box)]
     now = time.monotonic()
     dt = max(0.05, now - last_t)
     last_t = now
-    tracks = tracker.update(ranged, dt, v_ego, source_camera=cam_name)
-    _publish(pm, True, "", inference_ms, tracks, "yolox-nano")
+    tracks = tracker.update(found, dt, v_ego, view.name)
+    _publish(pm, True, "", (now - t0) * 1000.0, tracks, now * 1000.0 - frame_ms)
     rk.keep_time()
 
 

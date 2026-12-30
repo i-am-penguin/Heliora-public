@@ -34,7 +34,7 @@ class DrivingLayoutMici(NavScroller):
                                          description="Brake earlier for cut-ins, crossing pedestrians, and stationary leads.\n" +
                                                      "Uses the full Tesla allowed decel range in emergencies.")
     detector_toggle = BigParamControl("road object detector", "HelioraObjectDetector",
-                                      description="Detect pedestrians, cyclists, and vehicles on the road and wide cameras.\n" +
+                                      description="Detect pedestrians, cyclists, vehicles, animals and debris on the road and wide cameras.\n" +
                                                   "Falls back to stock lead vehicles if the detector is unavailable.")
     fsd_toggle = BigParamControl("FSD parity overlays", "HelioraFSD",
                                  description="Traffic lights, navigate-on-route, auto lane change, and related FSD-parity behaviors.\n" +

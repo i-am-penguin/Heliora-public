@@ -6,12 +6,17 @@ from opendbc.car.can_definitions import CanRecvCallable, CanSendCallable
 from opendbc.car.carlog import carlog
 from opendbc.car.structs import CarParams, CarParamsT
 from opendbc.car.fingerprints import eliminate_incompatible_cars, all_legacy_fingerprint_cars
-from opendbc.car.fw_versions import ObdCallback, get_fw_versions_ordered, get_present_ecus, match_fw_to_car
+from opendbc.car.fw_versions import ObdCallback, get_fw_versions, get_fw_versions_ordered, get_present_ecus, match_fw_to_car
 from opendbc.car.mock.values import CAR as MOCK
 from opendbc.car.values import BRANDS
 from opendbc.car.vin import get_vin, is_valid_vin, VIN_UNKNOWN
 
 FRAME_FINGERPRINT = 100  # 1s
+
+# Address: length of the messages on bus 0 that the Tesla safety mode needs anyway, sent at 10 to 100 Hz
+TESLA_PARTY_MESSAGES = {0x118: 8, 0x145: 8, 0x155: 8, 0x257: 8, 0x286: 8, 0x311: 7, 0x370: 8}
+TESLA_LISTEN_TIME = 2.  # s
+TESLA_FW_TRIES = 10
 
 
 def load_interfaces(brand_names):
@@ -80,6 +85,31 @@ def can_fingerprint(can_recv: CanRecvCallable) -> tuple[str | None, dict[int, di
   return car_fingerprint, finger
 
 
+def is_tesla(can_recv: CanRecvCallable, timeout: float = TESLA_LISTEN_TIME) -> bool:
+  """Only listens. True once all the messages of a Tesla were seen on bus 0."""
+  missing = set(TESLA_PARTY_MESSAGES.items())
+  end = time.monotonic() + timeout
+  while missing and time.monotonic() < end:
+    for packet in can_recv(wait_for_one=True):
+      missing -= {(msg.address, len(msg.dat)) for msg in packet if msg.src == 0}
+  return not missing
+
+
+def get_tesla_fw_versions(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multiplexing: ObdCallback) -> list[CarParams.CarFw]:
+  """
+  The harness of a Tesla has nothing on bus 1 or on the OBD-II pins. The scan for all brands sends there, and the panda
+  retries each message until it has an interruptRateCan2 fault. The steering computer on bus 0 is enough to know the model.
+  """
+  # the time that set_obd_multiplexing(True) otherwise gives pandad to subscribe to sendcan
+  time.sleep(0.1)
+  car_fw: list[CarParams.CarFw] = []
+  for _ in range(TESLA_FW_TRIES):
+    car_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand="tesla")
+    if car_fw:
+      break
+  return car_fw
+
+
 # **** for use live only ****
 def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multiplexing: ObdCallback,
                 cached_params: CarParamsT | None) -> tuple[str | None, dict, str, list[CarParams.CarFw], CarParams.FingerprintSource, bool]:
@@ -96,6 +126,11 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
       vin_rx_addr, vin_rx_bus, vin = -1, -1, cached_params.carVin
       car_fw = list(cached_params.carFw)
       cached = True
+    elif is_tesla(can_recv):
+      carlog.warning("Getting Tesla FW versions")
+      vin_rx_addr, vin_rx_bus, vin = -1, -1, VIN_UNKNOWN
+      car_fw = get_tesla_fw_versions(can_recv, can_send, set_obd_multiplexing)
+      cached = False
     else:
       carlog.warning("Getting VIN & FW versions")
       # enable OBD multiplexing for VIN query
