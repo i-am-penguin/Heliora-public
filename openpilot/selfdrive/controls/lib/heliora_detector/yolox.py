@@ -138,7 +138,11 @@ class YoloxNano:
     return self.decode(out, scale, pad_x, pad_y, image_bgr.shape[1], image_bgr.shape[0])
 
   def decode(self, raw: np.ndarray, scale: float, pad_x: int, pad_y: int,
-             image_w: int, image_h: int, keep: dict[int, str] = KEEP_CLASSES) -> list[Detection]:
+             image_w: int, image_h: int) -> list[Detection]:
+    return self.decode_classes(raw, scale, pad_x, pad_y, image_w, image_h, KEEP_CLASSES)
+
+  def decode_classes(self, raw: np.ndarray, scale: float, pad_x: int, pad_y: int,
+                     image_w: int, image_h: int, keep: dict[int, str]) -> list[Detection]:
     pred = np.asarray(raw)
     if pred.ndim == 3:
       pred = pred[0]
@@ -232,7 +236,8 @@ class ObjectNet(YoloxNano):
     road, debris = (out.transpose(0, 2, 1) for out in self.session.run(None, {self.input_name: blob}))
     found = self.decode(road, 1.0, 0, 0, self.input_w, self.input_h)
     # A bag that somebody carries is no debris
-    found += [d for d in self.decode(debris, 1.0, 0, 0, self.input_w, self.input_h, DEBRIS_CLASSES) if not any(_inside(d.box, f.box) > 0.5 for f in found)]
+    seen = self.decode_classes(debris, 1.0, 0, 0, self.input_w, self.input_h, DEBRIS_CLASSES)
+    found += [d for d in seen if not any(_inside(d.box, f.box) > 0.5 for f in found)]
     for det in found:
       det.prob = float(np.interp(det.prob, (0.0, SURE_SCORE[det.cls], 1.0), (0.0, PLANNER_PROB, 1.0)))
     return found
