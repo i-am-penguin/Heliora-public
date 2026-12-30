@@ -949,14 +949,14 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 25,
+   "impact_kph": 20,
    "cause": "planning"
   },
   "ncap_cmrb__12_m": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 17,
+   "impact_kph": 7,
    "cause": "planning"
   },
   "ncap_cpfa__50_day": {
@@ -994,46 +994,32 @@
    "impact_kph": 22,
    "cause": "planning"
   },
-  "openpilot_lead_brakes_hard__20ms_at_3_5_predicts_0": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 9,
-   "cause": "planning"
-  },
-  "openpilot_lead_brakes_hard__20ms_at_3_5_predicts_2": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 4,
-   "cause": "planning"
-  },
   "openpilot_lead_brakes_hard__30ms_at_3_5_predicts_0": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 25,
+   "impact_kph": 13,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__30ms_at_3_5_predicts_2": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 26,
+   "impact_kph": 21,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__30ms_at_5_predicts_0": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 34,
+   "impact_kph": 24,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__30ms_at_5_predicts_2": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 36,
+   "impact_kph": 27,
    "cause": "planning"
   },
   "openpilot_stopped_lead__30ms_from_200_predicts_1": {
