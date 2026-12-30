@@ -697,7 +697,9 @@ class FSDPlanner:
         out.proposed_lane_change = nav.proposal
         nav_proposed = True
       if math.isfinite(nav.a_approach):
-        a_candidates.append((clip_accel(nav.a_approach), "nav_approach"))
+        # Limit only this request, so that a hazard on the way to the maneuver still gets full braking at once.
+        jerk = RELEASE_JERK if nav.a_approach > self._a_prev else COMFORT_JERK
+        a_candidates.append((clip_accel(jerk_limit(nav.a_approach, self._a_prev, PLANNER_DT_S, jerk)), "nav_approach"))
     else:
       self._nav_lanes.reset()
       # Lane hints from map fusion (closures) have no tracked route behind them.

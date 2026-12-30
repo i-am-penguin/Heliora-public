@@ -6,7 +6,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import openpilot.cereal.messaging as messaging
-from openpilot.selfdrive.heliora.fsd_parity import FSDInputs, FSDPlanner
+from openpilot.selfdrive.heliora.fsd_parity import COMFORT_JERK, PLANNER_DT_S, FSDInputs, FSDPlanner
 from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime
 from openpilot.selfdrive.heliora.nav_lane_change import (
   APPROACH_DECEL_MAX, COMMIT_MIN_M, Kind, Lane, NavLaneChangePlanner, NavLaneInputs, Phase, Steady, adjacent_lane_ok, classify, commit_distance_m,
@@ -856,9 +856,28 @@ class TestOverlay(unittest.TestCase):
     self.assertEqual(out.proposed_lane_change, "right")
 
   def test_braking_for_a_turn_reaches_the_target(self):
-    out = FSDPlanner().update(exit_inputs(nav_maneuver_type="turn", nav_maneuver_m=100.0, v_ego=18.0, lane_to_right=False, posted_limit_kph=80.0))
-    self.assertIn("nav_approach", out.reasons)
-    self.assertTrue(-APPROACH_DECEL_MAX <= out.a_target < -1.0, out.a_target)
+    p = FSDPlanner()
+    requests = [0.0]
+    for _ in range(20):
+      out = p.update(exit_inputs(nav_maneuver_type="turn", nav_maneuver_m=100.0, v_ego=18.0, lane_to_right=False, posted_limit_kph=80.0))
+      self.assertIn("nav_approach", out.reasons)
+      requests.append(out.a_target)
+    self.assertTrue(-APPROACH_DECEL_MAX <= requests[-1] < -1.0, requests[-1])
+    steps = [a - b for a, b in itertools.pairwise(requests)]
+    self.assertLessEqual(max(steps), COMFORT_JERK * PLANNER_DT_S + 1e-6, "route braking must build up smoothly")
+
+  def test_a_hazard_before_a_turn_gets_the_same_braking_as_without_a_route(self):
+    hazards: list[dict[str, Any]] = [{"debris_in_path": True}, {"cone_in_path": True}, {"pedestrian_in_path": True}, {"animal_in_path": True}]
+    for hazard in hazards + [h | {"lead_present": True, "lead_d_rel": 20.0, "lead_v": 0.0} for h in hazards]:
+      with self.subTest(hazard=hazard):
+        turn, straight = FSDPlanner(), FSDPlanner()
+        on_route = {"nav_maneuver_type": "turn", "nav_maneuver_m": 100.0}
+        no_route = {"nav_maneuver_type": "", "nav_modifier": "", "nav_desire": "none", "nav_maneuver_m": float("inf")}
+        for i in range(30):
+          kw = hazard if i >= 3 else {}
+          a, b = (p.update(exit_inputs(v_ego=18.0, posted_limit_kph=80.0, **route, **kw)).a_target for p, route in ((turn, on_route), (straight, no_route)))
+          if i >= 3:
+            self.assertLessEqual(a, b + 1e-6)
 
   def test_reminders_run_without_a_clock(self):
     """t_s is nan when the log time is missing. The planner then counts 20 Hz frames."""
