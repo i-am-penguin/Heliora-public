@@ -36,9 +36,12 @@ MIN_HITS = 3
 CLEAR_PROB = 0.6             # looks this good count for more
 CLEAR_CORNERS = 0.46
 CLEAR_HITS = 2
+CLEAR_SEEN = 0.6
 MAPPED_PROB = 0.25           # where the map has a stop sign, less proof is enough
 MAPPED_HITS = 2
 MAPPED_WITHIN_M = 25.0
+MIN_SEEN = 0.3                # of the pictures since the first sighting
+MAX_SIDE_SCATTER_M = 1.2
 MIN_TRAVEL_M = 3.0
 MAX_RANGE_M = 60.0
 MIN_RANGE_M = 4.0
@@ -133,9 +136,9 @@ class Track:
   position: float  # on the odometer
   right: float     # from the planned path
   scale: float = 1.0
-  born: float = 0.0
   lost_for: float = 0.0
   confirmed: bool = False
+  looks: int = 0           # pictures since it was first seen
   sightings: deque = field(default_factory=lambda: deque(maxlen=40))  # odometer, distance, right of path, aspect, prob, red, corners
 
   def fit(self) -> None:
@@ -224,6 +227,8 @@ class StopSignTracker:
     if signs is None or age > MAX_MESSAGE_AGE_S:
       return
     taken_at = self.odometer - v_ego * age
+    for tr in self.tracks:
+      tr.looks += 1
     free = list(self.tracks)
     for sign in sorted(signs, key=lambda x: -x.prob):
       if not MIN_RANGE_M <= sign.distance <= MAX_RANGE_M:
@@ -231,7 +236,7 @@ class StopSignTracker:
       right = sign.right - self._path_at(sign.distance, path)
       best = min(free, key=lambda tr: self._mismatch(tr, taken_at, sign.distance, right), default=None)
       if best is None or self._mismatch(best, taken_at, sign.distance, right) > 1.0:
-        best = Track(taken_at + sign.distance, right)
+        best = Track(taken_at + sign.distance, right, looks=1)
         self.tracks.append(best)
       else:
         free.remove(best)
@@ -263,7 +268,13 @@ class StopSignTracker:
     mapped = self.mapped is not None and abs(self.mapped - tr.position) < MAPPED_WITHIN_M
     good = [x for x in tr.sightings if x[4] >= (MAPPED_PROB if mapped else MIN_PROB)]
     clear = [x for x in good if x[4] >= CLEAR_PROB and x[6] <= CLEAR_CORNERS]
-    enough = len(good) >= (MAPPED_HITS if mapped else MIN_HITS) or len(clear) >= CLEAR_HITS
+    came_closer = clear[0][1] - clear[-1][1] if clear else 0.0
+    steady = len(clear) >= max(CLEAR_HITS, CLEAR_SEEN * tr.looks) and abs(came_closer - (clear[-1][0] - clear[0][0])) < MAX_SCATTER * clear[-1][1]
+    if len(tr.sightings) < MIN_SEEN * tr.looks:
+      return False  # noise comes back in the same place now and then, a sign most of the time
+    if np.std([x[2] for x in tr.sightings][-FEW:]) > MAX_SIDE_SCATTER_M:
+      return False
+    enough = len(good) >= (MAPPED_HITS if mapped else MIN_HITS) or steady
     if not enough or good[-1][0] - good[0][0] < MIN_TRAVEL_M:
       return False
     return tr.acts

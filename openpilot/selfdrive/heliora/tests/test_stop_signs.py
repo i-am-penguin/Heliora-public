@@ -84,8 +84,9 @@ class TestStopSigns(unittest.TestCase):
         self.assertGreater(min(drive(see).speeds), 38 * KPH)
 
   def test_flicker_does_not_brake(self):
+    # 5 % of all looks. On recorded drives it was 16 in 60 000
     rng = np.random.default_rng(3)
-    car = drive(lambda s: [SeenSign(rng.uniform(8, 45), rng.uniform(-6, 6), 0.95, 0.6)] if rng.random() < 0.2 else [], seconds=40.0)
+    car = drive(lambda s: [SeenSign(rng.uniform(8, 45), rng.uniform(-6, 6), 0.95, 0.6)] if rng.random() < 0.05 else [], seconds=40.0)
     self.assertGreater(min(car.speeds), 38 * KPH)
 
   def test_a_fast_road_has_no_stop_signs(self):

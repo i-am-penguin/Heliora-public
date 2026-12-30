@@ -74,7 +74,7 @@ def build_scenes() -> list[SignScene]:
     SignScene("on_roadworks_60", "drive on", 60, corners=0.72),
     SignScene("on_speed_limit_60", "drive on", 60, red=0.02),
     SignScene("on_flicker_50", "drive on", 50, real=False, noise=lambda rng: [
-      SeenSign(rng.uniform(8.0, 45.0), rng.uniform(-6.0, 6.0), 1.0, 0.6, 0.5, 0.35)] if rng.random() < 0.2 else []),
+      SeenSign(rng.uniform(8.0, 45.0), rng.uniform(-6.0, 6.0), 1.0, 0.6, 0.5, 0.35)] if rng.random() < 0.05 else []),  # recorded drives: 16 in 60 000 looks
     SignScene("on_highway_110", "drive on", 110),
     SignScene("traffic_queue_40", "traffic", 40, actors=_queue, duration_s=45.0),
     SignScene("traffic_panic_lead_40", "traffic", 40, actors=lambda: [TrafficActor(
