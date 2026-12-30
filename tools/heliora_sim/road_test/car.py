@@ -6,7 +6,7 @@ LatControlAngle, LateralBufferController and the Tesla CarController.
 Modelled: the camera. The driving model itself does not run, so it is given no credit for slowing down by itself: its
 own acceleration request is always a little above the present one. The 2026 Model Y sends no radar tracks to openpilot,
 so leads come from vision alone. Pedestrians are not leads for the driving model here. The car sees them only through
-the object detector, which is one of the options that are off by default. The detector has no class for debris.
+the object detector, which is one of the options that are off by default. The planner ignores debris.
 """
 from __future__ import annotations
 
@@ -162,14 +162,14 @@ class Detector:
   """
   FAR_M = np.array([7.5, 22.5, 37.5, 52.5, 70.0, 90.0])
   # distance error in the middle and its spread, spread to the side in m, chance to be found in one look
-  PEOPLE = np.array([[-0.01, -0.07, 0.10, 0.08, 0.01, -0.04], [0.05, 0.09, 0.09, 0.15, 0.15, 0.16],
-                     [0.4, 0.45, 0.9, 1.4, 1.6, 1.5], [0.93, 0.86, 0.69, 0.57, 0.45, 0.25]])
-  VEHICLES = np.array([[0.07, 0.07, 0.04, 0.07, 0.0, 0.0], [0.10, 0.10, 0.10, 0.14, 0.17, 0.20],
-                       [0.3, 0.3, 0.4, 0.6, 0.8, 1.1], [0.98, 0.96, 0.91, 0.88, 0.72, 0.54]])
-  FALSE_PEOPLE, FALSE_PEOPLE_AHEAD = 0.094, 0.002  # per look, beside our path and in it
+  PEOPLE = np.array([[-0.01, -0.06, 0.09, 0.12, 0.04, -0.01], [0.04, 0.10, 0.11, 0.19, 0.14, 0.12],
+                     [0.3, 0.45, 0.9, 2.0, 1.4, 0.9], [0.93, 0.75, 0.76, 0.61, 0.49, 0.28]])
+  VEHICLES = np.array([[0.08, 0.07, 0.05, 0.08, 0.01, 0.06], [0.11, 0.12, 0.10, 0.15, 0.14, 0.19],
+                       [0.3, 0.3, 0.4, 0.6, 0.7, 1.1], [0.98, 0.97, 0.94, 0.88, 0.75, 0.57]])
+  FALSE_PEOPLE, FALSE_PEOPLE_AHEAD = 0.070, 0.001  # per look, beside our path and in it
   ROAD_SIDE = math.tan(math.radians(20.0))  # half the width of the road camera's view
   CLASSES = {"pedestrian": "pedestrian", "bicycle": "cyclist", "animal": "animal"}
-  ANIMAL_FOUND = 0.6  # not measured on the road. YOLOX-Nano found 56% of the small and 74% of the medium sized camels in photos
+  ANIMAL_FOUND = 0.6  # a guess. In photos the detector found 52% of the animals that were 40 px tall and 75% at 80 px
   VIEW_M = {"far": 110.0, "near": 40.0, "wide": 15.0}  # further away than this is too small in the picture. Vehicles: twice as far
   LOST_LOOKS, LOST_S = 4, 1.0  # as in ObjectTracker
 

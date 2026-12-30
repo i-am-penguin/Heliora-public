@@ -2,34 +2,44 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import numpy as np
 import pytest
 
 import openpilot.cereal.messaging as messaging
+from openpilot.selfdrive.controls.lib.crossing_users import CrossingUsers
+from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.controls.lib.heliora_detector import detectord
-from openpilot.selfdrive.controls.lib.heliora_detector.detectord import _frame_to_bgr, _publish
-from openpilot.selfdrive.controls.lib.heliora_detector.geometry import ROAD_FOV_DEG, WIDE_FOV_DEG, box_to_range_bearing, focal_px
+from openpilot.selfdrive.controls.lib.heliora_detector.detectord import _publish
+from openpilot.selfdrive.controls.lib.heliora_detector.geometry import OVERHANG_M, Position, RoadCamera
 from openpilot.selfdrive.controls.lib.heliora_detector.tracker import ObjectTracker
+from openpilot.selfdrive.controls.lib.heliora_detector.views import FAR, NEAR, VIEW_W, WIDE, cut_view
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import Detection
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import leads_from_object_tracks
 
-W, H, CAMERA_M, DT = 1928, 1208, 1.22, 0.1
-FOV = {"road": ROAD_FOV_DEG, "wideRoad": WIDE_FOV_DEG}
+CAMERA_M, DT = 1.22, 0.1
+COMMA = DEVICE_CAMERAS[("mici", "os04c10")]
+CAMERAS = dict.fromkeys((FAR, NEAR), RoadCamera(COMMA.narrow_road, (0.0, 0.0, 0.0), CAMERA_M))
+CAMERAS[WIDE] = RoadCamera(COMMA.wide_road, (0.0, 0.0, 0.0), CAMERA_M)
 
 
-def see(d, y=0.0, cls="vehicle", cam="road"):
-  f = focal_px(W, FOV[cam])
-  width, height = (1.8, 1.7) if cls == "vehicle" else (0.6, 1.75)
-  box = (W / 2 - (y + width / 2) * f / d, H / 2 + (CAMERA_M - height) * f / d, W / 2 - (y - width / 2) * f / d, H / 2 + CAMERA_M * f / d)
-  return (Detection(cls, 0.9, box), *box_to_range_bearing(box, W, H, FOV[cam], CAMERA_M, 0.0))
+def see(d, y=0.0, cls="vehicle", view=FAR):
+  """A box in the view, and the place that the car's own geometry makes of it."""
+  far = d + (OVERHANG_M if cls == "vehicle" else 0.0)
+  width, height, coco = (1.8, 1.66, 2) if cls == "vehicle" else (0.6, 1.75, 0)
+  corners = (-y - width / 2, CAMERA_M - height, -y + width / 2, CAMERA_M)
+
+  def box(focal, cx, cy):
+    return tuple(c + focal * m / far for c, m in zip((cx, cy, cx, cy), corners, strict=True))
+  config = CAMERAS[view].config
+  det = Detection(cls, 0.9, box(view.focal, VIEW_W / 2, view.rows_above_horizon), coco)
+  return det, CAMERAS[view].locate(det, box(config.focal_length, config.width / 2, config.height / 2))
 
 
-def drive(v_ego, v_lead, d0=40.0, frames=12, cams=("road", "wideRoad"), y0=0.0, v_lat=0.0, cls="vehicle"):
+def drive(v_ego, v_lead, d0=40.0, frames=12, views=(FAR, WIDE), y0=0.0, v_lat=0.0, cls="vehicle"):
   tracker = ObjectTracker()
   tracks = []
   for i in range(frames):
-    t, cam = i * DT, cams[i % len(cams)]
-    tracks = tracker.update([see(d0 + (v_lead - v_ego) * t, y0 + v_lat * t, cls, cam)], DT, v_ego, cam)
+    t, view = i * DT, views[i % len(views)]
+    tracks = tracker.update([see(d0 + (v_lead - v_ego) * t, y0 + v_lat * t, cls, view)], DT, v_ego, view.name)
   return tracks
 
 
@@ -38,13 +48,13 @@ class FakePubMaster:
     self.service, self.msg = service, msg
 
 
-@pytest.mark.parametrize("cams", [("road",), ("road", "wideRoad")], ids=["one camera", "alternating cameras"])
+@pytest.mark.parametrize("views", [(FAR,), (FAR, WIDE)], ids=["one view", "alternating views"])
 @pytest.mark.parametrize("v_lead", [0.0, 10.0, 18.0, 20.0, 24.0])
-def test_lead_speed(v_lead, cams):
-  """detectord alternates cameras. Dividing by one frame of dt made a lead at 10 m/s look parked."""
-  tracks = drive(20.0, v_lead, cams=cams)
-  assert {t.source_camera for t in tracks} == set(cams)
-  assert [t.v_lead for t in tracks] == pytest.approx([v_lead] * len(cams), abs=0.2)
+def test_lead_speed(v_lead, views):
+  """detectord alternates views. Dividing by one frame of dt made a lead at 10 m/s look parked."""
+  tracks = drive(20.0, v_lead, views=views)
+  assert {t.view for t in tracks} == {v.name for v in views}
+  assert [t.v_lead for t in tracks] == pytest.approx([v_lead] * len(views), abs=0.2)
 
 
 def test_crossing_pedestrian_moves_left():
@@ -59,7 +69,7 @@ def test_tracks_keep_their_identity_and_class():
   again = tracker.update([see(19.9, 3.5), see(29.9, 0.0)], DT, 10.0)
   assert [t.track_id for t in again] == ids
   car_box = see(30.0)[0].box
-  changed = tracker.update([(Detection("cyclist", 0.9, car_box), 30.0, 0.0)], DT, 10.0)
+  changed = tracker.update([(Detection("cyclist", 0.9, car_box), Position(30.0, 0.0, 1.0, 0.1))], DT, 10.0)
   assert {t.cls for t in changed} == {"vehicle", "cyclist"}
 
 
@@ -70,11 +80,11 @@ def test_lost_tracks_expire():
   assert sizes == [1, 1, 1, 1, 0]
 
 
-def test_tracks_expire_when_their_camera_dies():
+def test_tracks_expire_when_their_view_dies():
   tracker = ObjectTracker()
-  tracker.update([see(30.0, cam="wideRoad")], DT, 10.0, "wideRoad")
+  tracker.update([see(30.0, view=WIDE)], DT, 10.0, "wide")
   for _ in range(11):
-    tracks = tracker.update([], DT, 10.0, "road")
+    tracks = tracker.update([], DT, 10.0, "far")
   assert tracks == []
 
 
@@ -121,17 +131,17 @@ def test_a_box_that_barely_overlaps_is_another_object(shift, same):
 
 
 def test_objects_apart_in_height_only_do_not_match():
-  tracker = ObjectTracker()
+  tracker, somewhere = ObjectTracker(), Position(20.0, 0.0, 1.0, 0.1)
   low, high = Detection("vehicle", 0.9, (100.0, 600.0, 200.0, 700.0)), Detection("vehicle", 0.9, (100.0, 100.0, 200.0, 200.0))
-  tracker.update([(low, 20.0, 0.0)], DT, 10.0)
-  assert len(tracker.update([(high, 20.0, 0.0)], DT, 10.0)) == 2
+  tracker.update([(low, somewhere)], DT, 10.0)
+  assert len(tracker.update([(high, somewhere)], DT, 10.0)) == 2
 
 
 def test_confidence_follows_the_latest_frame():
   tracker = ObjectTracker()
-  det, d, y = see(30.0)
-  tracker.update([(det, d, y)], DT, 10.0)
-  track = tracker.update([(Detection("vehicle", 0.4, det.box), d, y)], DT, 10.0)[0]
+  det, pos = see(30.0)
+  tracker.update([(det, pos)], DT, 10.0)
+  track = tracker.update([(Detection("vehicle", 0.4, det.box), pos)], DT, 10.0)[0]
   assert (track.prob, track.age) == (0.4, 2)
 
 
@@ -145,7 +155,7 @@ def test_two_frames_with_the_same_timestamp():
 def test_published_tracks_reach_the_braking_overlay():
   """_publish raised on the first object it ever saw, so the daemon died as soon as it was useful."""
   pm = FakePubMaster()
-  _publish(pm, True, "", 12.0, drive(15.0, 5.0) + drive(15.0, 0.0, cls="pedestrian", cams=("road",)), "yolox-nano")
+  _publish(pm, True, "", 12.0, drive(15.0, 5.0) + drive(15.0, 0.0, cls="pedestrian", views=(FAR,)))
   assert pm.service == "helioraObjectTracks"
   with messaging.log.Event.from_bytes(pm.msg.to_bytes()) as event:
     out = event.helioraObjectTracks
@@ -156,32 +166,23 @@ def test_published_tracks_reach_the_braking_overlay():
   assert [lead.v_lead for lead in leads] == pytest.approx([5.0, 5.0, 0.0], abs=0.2)
 
 
+def test_debris_is_reported_but_not_braked_for():
+  pm = FakePubMaster()
+  _publish(pm, True, "", 12.0, drive(15.0, 0.0, cls="debris", views=(FAR,)))
+  out = pm.msg.helioraObjectTracks
+  assert [str(getattr(t, "class")) for t in out.tracks] == ["debris"]
+  assert out.tracks[0].prob >= 0.55
+  assert leads_from_object_tracks(out) == []
+  users = CrossingUsers()
+  assert not any(users.update(out, 15.0, [], []) for _ in range(20))
+
+
 def test_publishing_nothing_reports_why():
   pm = FakePubMaster()
-  _publish(pm, False, "camera frame unavailable", 0.0, [], "yolox-nano")
+  _publish(pm, False, "camera frame unavailable", 0.0, [])
   out = pm.msg.helioraObjectTracks
   assert (out.available, out.fallbackReason, len(out.tracks)) == (False, "camera frame unavailable", 0)
   assert leads_from_object_tracks(out) == []
-
-
-def nv12(y, u, v, w=8, h=4):
-  return np.concatenate([np.full(w * h, y, np.uint8), np.tile(np.array([u, v], np.uint8), w * h // 4)]).tobytes()
-
-
-@pytest.mark.parametrize("yuv, bgr", [
-  ((255, 128, 128), (255, 255, 255)), ((0, 128, 128), (0, 0, 0)), ((76, 85, 255), (0, 0, 254)), ((29, 255, 107), (254, 0, 0)),
-])
-def test_camera_colors(yuv, bgr):
-  frame = _frame_to_bgr(nv12(*yuv), 8, 4)
-  assert frame is not None
-  assert frame.shape == (4, 8, 3)
-  assert np.abs(frame.astype(int) - np.array(bgr)).max() <= 3
-
-
-def test_bad_frames_are_dropped():
-  assert _frame_to_bgr(None, 8, 4) is None
-  assert _frame_to_bgr(b"", 0, 0) is None
-  assert _frame_to_bgr(b"123", 8, 4) is None
 
 
 class Stop(Exception):
@@ -203,10 +204,10 @@ def run_daemon(monkeypatch, frames, params, available=True, camera="ok"):
         raise Stop
 
   class Client:
-    width, height = W, H
+    timestamp_eof = 99.95e9
 
-    def __init__(self, _, stream, __):
-      self.cam = stream
+    def __init__(self, *_):
+      pass
 
     def is_connected(self):
       return True
@@ -214,8 +215,8 @@ def run_daemon(monkeypatch, frames, params, available=True, camera="ok"):
     def recv(self):
       if camera == "raises":
         raise RuntimeError("camerad gone")
-      current[0] = self.cam
-      return SimpleNamespace(data=b"") if camera == "ok" else None
+      w, h = COMMA.narrow_road.width, COMMA.narrow_road.height
+      return SimpleNamespace(data=bytes(w * h * 3 // 2), width=w, height=h, stride=w, uv_offset=w * h) if camera == "ok" else None
 
   class Model:
     fallback_reason = "weights missing"
@@ -224,10 +225,15 @@ def run_daemon(monkeypatch, frames, params, available=True, camera="ok"):
       self.available = available
 
     def infer(self, _):
-      return [see(40.0 - 10.0 * (clock[0] - 100.0), cam=current[0])[0]]
+      return [see(40.0 - 10.0 * (clock[0] - 100.0), view=current[0])[0]]
 
-  current = ["road"]
-  data = {"carState": SimpleNamespace(vEgo=20.0), "extrinsicsCalibration": SimpleNamespace(height=[CAMERA_M], rpyCalib=[0.0, 0.0, 0.0])}
+  def cut(buf, view, *args):
+    current[0] = view
+    return cut_view(buf, view, *args)
+
+  current = [FAR]
+  data = {"carState": SimpleNamespace(vEgo=20.0), "extrinsicsCalibration": SimpleNamespace(height=[CAMERA_M], rpyCalib=[0.0, 0.0, 0.0], wideFromDeviceEuler=[]),
+          "deviceState": SimpleNamespace(deviceType="mici"), "narrowRoadCameraState": SimpleNamespace(sensor="os04c10")}
   sm = MagicMock(seen=dict.fromkeys(data, True))
   sm.__getitem__.side_effect = data.__getitem__
   monkeypatch.setattr(detectord, "config_realtime_process", lambda *_: None)
@@ -235,9 +241,9 @@ def run_daemon(monkeypatch, frames, params, available=True, camera="ok"):
   monkeypatch.setattr(detectord.messaging, "PubMaster", lambda _: SimpleNamespace(send=lambda _, m: sent.append(m.helioraObjectTracks)))
   monkeypatch.setattr(detectord.messaging, "SubMaster", lambda _: sm)
   monkeypatch.setattr(detectord, "Ratekeeper", Rate)
-  monkeypatch.setattr(detectord, "YoloxNano", Model)
+  monkeypatch.setattr(detectord, "ObjectNet", Model)
   monkeypatch.setattr(detectord, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-  monkeypatch.setattr(detectord, "_frame_to_bgr", lambda *_: np.zeros((1, 1, 3), np.uint8))
+  monkeypatch.setattr(detectord, "cut_view", cut)
   streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD="road", VISION_STREAM_WIDE_ROAD="wideRoad")
   monkeypatch.setattr(detectord, "_try_vision_client", lambda: (Client, streams))
   with pytest.raises(Stop):
@@ -250,8 +256,8 @@ def test_daemon_tracks_a_lead(monkeypatch, switch):
   sent = run_daemon(monkeypatch, 12, {switch})
   assert len(sent) == 12 and all(m.available for m in sent)
   last = sent[-1]
-  assert sorted(str(t.sourceCamera) for t in last.tracks) == ["road", "wideRoad"]
-  assert [t.vLead for t in last.tracks] == pytest.approx([10.0, 10.0], abs=0.3)
+  assert sorted(str(t.sourceCamera) for t in last.tracks) == ["road", "road", "wideRoad"]  # far, near and wide
+  assert [t.vLead for t in last.tracks] == pytest.approx([10.0] * 3, abs=0.3)
   assert min(t.dRel for t in last.tracks) == pytest.approx(29.0, abs=0.3)
 
 

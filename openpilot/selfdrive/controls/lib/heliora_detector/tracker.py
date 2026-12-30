@@ -3,11 +3,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from openpilot.selfdrive.controls.lib.heliora_detector.geometry import closing_speed
+from openpilot.selfdrive.controls.lib.heliora_detector.geometry import Position, closing_speed
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import Detection
 
 
+MARGIN_PX = 4.0  # view pixels. Far away people are 10 wide, and a bump in the road moves the whole picture by 5
+
+
 def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+  a, b = ((x1 - MARGIN_PX, y1 - MARGIN_PX, x2 + MARGIN_PX, y2 + MARGIN_PX) for x1, y1, x2, y2 in (a, b))
   xx1 = max(a[0], b[0])
   yy1 = max(a[1], b[1])
   xx2 = min(a[2], b[2])
@@ -30,7 +34,9 @@ class Track:
   box: tuple[float, float, float, float]
   age: int = 1
   misses: int = 0
-  source_camera: str = "road"
+  view: str = "far"
+  d_rel_std: float = 0.0
+  y_rel_std: float = 0.0
   since_seen_s: float = 0.0
 
 
@@ -49,21 +55,20 @@ class ObjectTracker:
   next_id: int = 1
   tracks: list[Track] = field(default_factory=list)
 
-  def update(self, detections: list[tuple[Detection, float, float]], dt: float, v_ego: float,
-             source_camera: str = "road") -> list[Track]:
+  def update(self, detections: list[tuple[Detection, Position]], dt: float, v_ego: float, view: str = "far") -> list[Track]:
     """
-    dt is the time since the last frame of any camera. The road and wide cameras take turns, so each track is
-    only compared with its own camera, over the time since that camera last saw it.
+    dt is the time since the last frame of any view. The views take turns, so each track is only compared with
+    its own view, over the time since that view last saw it. Boxes are in pixels of the view.
     """
     unmatched = set(range(len(detections)))
     for tr in self.tracks:
       tr.since_seen_s += dt
-      if tr.source_camera != source_camera:
+      if tr.view != view:
         continue
       best_i = -1
       best_iou = 0.25
       for i in unmatched:
-        det, _, _ = detections[i]
+        det, _ = detections[i]
         if det.cls != tr.cls:
           continue
         iou = _iou(tr.box, det.box)
@@ -74,11 +79,10 @@ class ObjectTracker:
         tr.misses += 1
         continue
       unmatched.remove(best_i)
-      det, d_rel, y_rel = detections[best_i]
-      tr.v_lead = closing_speed(tr.d_rel, d_rel, tr.since_seen_s, v_ego)
-      tr.v_lat = (y_rel - tr.y_rel) / max(tr.since_seen_s, 1e-3)
-      tr.d_rel = d_rel
-      tr.y_rel = y_rel
+      det, pos = detections[best_i]
+      tr.v_lead = closing_speed(tr.d_rel, pos.ahead, tr.since_seen_s, v_ego)
+      tr.v_lat = (pos.left - tr.y_rel) / max(tr.since_seen_s, 1e-3)
+      tr.d_rel, tr.y_rel, tr.d_rel_std, tr.y_rel_std = pos.ahead, pos.left, pos.ahead_std, pos.left_std
       tr.prob = det.prob
       tr.box = det.box
       tr.age += 1
@@ -86,17 +90,19 @@ class ObjectTracker:
       tr.since_seen_s = 0.0
 
     for i in unmatched:
-      det, d_rel, y_rel = detections[i]
+      det, pos = detections[i]
       self.tracks.append(Track(
         track_id=self.next_id,
         cls=det.cls,
-        d_rel=d_rel,
-        y_rel=y_rel,
+        d_rel=pos.ahead,
+        y_rel=pos.left,
         v_lead=max(0.0, v_ego),
         v_lat=0.0,
         prob=det.prob,
         box=det.box,
-        source_camera=source_camera,
+        view=view,
+        d_rel_std=pos.ahead_std,
+        y_rel_std=pos.left_std,
       ))
       self.next_id += 1
 

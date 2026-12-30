@@ -4,7 +4,7 @@
 *.onnx filter=lfs diff=lfs merge=lfs -text
 # Heliora detector and training ONNX files are stored in-tree.
 openpilot/system/heliora_multicam/models/*.onnx !filter !diff !merge text=auto
-openpilot/selfdrive/heliora/models/*.onnx !filter !diff !merge text=auto
+openpilot/selfdrive/heliora/models/*.onnx !filter !diff !merge -text
 training/**/*.onnx !filter !diff !merge -text
 openpilot/selfdrive/modeld/models/heliora*.onnx !filter !diff !merge -text
 openpilot/selfdrive/modeld/models/big_*_tinygrad.safetensors filter=lfs diff=lfs merge=lfs -text
