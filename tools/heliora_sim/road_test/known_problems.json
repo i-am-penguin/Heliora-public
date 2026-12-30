@@ -858,7 +858,7 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 11,
+   "impact_kph": 19,
    "cause": "planning"
   },
   "camel_stands_in_road__80_night": {
@@ -872,7 +872,7 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 73,
+   "impact_kph": 74,
    "cause": "camera_range"
   },
   "camels_cross__100_night": {
@@ -889,12 +889,32 @@
    "impact_kph": 59,
    "cause": "planning"
   },
+  "child_runs_out__30": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 28,
+   "cause": "planning"
+  },
+  "child_runs_out__40": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 41,
+   "cause": "planning"
+  },
   "cyclist_crosses__60": {
    "problems": [
     "collision"
    ],
    "impact_kph": 40,
    "cause": "planning"
+  },
+  "drifts_then_moves_in__120": {
+   "problems": [
+    "tailgating"
+   ],
+   "impact_kph": 0
   },
   "from_behind_bus__30": {
    "problems": [
@@ -914,14 +934,14 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 88,
+   "impact_kph": 99,
    "cause": "planning"
   },
   "highway_crossing__100_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 100,
+   "impact_kph": 91,
    "cause": "camera_range"
   },
   "highway_crossing__120_night": {
@@ -959,32 +979,39 @@
    "impact_kph": 7,
    "cause": "planning"
   },
-  "ncap_cpfa__50_day": {
-   "problems": [
-    "collision"
-   ],
-   "impact_kph": 23,
-   "cause": "planning"
-  },
   "ncap_cpfa__50_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 46,
+   "impact_kph": 51,
    "cause": "planning"
   },
   "ncap_cpla__60_edge": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 26,
+   "impact_kph": 11,
+   "cause": "planning"
+  },
+  "ncap_cpna__40_25_day": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 10,
    "cause": "planning"
   },
   "ncap_cpna__60_75_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 39,
+   "impact_kph": 45,
+   "cause": "planning"
+  },
+  "ncap_cpnco__30_day": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 19,
    "cause": "planning"
   },
   "ncap_cpnco__30_night": {
@@ -1012,14 +1039,14 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 24,
+   "impact_kph": 25,
    "cause": "planning"
   },
   "openpilot_lead_brakes_hard__30ms_at_5_predicts_2": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 27,
+   "impact_kph": 28,
    "cause": "planning"
   },
   "openpilot_stopped_lead__30ms_from_200_predicts_1": {
@@ -1058,28 +1085,28 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 11,
+   "impact_kph": 14,
    "cause": "planning"
   },
   "person_crosses__50": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 37,
+   "impact_kph": 33,
    "cause": "planning"
   },
   "person_crosses__50_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 42,
+   "impact_kph": 40,
    "cause": "planning"
   },
   "person_crosses__50_slow_walker": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 25,
+   "impact_kph": 28,
    "cause": "planning"
   },
   "person_crosses__60_from_left": {
@@ -1089,32 +1116,39 @@
    "impact_kph": 34,
    "cause": "planning"
   },
-  "person_turns_back__50": {
+  "person_turns_back__30": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 34,
+   "impact_kph": 18,
    "cause": "planning"
   },
   "person_walks_along__50_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 3,
+   "impact_kph": 5,
    "cause": "planning"
   },
   "person_walks_along__60_in_lane": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 44,
+   "impact_kph": 20,
+   "cause": "planning"
+  },
+  "worker_steps_out__40": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 12,
    "cause": "planning"
   },
   "worker_steps_out__60": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 41,
+   "impact_kph": 31,
    "cause": "planning"
   },
   "worker_steps_out__80": {
@@ -1137,7 +1171,7 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 11,
+   "impact_kph": 19,
    "cause": "planning"
   },
   "camel_stands_in_road__80_night": {
@@ -1151,7 +1185,7 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 73,
+   "impact_kph": 74,
    "cause": "camera_range"
   },
   "camels_cross__100_night": {
@@ -1166,6 +1200,20 @@
     "collision"
    ],
    "impact_kph": 59,
+   "cause": "planning"
+  },
+  "child_runs_out__30": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 29,
+   "cause": "planning"
+  },
+  "child_runs_out__40": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 41,
    "cause": "planning"
   },
   "cyclist_crosses__60": {
@@ -1193,14 +1241,14 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 88,
+   "impact_kph": 99,
    "cause": "planning"
   },
   "highway_crossing__100_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 100,
+   "impact_kph": 91,
    "cause": "camera_range"
   },
   "highway_crossing__120_night": {
@@ -1239,28 +1287,28 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 12,
+   "impact_kph": 14,
    "cause": "planning"
   },
   "person_crosses__50": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 39,
+   "impact_kph": 34,
    "cause": "planning"
   },
   "person_crosses__50_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 43,
+   "impact_kph": 41,
    "cause": "planning"
   },
   "person_crosses__50_slow_walker": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 25,
+   "impact_kph": 28,
    "cause": "planning"
   },
   "person_crosses__60_from_left": {
@@ -1270,25 +1318,25 @@
    "impact_kph": 34,
    "cause": "planning"
   },
-  "person_turns_back__50": {
+  "person_turns_back__30": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 34,
+   "impact_kph": 18,
    "cause": "planning"
   },
   "person_walks_along__50_night": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 12,
+   "impact_kph": 13,
    "cause": "planning"
   },
   "person_walks_along__60_in_lane": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 46,
+   "impact_kph": 24,
    "cause": "planning"
   },
   "rider_wrong_way__30": {
@@ -1309,14 +1357,21 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 15,
+   "impact_kph": 17,
+   "cause": "planning"
+  },
+  "worker_steps_out__40": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 13,
    "cause": "planning"
   },
   "worker_steps_out__60": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 42,
+   "impact_kph": 28,
    "cause": "planning"
   },
   "worker_steps_out__80": {

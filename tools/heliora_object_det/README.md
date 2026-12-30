@@ -7,7 +7,7 @@ cameras. The option is **off by default**.
 
 - **Debris** comes from the original weights, unchanged. COCO has no class for debris, but the network knows suitcases, bottles, balls, chairs
   and 50 other things that don't belong on a road. Whichever it sees there is debris.
-- **Road users** come from the same network after TRAINTIME of fine-tuning on a CPU, because no existing model of this size sees people far away.
+- **Road users** come from the same network after an hour of fine-tuning on a CPU, because no existing model of this size sees people far away.
   It was trained on 1,155 pictures from public drives, labeled by D-FINE-L, and 5,000 photos.
 
 The car's code is in `openpilot/selfdrive/controls/lib/heliora_detector`. It looks at three views in turn, all 640x256:
@@ -31,35 +31,52 @@ Found in one look, far view (before: the detector as it was, on every fourth pic
 | | 15-30 m | 30-45 m | 45-60 m | 60-80 m | 80-100 m |
 |---|--:|--:|--:|--:|--:|
 | people, before | 3% | 0% | 0% | 0% | 0% |
-| people | 86% | 69% | 57% | 45% | 25% |
+| people | 75% | 76% | 61% | 49% | 28% |
 | vehicles, before | 72% | 33% | 12% | 2% | 0% |
-| vehicles | 98% | 93% | 88% | 72% | 54% |
+| vehicles | 97% | 94% | 88% | 75% | 57% |
 
 Error of one look, as if the camera were at the comma's height (distance: middle ± spread; to the side: spread):
 
 | | 0-15 m | 15-30 m | 30-45 m | 45-60 m | 60-80 m | 80-100 m |
 |---|--:|--:|--:|--:|--:|--:|
-| people, distance | -1 ± 5% | -7 ± 9% | +10 ± 9% | +8 ± 15% | +1 ± 15% | -4 ± 16% |
-| people, to the side | 0.4 m | 0.4 m | 0.9 m | 1.4 m | 1.6 m | 1.5 m |
-| vehicles, distance | +7 ± 10% | +7 ± 11% | +4 ± 10% | +7 ± 14% | +1 ± 14% | +7 ± 20% |
-| vehicles, to the side | 0.3 m | 0.3 m | 0.4 m | 0.6 m | 0.8 m | 1.1 m |
+| people, distance | -1 ± 4% | -6 ± 10% | +9 ± 11% | +12 ± 19% | +4 ± 14% | -1 ± 12% |
+| people, to the side | 0.3 m | 0.4 m | 0.9 m | 2.0 m | 1.4 m | 0.9 m |
+| vehicles, distance | +8 ± 11% | +7 ± 12% | +5 ± 10% | +8 ± 15% | +1 ± 14% | +6 ± 19% |
+| vehicles, to the side | 0.3 m | 0.3 m | 0.4 m | 0.6 m | 0.7 m | 1.1 m |
 
 Before, vehicles were reported 76% too far away at 15-30 m and 158% at 30-45 m. Most of the error stays the same from one look to the next:
-for people it changes by 5.5% in 0.2 s and 8% in 1 s.
+for people it changes by 6% in 0.2 s and 8% in 1 s.
 
-FALSEBOXES
+Boxes on nothing per 1,000 looks in the far view: people 70, vehicles 21, debris 5, cyclists 1. None of them was in our path. In the near view:
+people 97, vehicles 120, debris 13, cyclists 3, also none in our path.
 
 Debris doesn't occur in those drives, so it was measured in photos of real debris on real roads, shown at the size it would have in the far view:
 
 | Height in the view (half a meter is 19 px at 30 m) | 10 px | 16 px | 24 px | 40 px | 80 px |
 |---|--:|--:|--:|--:|--:|
-| debris | DEBRISROW |
+| debris | 1% | 9% | 33% | 61% | 75% |
 
 Not measured: heat haze, sand, and anything on the car itself.
 
 ### Why not an existing model for everything?
 
-COMPARETEXT
+These were tried as they are, in the same far view. The threshold of each model was set so that all have as many boxes on nothing (per 1,000
+looks 90 for people and 50 for debris), so the last row differs from the tables above.
+
+| | GMAC | people 15-30 m | 30-45 m | 45-60 m | 60-80 m | 80-100 m | debris 16 px | 24 px | 40 px |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| YOLOX-Nano | 0.5 | 76% | 83% | 42% | 32% | 5% | 46% | 49% | 86% |
+| YOLOX-Tiny | 3.0 | 71% | 85% | 62% | 39% | 6% | 27% | 26% | 41% |
+| YOLOX-S | 5.3 | 88% | 83% | 70% | 47% | 11% | 27% | 32% | 45% |
+| D-FINE-N | 1.7 | 82% | 71% | 37% | 18% | 4% | 26% | 29% | 50% |
+| D-FINE-S | 6.4 | 88% | 85% | 58% | 51% | 15% | 33% | 33% | 57% |
+| RT-DETRv2-R18 | 13.0 | 88% | 63% | 52% | 39% | 13% | 21% | 33% | 45% |
+| RF-DETR Nano | not measured | 88% | 76% | 60% | 37% | 14% | 42% | 41% | 36% |
+| ours: two YOLOX-Nano | 1.1 | 94% | 78% | 58% | 47% | 29% | 46% | 49% | 86% |
+
+The original YOLOX-Nano is the best of them for debris, so it is used as it is. For people beyond 80 m every one of them finds about half of what
+the fine-tuned network finds, or less, and the ones that come close up to 80 m need five to six times the computing. Autoware's AutoSpeed finds people less
+often than any of these and has no debris. Its SceneSeg was not measured: at 193 MB it is too large to run next to the driving model.
 
 ## Train it on your GPU
 
