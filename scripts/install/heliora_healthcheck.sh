@@ -9,6 +9,7 @@ source "${SCRIPT_DIR}/heliora_common.sh"
 
 BOOT_MODE=0
 AUTO_ROLLBACK=0
+PARKED=0
 WAIT_S=180
 TIMEOUT_S=120
 
@@ -24,6 +25,9 @@ Options:
   --auto-rollback    If the check fails, restore backup or reinstall device
   --wait SEC         Seconds to wait for manager in --boot mode (default: 180)
   --timeout SEC      Seconds to wait until everything is healthy (default: 120)
+  --parked           With the car on and in Park, check each camera, the panda and
+                     the onroad start. Changes nothing and saves the result to
+                     parked_check.txt
   --dry-run          Run checks only; never roll back
   -h, --help         Show this help
 EOF
@@ -37,6 +41,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --auto-rollback)
       AUTO_ROLLBACK=1
+      shift
+      ;;
+    --parked)
+      PARKED=1
       shift
       ;;
     --wait)
@@ -90,7 +98,18 @@ run_python_check() {
   [[ -f "${py}" ]] || heliora_die "heliora_healthcheck.py not found"
 
   export PYTHONPATH="${openpilot}${PYTHONPATH:+:${PYTHONPATH}}"
-  heliora_python "${py}" --timeout "${TIMEOUT_S}" --allow-pgrep-fallback
+  heliora_python "${py}" --timeout "${TIMEOUT_S}" "$@"
+}
+
+parked_check() {
+  local status=0
+  echo "Heliora commit: $(git -C "${HELIORA_OPENPILOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown), AGNOS $(cat /VERSION 2>/dev/null || echo unknown)"
+  run_python_check --parked || status=$?
+  if (( status != 0 )); then
+    echo "crashes in the console:"
+    tmux capture-pane -p -t comma -S -5000 2>/dev/null | grep -aiE 'assertion|segmentation|Error:' | sort | uniq -c | tail -n 20 || true
+  fi
+  return "${status}"
 }
 
 rollback_count() {
@@ -137,8 +156,13 @@ if (( BOOT_MODE == 1 )); then
   sleep 10
 fi
 
+if (( PARKED == 1 )); then
+  parked_check 2>&1 | tee "${HELIORA_DEPLOY_DIR}/parked_check.txt"
+  exit "${PIPESTATUS[0]}"
+fi
+
 set +e
-run_python_check
+run_python_check --allow-pgrep-fallback
 status=$?
 set -e
 

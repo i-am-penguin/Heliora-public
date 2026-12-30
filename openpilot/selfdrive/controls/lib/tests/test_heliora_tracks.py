@@ -1,19 +1,24 @@
 """Detector output from pixel box to published message to braking lead, with boxes drawn by a pinhole camera."""
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
 import pytest
 
 import openpilot.cereal.messaging as messaging
 from openpilot.selfdrive.controls.lib.crossing_users import CrossingUsers
-from openpilot.selfdrive.controls.lib.heliora_detector.detectord import _publish
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
+from openpilot.selfdrive.controls.lib.heliora_detector import detectord
+from openpilot.selfdrive.controls.lib.heliora_detector.detectord import _publish
 from openpilot.selfdrive.controls.lib.heliora_detector.geometry import OVERHANG_M, Position, RoadCamera
 from openpilot.selfdrive.controls.lib.heliora_detector.tracker import ObjectTracker
-from openpilot.selfdrive.controls.lib.heliora_detector.views import FAR, VIEW_W, WIDE
+from openpilot.selfdrive.controls.lib.heliora_detector.views import FAR, NEAR, VIEW_W, WIDE, cut_view
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import Detection
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import leads_from_object_tracks
 
 CAMERA_M, DT = 1.22, 0.1
 COMMA = DEVICE_CAMERAS[("mici", "os04c10")]
-CAMERAS = {FAR: RoadCamera(COMMA.narrow_road, (0.0, 0.0, 0.0), CAMERA_M), WIDE: RoadCamera(COMMA.wide_road, (0.0, 0.0, 0.0), CAMERA_M)}
+CAMERAS = dict.fromkeys((FAR, NEAR), RoadCamera(COMMA.narrow_road, (0.0, 0.0, 0.0), CAMERA_M))
+CAMERAS[WIDE] = RoadCamera(COMMA.wide_road, (0.0, 0.0, 0.0), CAMERA_M)
 
 
 def see(d, y=0.0, cls="vehicle", view=FAR):
@@ -178,3 +183,89 @@ def test_publishing_nothing_reports_why():
   out = pm.msg.helioraObjectTracks
   assert (out.available, out.fallbackReason, len(out.tracks)) == (False, "camera frame unavailable", 0)
   assert leads_from_object_tracks(out) == []
+
+
+class Stop(Exception):
+  pass
+
+
+def run_daemon(monkeypatch, frames, params, available=True, camera="ok"):
+  """The real detectord main loop with a fake camera, model, clock and bus. The car ahead drives 10 m/s slower."""
+  sent, clock = [], [100.0]
+
+  class Rate:
+    def __init__(self, *_, **__):
+      self.n = 0
+
+    def keep_time(self):
+      self.n += 1
+      clock[0] += DT
+      if self.n >= frames:
+        raise Stop
+
+  class Client:
+    timestamp_eof = 99.95e9
+
+    def __init__(self, *_):
+      pass
+
+    def is_connected(self):
+      return True
+
+    def recv(self):
+      if camera == "raises":
+        raise RuntimeError("camerad gone")
+      w, h = COMMA.narrow_road.width, COMMA.narrow_road.height
+      return SimpleNamespace(data=bytes(w * h * 3 // 2), width=w, height=h, stride=w, uv_offset=w * h) if camera == "ok" else None
+
+  class Model:
+    fallback_reason = "weights missing"
+
+    def __init__(self):
+      self.available = available
+
+    def infer(self, _):
+      return [see(40.0 - 10.0 * (clock[0] - 100.0), view=current[0])[0]]
+
+  def cut(buf, view, *args):
+    current[0] = view
+    return cut_view(buf, view, *args)
+
+  current = [FAR]
+  data = {"carState": SimpleNamespace(vEgo=20.0), "extrinsicsCalibration": SimpleNamespace(height=[CAMERA_M], rpyCalib=[0.0, 0.0, 0.0], wideFromDeviceEuler=[]),
+          "deviceState": SimpleNamespace(deviceType="mici"), "narrowRoadCameraState": SimpleNamespace(sensor="os04c10")}
+  sm = MagicMock(seen=dict.fromkeys(data, True))
+  sm.__getitem__.side_effect = data.__getitem__
+  monkeypatch.setattr(detectord, "config_realtime_process", lambda *_: None)
+  monkeypatch.setattr(detectord, "Params", lambda: SimpleNamespace(get_bool=lambda k: k in params))
+  monkeypatch.setattr(detectord.messaging, "PubMaster", lambda _: SimpleNamespace(send=lambda _, m: sent.append(m.helioraObjectTracks)))
+  monkeypatch.setattr(detectord.messaging, "SubMaster", lambda _: sm)
+  monkeypatch.setattr(detectord, "Ratekeeper", Rate)
+  monkeypatch.setattr(detectord, "ObjectNet", Model)
+  monkeypatch.setattr(detectord, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+  monkeypatch.setattr(detectord, "cut_view", cut)
+  streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD="road", VISION_STREAM_WIDE_ROAD="wideRoad")
+  monkeypatch.setattr(detectord, "_try_vision_client", lambda: (Client, streams))
+  with pytest.raises(Stop):
+    detectord.main()
+  return sent
+
+
+@pytest.mark.parametrize("switch", ["HelioraObjectDetector", "HelioraLongitudinalSafety"])
+def test_daemon_tracks_a_lead(monkeypatch, switch):
+  sent = run_daemon(monkeypatch, 12, {switch})
+  assert len(sent) == 12 and all(m.available for m in sent)
+  last = sent[-1]
+  assert sorted(str(t.sourceCamera) for t in last.tracks) == ["road", "road", "wideRoad"]  # far, near and wide
+  assert [t.vLead for t in last.tracks] == pytest.approx([10.0] * 3, abs=0.3)
+  assert min(t.dRel for t in last.tracks) == pytest.approx(29.0, abs=0.3)
+
+
+@pytest.mark.parametrize("kw, reason", [
+  ({"params": set()}, "off"), ({"available": False}, "weights missing"), ({"camera": "none"}, "camera frame unavailable"),
+  ({"camera": "raises"}, "camera frame unavailable"),
+])
+def test_daemon_stays_alive_and_says_why_it_is_blind(monkeypatch, kw, reason):
+  sent = run_daemon(monkeypatch, 5, **({"params": {"HelioraObjectDetector"}} | kw))
+  assert len(sent) == 5
+  assert all(not m.available and reason in m.fallbackReason and len(m.tracks) == 0 for m in sent)
