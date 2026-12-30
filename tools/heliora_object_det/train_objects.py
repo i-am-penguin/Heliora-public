@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Fine-tune YOLOX (Apache-2.0) for the road object detector: far-away people and debris. See README.md.
+"""Fine-tune YOLOX (Apache-2.0) for the road object detector: people far away. See README.md.
 
-The model keeps the 80 COCO classes and gets one more, debris. Every sample is a 640x256 picture at the
-scale the car sees, because detectord cuts its views out of the camera at a fixed number of pixels per degree.
+Every sample is a 640x256 picture at the scale the car sees, because detectord cuts its views out of the camera at a fixed
+number of pixels per degree. Debris is left to the original YOLOX-Nano, which is exported next to the fine-tuned model.
 """
 from __future__ import annotations
 
@@ -19,13 +19,10 @@ import numpy as np
 
 VIEW_W, VIEW_H = 640, 256
 FOCAL_PX = 1141.5  # comma four road camera
-DEBRIS = 80
-CLASSES = 81
 PERSON = 0
-LIKE_DEBRIS = (24, 26, 28)  # backpack, handbag, suitcase
 MIN_BOX_PX = 5.0
 MAX_BOXES = 50
-DRIVES = 0.6  # of the samples. The others are photos, 1 to 10 in one view
+DRIVES = 0.7  # of the samples. The others are photos, 1 to 10 in one view
 GRIDS = ((1, 1), (2, 1), (3, 1), (3, 2), (5, 2))
 
 
@@ -58,91 +55,6 @@ def keep_labelled(view: np.ndarray, boxes: np.ndarray, scale: float, left: float
   return out
 
 
-class Pasted:
-  """Cut-outs of real objects, put on the road at the size they have at some distance."""
-
-  def __init__(self, folder: Path) -> None:
-    self.debris = sorted(folder.glob("*.png"))
-
-  def _cutout(self, rng: np.random.Generator) -> tuple[np.ndarray, float]:
-    """The picture with its mask, and its height in meters."""
-    if rng.random() < 0.2:
-      return self._scrap(rng), rng.uniform(0.1, 0.5)
-    cut = cv2.imread(str(self.debris[rng.integers(len(self.debris))]), cv2.IMREAD_UNCHANGED)
-    if rng.random() < 0.4:  # lying on its side or upside down
-      cut = np.rot90(cut, rng.integers(1, 4)).copy()
-    longest = float(np.exp(rng.uniform(math.log(0.25), math.log(1.3))))
-    return cut, longest * cut.shape[0] / max(cut.shape[:2])
-
-  @staticmethod
-  def _scrap(rng: np.random.Generator) -> np.ndarray:
-    """Something without a name: a shred of tyre, a plank, a rock."""
-    w, h = int(rng.integers(80, 300)), int(rng.integers(25, 130))
-    angle = np.sort(rng.uniform(0, 2 * np.pi, rng.integers(5, 14)))
-    radius = rng.uniform(0.45, 1.0, len(angle))
-    points = np.stack([w / 2 * (1 + radius * np.cos(angle)), h / 2 * (1 + radius * np.sin(angle))], 1).astype(np.int32)
-    mask = np.zeros((h, w), np.uint8)
-    cv2.fillPoly(mask, [points], 255)
-    color = np.array([[25, 25, 28], [60, 90, 130], [110, 115, 120], [200, 200, 205]][rng.integers(4)], np.float32)
-    texture = cv2.resize(rng.normal(0, 1, (max(2, h // 8), max(2, w // 8), 1)).astype(np.float32), (w, h))[..., None]
-    light = np.linspace(rng.uniform(1.0, 1.5), rng.uniform(0.4, 0.9), h)[:, None, None]
-    return np.dstack([np.clip(color * light + 18 * texture, 0, 255).astype(np.uint8), mask])
-
-  def add(self, view: np.ndarray, boxes: np.ndarray, focal: float, horizon: float, camera_height: float, rng: np.random.Generator) -> np.ndarray:
-    for _ in range(8):
-      distance = float(np.exp(rng.uniform(math.log(8), math.log(75))))
-      cut, height_m = self._cutout(rng)
-      h = height_m * focal / distance
-      w = h * cut.shape[1] / cut.shape[0]
-      bottom = horizon + camera_height * focal / distance + rng.normal(0, 1.5)
-      center = VIEW_W / 2 + rng.uniform(-6.5, 6.5) * focal / distance
-      x1, y1, x2, y2 = int(center - w / 2), int(bottom - h), int(center + w / 2), int(bottom)
-      if x1 < 1 or y1 < 1 or x2 >= VIEW_W - 1 or y2 >= VIEW_H - 1 or y2 - y1 < MIN_BOX_PX or x2 - x1 < 4:
-        continue
-      if len(boxes) and np.any((boxes[:, 1] < x2 + 2) & (boxes[:, 3] > x1 - 2) & (boxes[:, 2] < y2 + 2) & (boxes[:, 4] > y1 - 2)):
-        continue
-      size = (x2 - x1, y2 - y1)
-      cut = cv2.resize(cut, size, interpolation=cv2.INTER_AREA)
-      if rng.random() < 0.5:
-        cut = cut[:, ::-1]
-      alpha = cv2.GaussianBlur(cut[..., 3], (3, 3), 0).astype(np.float32)[..., None] / 255 if min(size) > 6 else cut[..., 3:].astype(np.float32) / 255
-      self._shadow(view, x1, y2, size, rng.uniform(0.0, 0.55))
-      road = view[max(0, y2 - 2):y2 + 6, x1:x2].mean()
-      color = cut[..., :3].astype(np.float32) * np.clip(road / 105 * rng.uniform(0.65, 1.35), 0.12, 1.6)
-      region = view[y1:y2, x1:x2]
-      region[:] = np.clip(alpha * color + (1 - alpha) * region, 0, 255)
-      return np.vstack([boxes, [[DEBRIS, x1, y1, x2, y2]]])
-    return boxes
-
-  @staticmethod
-  def _shadow(view: np.ndarray, x1: int, bottom: int, size: tuple[int, int], strength: float) -> None:
-    mask = np.zeros(view.shape[:2], np.float32)
-    cv2.ellipse(mask, (x1 + size[0] // 2, bottom), (max(1, int(0.6 * size[0])), max(1, int(0.12 * size[0]))), 0, 0, 360, 1.0, -1)
-    mask = cv2.GaussianBlur(mask, (5, 5), 0)[..., None]
-    view[:] = (view * (1 - strength * mask)).astype(np.uint8)
-
-  @staticmethod
-  def stain(view: np.ndarray, focal: float, horizon: float, camera_height: float, rng: np.random.Generator) -> None:
-    """Something flat, without a label: patched asphalt, oil, a manhole cover, a shadow, paint."""
-    distance = float(np.exp(rng.uniform(math.log(7), math.log(50))))
-    row = horizon + camera_height * focal / distance
-    w = rng.uniform(0.4, 2.5) * focal / distance
-    h = rng.uniform(0.4, 3.0) * camera_height * focal / distance ** 2
-    if row >= VIEW_H or h < 1:
-      return
-    center = (int(VIEW_W / 2 + rng.uniform(-5, 5) * focal / distance), int(row))
-    mask = np.zeros(view.shape[:2], np.float32)
-    if rng.random() < 0.5:
-      cv2.ellipse(mask, center, (max(1, int(w / 2)), max(1, int(h / 2))), 0, 0, 360, 1.0, -1)
-    else:
-      skew = rng.uniform(-0.5, 0.5) * w
-      corners = [(-w / 2 + skew, -h / 2), (w / 2 + skew, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)]
-      cv2.fillPoly(mask, [np.array([(center[0] + a, center[1] + b) for a, b in corners], np.int32)], 1.0)
-    mask = cv2.GaussianBlur(mask, (3, 3), 0)[..., None]
-    gain = rng.uniform(0.3, 0.85) if rng.random() < 0.75 else rng.uniform(1.1, 1.6)
-    view[:] = np.clip(view * (1 + (gain - 1) * mask), 0, 255).astype(np.uint8)
-
-
 def photometric(image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
   out = image.astype(np.float32)
   if rng.random() < 0.2:  # night: dim, noisy, with a pool of headlight on the road
@@ -162,7 +74,7 @@ def photometric(image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
 
 
 class Samples:
-  """Reads what prepare_data.py wrote: data.json with pictures and boxes, and cutouts/."""
+  """Reads what prepare_data.py wrote: data.json with pictures and boxes."""
 
   def __init__(self, root: Path, length: int, seed: int) -> None:
     data = json.loads((root / "data.json").read_text())
@@ -170,7 +82,6 @@ class Samples:
     self.rows = {kind: [r for r in data if r["kind"] == kind and r["split"] == "train"] for kind in ("drive", "coco")}
     # People and cyclists are what this is for, so show the streets that have them more often.
     people = [1 + min(6, sum(b[0] in (0, 1, 3) for b in r["boxes"])) for r in self.rows["drive"]]
-    self.paste = Pasted(root / "cutouts")
     self.drive_p = np.array(people) / sum(people)
 
   def __len__(self) -> int:
@@ -203,11 +114,6 @@ class Samples:
     top = horizon - above / scale
     view = warp(image, scale, left, top)
     boxes = keep_labelled(view, boxes, scale, left, top)
-    focal = row["focal"] * scale
-    for _ in range(rng.integers(0, 3)):
-      self.paste.stain(view, focal, above, row["height"], rng)
-    for _ in range(rng.integers(1, 5)):
-      boxes = self.paste.add(view, boxes, focal, above, row["height"], rng)
     return view, boxes
 
   def _photos(self, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
@@ -228,45 +134,35 @@ class Samples:
     return view, np.vstack(found)
 
 
-def build(yolox_root: Path, size: str, classes: int = CLASSES):
+def build(yolox_root: Path, size: str, weights: Path):
+  import torch
   sys.path.insert(0, str(yolox_root))
   from yolox.exp import get_exp
-  exp = get_exp(None, f"yolox-{size}")
-  exp.num_classes = classes
-  return exp.get_model()
+  model = get_exp(None, f"yolox-{size}").get_model()
+  state = torch.load(weights, map_location="cpu", weights_only=True)
+  model.load_state_dict(state.get("model", state))
+  return model
 
 
-def load_weights(model, path: Path) -> None:
-  """COCO weights fill the first 80 classes. Debris starts from the COCO classes that look most like it."""
-  import torch
-  state = torch.load(path, map_location="cpu", weights_only=True)
-  state = state.get("model", state)
-  for key in [k for k in state if "cls_preds" in k]:
-    old = state[key]
-    if old.shape[0] == 80:
-      state[key] = torch.cat([old, old[list(LIKE_DEBRIS)].mean(0, keepdim=True)])
-  model.load_state_dict(state)
-
-
-def export(model, out: Path) -> None:
+def export(road, original, out: Path) -> None:
+  """One ONNX file with two outputs: "road" for road users, from the fine-tuned model, and "debris", from the original one."""
   import torch
   from yolox.models.network_blocks import SiLU
   from yolox.utils import replace_module
-  model = replace_module(copy.deepcopy(model).cpu().eval(), torch.nn.SiLU, SiLU)
-  model.head.decode_in_inference = False
 
-  class ChannelsFirst(torch.nn.Module):
-    """tinygrad can't compile a graph that ends in YOLOX's transpose, so undo it. ObjectNet turns the output back."""
-
+  class Both(torch.nn.Module):
     def __init__(self):
       super().__init__()
-      self.model = model
+      self.nets = torch.nn.ModuleList(replace_module(copy.deepcopy(m).cpu().eval(), torch.nn.SiLU, SiLU) for m in (road, original))
+      for net in self.nets:
+        net.head.decode_in_inference = False
 
     def forward(self, images):
-      return self.model(images).permute(0, 2, 1)
+      # tinygrad can't compile a graph that ends in YOLOX's transpose, so undo it. ObjectNet turns the outputs back.
+      return tuple(net(images).permute(0, 2, 1) for net in self.nets)
 
   out.parent.mkdir(parents=True, exist_ok=True)
-  torch.onnx.export(ChannelsFirst().eval(), torch.zeros(1, 3, VIEW_H, VIEW_W), str(out), input_names=["images"], output_names=["output"],
+  torch.onnx.export(Both().eval(), torch.zeros(1, 3, VIEW_H, VIEW_W), str(out), input_names=["images"], output_names=["road", "debris"],
                     opset_version=11, dynamo=False)
 
 
@@ -276,6 +172,7 @@ def main() -> None:
   p = argparse.ArgumentParser(description=__doc__)
   p.add_argument("--data", type=Path, required=True)
   p.add_argument("--weights", type=Path, required=True)
+  p.add_argument("--original", type=Path, required=True, help="yolox_nano.pth as Megvii published it, for debris")
   p.add_argument("--yolox-root", type=Path, required=True)
   p.add_argument("--out", type=Path, required=True, help="ONNX model. The checkpoint goes next to it, saved as training goes on")
   p.add_argument("--size", default="nano", choices=("nano", "tiny", "s"))
@@ -293,10 +190,10 @@ def main() -> None:
     torch.set_num_threads(args.threads)
   torch.manual_seed(args.seed)
   device = "cuda" if torch.cuda.is_available() else "cpu"
-  model = build(args.yolox_root, args.size)
-  load_weights(model, args.weights)
+  model = build(args.yolox_root, args.size, args.weights)
+  original = build(args.yolox_root, "nano", args.original)
   if args.export_only:
-    export(model, args.out)
+    export(model, original, args.out)
     return
   model.to(device).train()
   ema = copy.deepcopy(model).eval()
@@ -324,7 +221,7 @@ def main() -> None:
       total = 0.0
     if step % 200 == 0 or step == steps:
       torch.save({"model": ema.state_dict(), "size": args.size, "step": step}, args.out.with_suffix(".pth"))
-  export(ema, args.out)
+  export(ema, original, args.out)
 
 
 if __name__ == "__main__":

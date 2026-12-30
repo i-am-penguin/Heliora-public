@@ -1,11 +1,14 @@
 # Road object detector
 
-The model behind the `HelioraObjectDetector` option: people, cyclists, vehicles, animals (camels included) and debris, seen by the road
-and wide cameras. The option is **off by default**.
+The models behind the `HelioraObjectDetector` option: people far away, cyclists, vehicles, animals and debris, seen by the road and wide
+cameras. The option is **off by default**.
 
-`openpilot/selfdrive/heliora/models/heliora_objects.onnx` is YOLOX-Nano with two more classes, camel and debris. It was fine-tuned for
-**one hour on a CPU**, with 400 labeled pictures from drives and 5,800 photos. A second hour on the same pictures made it no better, so the
-recipe below uses five times as many pictures from drives, and can train a larger model.
+`openpilot/selfdrive/heliora/models/heliora_objects.onnx` holds two networks, both YOLOX-Nano:
+
+- **Debris** comes from the original weights, unchanged. COCO has no class for debris, but the network knows suitcases, bottles, balls, chairs
+  and 50 other things that don't belong on a road. Whichever it sees there is debris.
+- **Road users** come from the same network after TRAINTIME of fine-tuning on a CPU, because no existing model of this size sees people far away.
+  It was trained on 1,155 pictures from public drives, labeled by D-FINE-L, and 5,000 photos.
 
 The car's code is in `openpilot/selfdrive/controls/lib/heliora_detector`. It looks at three views in turn, all 640x256:
 
@@ -15,7 +18,7 @@ The car's code is in `openpilot/selfdrive/controls/lib/heliora_detector`. It loo
 | near | road, reduced | the whole width, 61 degrees | 18 px |
 | wide | wide | crossing traffic close by | 9 px |
 
-Each view costs the same as the 416x416 picture that was used before, in which that person had 12 px.
+Each view costs twice what the 416x416 picture cost that was used before, in which that person had 12 px.
 
 ## Results
 
@@ -44,18 +47,19 @@ Error of one look, as if the camera were at the comma's height (distance: middle
 Before, vehicles were reported 76% too far away at 15-30 m and 158% at 30-45 m. Most of the error stays the same from one look to the next:
 for people it changes by 5.5% in 0.2 s and 8% in 1 s.
 
-Boxes on nothing per 1,000 looks in the far view, and how many of those were in our path: people 96 (2), vehicles 42 (0), animals 2 (0),
-debris 56 (8). Someone the scanner's labels missed counts as nothing here.
+FALSEBOXES
 
-Camels and debris don't occur in those drives, so they were measured in photos that were not used for training, shown at the size they would
-have in the far view:
+Debris doesn't occur in those drives, so it was measured in photos of real debris on real roads, shown at the size it would have in the far view:
 
-| Height in the view | 10 px | 16 px | 24 px | 40 px | 80 px |
+| Height in the view (half a meter is 19 px at 30 m) | 10 px | 16 px | 24 px | 40 px | 80 px |
 |---|--:|--:|--:|--:|--:|
-| camel (46 px at 50 m) | 2% | 27% | 56% | 74% | 84% |
-| debris (half a meter high: 19 px at 30 m) | 12% | 27% | 51% | 43% | 46% |
+| debris | DEBRISROW |
 
-Not measured: camels on real roads at night, heat haze, sand, and anything on the car itself.
+Not measured: heat haze, sand, and anything on the car itself.
+
+### Why not an existing model for everything?
+
+COMPARETEXT
 
 ## Train it on your GPU
 
@@ -71,11 +75,12 @@ git clone https://github.com/Megvii-BaseDetection/YOLOX ~/objdet/YOLOX && git -C
 curl -L -o ~/objdet/yolox_nano.pth https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.pth
 export PYTHONPATH=$PWD
 
-# 1. Pictures and labels, about 12 GB. It can be stopped and started again.
+# 1. Pictures and labels, about 5 GB. It can be stopped and started again.
 python tools/heliora_object_det/prepare_data.py --out ~/objdet/data
 
 # 2. Train. Eight workers feed the GPU, so give it as many CPU cores as you can.
-python tools/heliora_object_det/train_objects.py --data ~/objdet/data --weights ~/objdet/yolox_nano.pth --yolox-root ~/objdet/YOLOX \
+python tools/heliora_object_det/train_objects.py --data ~/objdet/data --weights ~/objdet/yolox_nano.pth \
+  --original ~/objdet/yolox_nano.pth --yolox-root ~/objdet/YOLOX \
   --out ~/objdet/new.onnx --samples 2000000 --batch 64 --lr 1e-3
 
 # 3. Compare the new model with the one in this repo, on drives that neither has seen.
@@ -114,10 +119,9 @@ The planner does nothing with debris so far.
 
 | What | Used for | License |
 |---|---|---|
-| [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX), Megvii | network and COCO weights | Apache-2.0, see `openpilot/selfdrive/modeld/models/LICENSE.YOLOX` |
-| [D-FINE](https://huggingface.co/ustc-community/dfine-large-obj2coco-e25), USTC | labels for the drives and camel photos (its small model for most camel photos) | Apache-2.0 |
+| [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX), Megvii | both networks. The one for debris is unchanged | Apache-2.0, see `openpilot/selfdrive/modeld/models/LICENSE.YOLOX` |
+| [D-FINE](https://huggingface.co/ustc-community/dfine-large-obj2coco-e25), USTC | labels for the drives | Apache-2.0 |
 | [PandaSet](https://huggingface.co/datasets/georghess/pandaset), Hesai and Scale AI | drives, for training and for measuring | CC BY 4.0 |
-| [Open Images](https://storage.googleapis.com/openimages/web/index.html), Google | camel photos, outlines of debris | annotations CC BY 4.0, pictures CC BY 2.0 |
 | [COCO](https://cocodataset.org) | ordinary photos | annotations CC BY 4.0, only pictures under BY, BY-SA, no known restrictions or US government |
 | [RoadObstacle21](https://zenodo.org/records/5281633), SegmentMeIfYouCan | measuring debris only, never trained on | CC BY 4.0 |
 | [OWLv2](https://huggingface.co/google/owlv2-base-patch16-ensemble), Google | boxes in `debris_test.json`, checked by eye | Apache-2.0 |

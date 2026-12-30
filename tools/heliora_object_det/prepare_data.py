@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Download and label the training data of the road object detector. Sources and licenses are in README.md.
 
-Needs about 12 GB and an hour on a PC, most of it for labeling the drives with D-FINE. Every step skips what is already there.
+Needs about 5 GB and an hour on a PC, most of it for labeling the drives with D-FINE. Every step skips what is already there.
 """
 from __future__ import annotations
 
 import argparse
 import collections
-import csv
 import json
 import random
 import struct
@@ -23,16 +22,10 @@ import requests
 from tools.heliora_object_det.pandaset import Scene, scenes
 
 PANDASET = "https://huggingface.co/datasets/georghess/pandaset/resolve/main/pandaset.zip"
-OPEN_IMAGES = "https://storage.googleapis.com/openimages"
-OPEN_IMAGES_PICTURES = "https://open-images-dataset.s3.amazonaws.com"
 COCO = "http://images.cocodataset.org"
 OBSTACLES = "https://zenodo.org/api/records/5281633/files/dataset_ObstacleTrack.zip/content"
 TEACHER = "ustc-community/dfine-large-obj2coco-e25"  # Apache-2.0
 COCO_LICENCES = {4, 5, 7, 8}  # BY, BY-SA, no known restrictions, US government
-CUTOUTS = {"Box": 450, "Wheel": 350, "Plastic bag": 450, "Barrel": 350, "Suitcase": 300, "Waste container": 300, "Backpack": 250}
-CUTOUTS |= dict.fromkeys(("Luggage and bags", "Toy", "Football", "Boot", "Pillow", "Couch", "Chest of drawers", "Flowerpot", "Toilet", "Surfboard",
-                          "Skateboard", "Teddy bear", "Bottle", "Bowl", "Jug", "Canoe", "Towel", "Studio couch", "Washing machine", "Filing cabinet",
-                          "Handbag", "Ball (Object)", "Punching bag", "Hat", "Kettle", "Briefcase", "Glove", "Pumpkin", "Trousers"), 110)
 
 
 def fetch(url: str, path: Path) -> Path:
@@ -71,48 +64,6 @@ def drives(root: Path) -> None:
       path.write_bytes(zlib.decompress(raw, -15) if i.compress_type == zipfile.ZIP_DEFLATED else raw)
   with ThreadPoolExecutor(8) as pool:
     list(pool.map(get, groups.values()))
-
-
-def cutouts(root: Path) -> None:
-  """Objects cut out along their outline, to be put on roads."""
-  from remotezip import RemoteZip
-  names = dict(csv.reader(fetch(f"{OPEN_IMAGES}/v7/oidv7-class-descriptions-boxable.csv", root / "tables" / "names.csv").open()))
-  table = fetch(f"{OPEN_IMAGES}/v5/train-annotations-object-segmentation.csv", root / "tables" / "masks.csv")
-  rows = collections.defaultdict(list)
-  for r in csv.DictReader(table.open()):
-    x1, x2, y1, y2 = (float(r[k]) for k in ("BoxXMin", "BoxXMax", "BoxYMin", "BoxYMax"))
-    name = names.get(r["LabelName"], "")
-    whole = float(r["PredictedIoU"]) > 0.85 and (x2 - x1) * (y2 - y1) > 0.03 and min(x1, y1) > 0.01 and max(x2, y2) < 0.99
-    if name in CUTOUTS and whole:
-      rows[name].append((r["MaskPath"], r["ImageID"]))
-  archives = collections.defaultdict(list)
-  for name, members in rows.items():
-    for mask, picture in random.Random(0).sample(sorted(members), min(CUTOUTS[name], len(members))):
-      archives[mask[0]].append((name, mask, picture))
-  (root / "cutouts").mkdir(exist_ok=True)
-
-  def get(key: str) -> None:
-    with RemoteZip(f"{OPEN_IMAGES}/v5/train-masks/train-masks-{key}.zip") as z:
-      for name, mask_path, picture in archives[key]:
-        out = root / "cutouts" / f"{name.split()[0]}_{mask_path}"
-        if out.exists():
-          continue
-        jpg = requests.get(f"{OPEN_IMAGES_PICTURES}/train/{picture}.jpg", timeout=60).content
-        image = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
-        mask = cv2.imdecode(np.frombuffer(z.read(mask_path), np.uint8), cv2.IMREAD_GRAYSCALE)
-        if image is None or mask is None:
-          continue
-        mask = cv2.resize(mask, image.shape[1::-1])
-        ys, xs = np.nonzero(mask > 127)
-        if len(ys) < 400:
-          continue
-        part = np.s_[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-        cut = np.dstack([image[part], mask[part]])
-        if (k := 400 / max(cut.shape[:2])) < 1:
-          cut = cv2.resize(cut, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
-        cv2.imwrite(str(out), cut)
-  with ThreadPoolExecutor(16) as pool:
-    list(pool.map(get, archives))
 
 
 def coco(root: Path) -> None:
@@ -257,7 +208,7 @@ def main() -> None:
   p.add_argument("--no-teacher", action="store_true", help="only use the pictures that the teacher has labeled already")
   args = p.parse_args()
   args.out.mkdir(parents=True, exist_ok=True)
-  for step in (drives, cutouts, coco, debris_test, label):
+  for step in (drives, coco, debris_test, label):
     print(step.__name__, flush=True)
     step(args.out, args.frames, not args.no_teacher) if step is label else step(args.out)
 

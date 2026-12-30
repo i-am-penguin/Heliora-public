@@ -19,8 +19,6 @@ COCO_MOTORCYCLE = 3
 COCO_BUS = 5
 COCO_TRUCK = 7
 COCO_ANIMALS = range(16, 24)  # dog to giraffe
-# Added to the 80 COCO classes by tools/heliora_object_det
-DEBRIS = 80
 KEEP_CLASSES = {
   COCO_PERSON: "pedestrian",
   COCO_BICYCLE: "cyclist",
@@ -28,8 +26,10 @@ KEEP_CLASSES = {
   COCO_MOTORCYCLE: "cyclist",
   COCO_BUS: "vehicle",
   COCO_TRUCK: "vehicle",
-  DEBRIS: "debris",
 } | dict.fromkeys(COCO_ANIMALS, "animal")
+# Anything else that COCO knows is debris when it lies on a road, except what flies, floats, runs on rails or stands at the roadside
+# (plane, train, boat, lights, hydrant, signs, meters, bench, bird, cat, kite).
+DEBRIS_CLASSES = dict.fromkeys(set(range(80)) - set(KEEP_CLASSES) - {4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 33}, "debris")
 DEFAULT_MODEL = Path(__file__).resolve().parents[3] / "heliora" / "models" / "heliora_objects.onnx"
 COMPILED_MODEL = Path(__file__).resolve().parents[3] / "modeld" / "models" / "heliora_objects_tinygrad.safetensors"
 
@@ -138,7 +138,7 @@ class YoloxNano:
     return self.decode(out, scale, pad_x, pad_y, image_bgr.shape[1], image_bgr.shape[0])
 
   def decode(self, raw: np.ndarray, scale: float, pad_x: int, pad_y: int,
-             image_w: int, image_h: int) -> list[Detection]:
+             image_w: int, image_h: int, keep: dict[int, str] = KEEP_CLASSES) -> list[Detection]:
     pred = np.asarray(raw)
     if pred.ndim == 3:
       pred = pred[0]
@@ -163,7 +163,7 @@ class YoloxNano:
     # YOLOX ONNX export: [cx, cy, w, h, obj, cls...]
     pred = pred[pred[:, 4] >= self.score_thr]
     boxes_cxcywh, cls_scores = pred[:, :4], pred[:, 5:]
-    groups = {n: [c for c, m in KEEP_CLASSES.items() if m == n and c < cls_scores.shape[1]] for n in dict.fromkeys(KEEP_CLASSES.values())}
+    groups = {n: [c for c, m in keep.items() if m == n and c < cls_scores.shape[1]] for n in dict.fromkeys(keep.values())}
     groups = {n: ids for n, ids in groups.items() if ids}
     # An animal that is half a horse and half a cow is an animal for sure, so the classes of one kind count together.
     kinds = np.stack([1.0 - np.prod(1.0 - cls_scores[:, ids], axis=1) for ids in groups.values()], axis=1)
@@ -172,7 +172,7 @@ class YoloxNano:
     scores = pred[:, 4] * sure
     names = np.array(list(groups))[best]
     cls_ids = np.array([ids[int(np.argmax(c[ids]))] for c, ids in zip(cls_scores, (groups[n] for n in names), strict=True)], dtype=int)
-    others = [c for c in range(cls_scores.shape[1]) if c not in KEEP_CLASSES]
+    others = [c for c in range(cls_scores.shape[1]) if c not in keep]
     keep_mask = scores >= self.score_thr
     if others:
       keep_mask &= sure >= cls_scores[:, others].max(axis=1)
@@ -208,23 +208,31 @@ class YoloxNano:
 # The planner acts on tracks from PLANNER_PROB on. The scores of the model are not equally honest for every class: at these ones it was
 # about as rarely wrong in recorded drives, so they are published as PLANNER_PROB. See tools/heliora_object_det/README.md.
 PLANNER_PROB = 0.55
-SURE_SCORE = {"pedestrian": 0.40, "cyclist": 0.30, "vehicle": 0.55, "animal": 0.25, "debris": 0.55}
+SURE_SCORE = {"pedestrian": 0.40, "cyclist": 0.30, "vehicle": 0.55, "animal": 0.25, "debris": 0.15}
+
+
+def _inside(a: tuple, b: tuple) -> float:
+  """The share of box a that is in box b."""
+  w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+  return max(w, 0.0) * max(h, 0.0) / max((a[2] - a[0]) * (a[3] - a[1]), 1e-6)
 
 
 class ObjectNet(YoloxNano):
   """Takes the views from views.py as they are."""
   input_h, input_w = VIEW_H, VIEW_W
 
-  def __init__(self, model_path: str | Path | None = None, score_thr: float = 0.2):
+  def __init__(self, model_path: str | Path | None = None, score_thr: float = 0.1):
     super().__init__(model_path, score_thr)
 
   def infer(self, image_bgr: np.ndarray) -> list[Detection]:
     if not self.available:
       return []
     blob = image_bgr.astype(np.float32).transpose(2, 0, 1)[None]
-    out = self.session.run(None, {self.input_name: blob})[0]
-    # Exported as 1 x channels x boxes, see export() in tools/heliora_object_det/train_objects.py
-    found = self.decode(out.transpose(0, 2, 1), 1.0, 0, 0, self.input_w, self.input_h)
+    # Two models in one file, each 1 x channels x boxes: see export() in tools/heliora_object_det/train_objects.py
+    road, debris = (out.transpose(0, 2, 1) for out in self.session.run(None, {self.input_name: blob}))
+    found = self.decode(road, 1.0, 0, 0, self.input_w, self.input_h)
+    # A bag that somebody carries is no debris
+    found += [d for d in self.decode(debris, 1.0, 0, 0, self.input_w, self.input_h, DEBRIS_CLASSES) if not any(_inside(d.box, f.box) > 0.5 for f in found)]
     for det in found:
       det.prob = float(np.interp(det.prob, (0.0, SURE_SCORE[det.cls], 1.0), (0.0, PLANNER_PROB, 1.0)))
     return found

@@ -127,11 +127,11 @@ class TestHelioraDetector(unittest.TestCase):
     self.assertEqual([(d.cls, d.coco_class) for d in found], [("vehicle", 2)])
 
   def test_classes_of_one_kind_count_together(self):
-    raw = np.zeros((3, 86), dtype=np.float32)
+    raw = np.zeros((3, 85), dtype=np.float32)
     raw[:, :5] = [[100, 200, 40, 40, 1.0], [250, 200, 40, 40, 1.0], [350, 200, 40, 40, 1.0]]
     raw[0, [5 + 17, 5 + 18, 5 + 19]] = 0.3  # a horse, a sheep or a cow
     raw[1, [5 + 17, 5 + 13]] = 0.4, 0.8  # rather a bench
-    raw[2, 5 + 80] = 0.3
+    raw[2, 5 + 39] = 0.3  # hardly a bottle
     found = YoloxNano("/no/model", 0.55).decode(raw, 1.0, 0, 0, 416, 416)
     self.assertEqual([d.cls for d in found], ["animal"])
     self.assertAlmostEqual(found[0].prob, 1 - 0.7 ** 3, places=5)
@@ -142,16 +142,26 @@ class TestHelioraDetector(unittest.TestCase):
     self.assertEqual(canvas.shape, (416, 416, 3))
     self.assertEqual(YoloxNano("/no/model").infer(img), [])
 
-  def test_the_model_in_this_repo_fits(self):
-    """Raw output is 81 classes for each cell of a 640x256 picture. onnxruntime is not everywhere, so only look at the file."""
+  def test_road_users_and_debris_come_from_two_models(self):
+    """Each says 80 classes for every cell of a 640x256 picture."""
     self.assertTrue(DEFAULT_MODEL.exists())
-    net = ObjectNet("/no/model")
     cells = sum((VIEW_H // s) * (VIEW_W // s) for s in (8, 16, 32))
-    raw = np.zeros((cells, 86), np.float32)
-    raw[640 // 8 * 5 + 40, 4] = 1.0  # row 5, column 40 of the finest grid
-    raw[640 // 8 * 5 + 40, 5 + 81] = 0.9
-    found, = net.decode(raw, 1.0, 0, 0, VIEW_W, VIEW_H)
-    self.assertEqual((found.cls, found.box), ("debris", (316.0, 36.0, 324.0, 44.0)))
+    road, debris = np.zeros((2, 1, 85, cells), np.float32)
+
+    def put(raw, row, col, coco_class, score):  # in the finest grid
+      raw[0, 2:4, 640 // 8 * row + col] = 1.0  # 22 px
+      raw[0, [4, 5 + coco_class], 640 // 8 * row + col] = 1.0, score
+    put(road, 5, 40, 0, 0.9)  # a person
+    put(debris, 5, 40, 26, 0.9)  # with a handbag
+    put(debris, 20, 10, 24, 0.4)  # a backpack on the road
+    put(debris, 20, 50, 2, 0.9)  # a car, which only the other model may report
+    put(debris, 5, 70, 9, 0.9)  # a traffic light
+
+    net = ObjectNet("/no/model")
+    net.session, net.available = SimpleNamespace(run=lambda _names, _inputs: [road, debris]), True
+    found = net.infer(np.zeros((VIEW_H, VIEW_W, 3), np.uint8))
+    self.assertEqual([(d.cls, d.coco_class) for d in found], [("pedestrian", 0), ("debris", 24)])
+    self.assertGreater(found[1].prob, 0.55)
 
 
 if __name__ == "__main__":
