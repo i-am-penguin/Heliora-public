@@ -41,9 +41,9 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Unprotected left/right | not working | Yielding to crossing traffic waited for a Tesla warning that never comes. The driver must judge the gap. |
 | U-turns | speed control | The route slows to 12 km/h and requests a left turn. Tight ones depend on the driving model. |
 | Roundabouts, left priority | speed control | From the map: slows on approach, yields to a car in the left blind spot. |
-| Pedestrians, cyclists, animals | model | The dedicated detector (`HelioraObjectDetector`, off by default) needs onnxruntime. |
+| Pedestrians, cyclists, animals | speed control | The driving model brakes by itself. `HelioraObjectDetector` (off by default) adds earlier braking, see `tools/heliora_object_det/README.md`. |
 | Emergency vehicles | not working | It needs Tesla's side collision warning, which always reads 0. No siren detection. |
-| Cones, construction, debris, potholes | not working | Nothing detects them. Only map incidents can slow the car. |
+| Cones, construction, debris, potholes | not working | The object detector sees debris but does not brake for it. Nothing detects cones or potholes. Map incidents can slow the car. |
 | Double-parked cars, narrow roads with oncoming traffic | not working | Nothing detects them. The driving model steers around some of them. |
 | Merge / zipper | not working | Nothing measures the gap. |
 | School zones | speed control | From the map. School buses are not detected. |

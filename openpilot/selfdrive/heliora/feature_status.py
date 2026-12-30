@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from importlib.util import find_spec
+from pathlib import Path
 
 from opendbc.can.parser import CANParser
 
 AUTOPILOT_BUS = 2
+COMPILED_DETECTOR = Path(__file__).resolve().parents[1] / "modeld" / "models" / "heliora_objects_tinygrad.safetensors"
 MESSAGES = {"DAS_road": 0x25D, "DAS_status2": 0x389, "DAS_status": 0x39B, "DAS_bodyControls": 0x3E9}
 UI_MAP_ADDR = 0x238  # on any bus
 
@@ -20,7 +22,7 @@ FORWARD_COLLISION_UNAVAILABLE = 3
 
 
 def missing_features(speed_control: bool, frames: Iterable[tuple[int, bytes, int]], enabled: Callable[[str], bool],
-                     onnxruntime: bool | None = None) -> list[str]:
+                     onnxruntime: bool | None = None, detector_compiled: bool = COMPILED_DETECTOR.is_file()) -> list[str]:
   """
   One line for each feature that can't act. frames: a few seconds of (address, data, bus) from the car.
   enabled: whether an option is on, since a feature that is off needs no explanation.
@@ -50,7 +52,9 @@ def missing_features(speed_control: bool, frames: Iterable[tuple[int, bytes, int
     lines.append("The route on Tesla's screen: the car doesn't send it to the comma. Set the destination in comma connect instead.")
   if not (find_spec("onnxruntime") is not None if onnxruntime is None else onnxruntime):
     lines += [f"{name}: the comma has no onnxruntime, which it needs."
-              for option, name in (("HelioraObjectDetector", "Road object detector"), ("HelioraVisionLights", "Camera traffic light comparison"),
+              for option, name in (("HelioraVisionLights", "Camera traffic light comparison"),
                                    ("HelioraUAESignDetector", "Camera road sign detector"),
                                    ("HelioraMultiCam", "Side camera object detector")) if enabled(option)]
+    if enabled("HelioraObjectDetector") and not detector_compiled:
+      lines.append("Road object detector: its model is not compiled for the comma.")
   return lines
