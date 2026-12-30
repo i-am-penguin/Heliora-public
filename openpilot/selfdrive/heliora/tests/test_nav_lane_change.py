@@ -6,7 +6,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import openpilot.cereal.messaging as messaging
-from openpilot.selfdrive.heliora.fsd_parity import FSDInputs, FSDPlanner
+from openpilot.selfdrive.heliora.fsd_parity import COMFORT_JERK, PLANNER_DT_S, FSDInputs, FSDPlanner
 from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime
 from openpilot.selfdrive.heliora.nav_lane_change import (
   APPROACH_DECEL_MAX, COMMIT_MIN_M, Kind, Lane, NavLaneChangePlanner, NavLaneInputs, Phase, Steady, adjacent_lane_ok, classify, commit_distance_m,
@@ -856,9 +856,15 @@ class TestOverlay(unittest.TestCase):
     self.assertEqual(out.proposed_lane_change, "right")
 
   def test_braking_for_a_turn_reaches_the_target(self):
-    out = FSDPlanner().update(exit_inputs(nav_maneuver_type="turn", nav_maneuver_m=100.0, v_ego=18.0, lane_to_right=False, posted_limit_kph=80.0))
-    self.assertIn("nav_approach", out.reasons)
-    self.assertTrue(-APPROACH_DECEL_MAX <= out.a_target < -1.0, out.a_target)
+    p = FSDPlanner()
+    requests = [0.0]
+    for _ in range(20):
+      out = p.update(exit_inputs(nav_maneuver_type="turn", nav_maneuver_m=100.0, v_ego=18.0, lane_to_right=False, posted_limit_kph=80.0))
+      self.assertIn("nav_approach", out.reasons)
+      requests.append(out.a_target)
+    self.assertTrue(-APPROACH_DECEL_MAX <= requests[-1] < -1.0, requests[-1])
+    steps = [a - b for a, b in itertools.pairwise(requests)]
+    self.assertLessEqual(max(steps), COMFORT_JERK * PLANNER_DT_S + 1e-6, "route braking must build up smoothly")
 
   def test_reminders_run_without_a_clock(self):
     """t_s is nan when the log time is missing. The planner then counts 20 Hz frames."""

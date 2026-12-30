@@ -866,7 +866,7 @@ class FSDPlanner:
     if math.isfinite(out.a_target):
       trafficish = any(r in out.reasons for r in (
         "traffic_light_stop", "stop_sign", "junction_slow", "model_should_stop",
-        "unprotected_yield", "traffic_creep", "yield", "roundabout",
+        "unprotected_yield", "traffic_creep", "yield", "roundabout", "nav_approach",
       ))
       emergency = bool(inp.das_fcw or inp.pedestrian_in_path or "vru_stop" in out.reasons)
       if trafficish or emergency or (reason in ("speed_cap", "auto_max_speed") and not hazard):
