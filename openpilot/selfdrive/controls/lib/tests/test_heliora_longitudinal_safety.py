@@ -231,7 +231,7 @@ class TestOnTheCar(unittest.TestCase):
     self.assertEqual(self.run_overlay(20.0, tracks=[track("debris", 25.0, 0.0)]), [0.0] * 20)
 
   def test_the_same_car_seen_by_the_detector_is_not_a_second_lead(self):
-    self.assertEqual(self.run_overlay(20.0, one=lead(45.0, 18.0), tracks=[track("vehicle", 34.0, 0.0, 0.0)])[-1], 0.0)
+    self.assertEqual(self.run_overlay(20.0, one=lead(45.0, 18.0), tracks=[track("vehicle", 34.0, 0.0, 17.5)])[-1], 0.0)
 
   def test_brakes_at_once_when_the_lead_brakes_hard(self):
     def measured(a, d=50.0):
@@ -240,3 +240,7 @@ class TestOnTheCar(unittest.TestCase):
     for name, leads in (("steady lead", measured(0.0)), ("noise", measured(-0.8)), ("far away", measured(-3.5, d=150.0))):
       with self.subTest(name):
         self.assertEqual(self.run_overlay(30.0, one=lead(leads[0].dRel, 27.0), measured_leads=leads, frames=1)[0], 0.0)
+
+  def test_a_stopped_car_that_seems_to_move_slowly(self):
+    self.assertLess(self.run_overlay(6.0, one=lead(9.0, 3.0), tracks=[track("vehicle", 10.5, 0.0, 0.8)])[-1], -1.5)
+    self.assertEqual(self.run_overlay(6.0, one=lead(9.0, 3.0), tracks=[track("vehicle", 10.5, 0.0, 2.8)])[-1], self.run_overlay(6.0, one=lead(9.0, 3.0))[-1])
