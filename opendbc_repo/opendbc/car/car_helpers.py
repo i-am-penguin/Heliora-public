@@ -16,6 +16,9 @@ FRAME_FINGERPRINT = 100  # 1s
 # Address: length of the messages on bus 0 that the Tesla safety mode needs anyway, sent at 10 to 100 Hz
 TESLA_PARTY_MESSAGES = {0x118: 8, 0x145: 8, 0x155: 8, 0x257: 8, 0x286: 8, 0x311: 7, 0x370: 8}
 TESLA_LISTEN_TIME = 2.  # s
+# With this many of them it is a Tesla that is still waking up, or one with a newer version that lacks a message
+TESLA_LIKELY = 4
+TESLA_WAKE_UP_TIME = 10.  # s
 TESLA_FW_TRIES = 10
 
 
@@ -85,14 +88,17 @@ def can_fingerprint(can_recv: CanRecvCallable) -> tuple[str | None, dict[int, di
   return car_fingerprint, finger
 
 
-def is_tesla(can_recv: CanRecvCallable, timeout: float = TESLA_LISTEN_TIME) -> bool:
-  """Only listens. True once all the messages of a Tesla were seen on bus 0."""
+def is_tesla(can_recv: CanRecvCallable, timeout: float = TESLA_LISTEN_TIME, wake_up_timeout: float = TESLA_WAKE_UP_TIME) -> bool:
+  """Only listens to bus 0. True once all the messages of a Tesla were seen, or if most of them were after a longer wait."""
   missing = set(TESLA_PARTY_MESSAGES.items())
-  end = time.monotonic() + timeout
-  while missing and time.monotonic() < end:
+  start = time.monotonic()
+  while missing:
+    likely = len(TESLA_PARTY_MESSAGES) - len(missing) >= TESLA_LIKELY
+    if time.monotonic() - start > (wake_up_timeout if likely else timeout):
+      return likely
     for packet in can_recv(wait_for_one=True):
       missing -= {(msg.address, len(msg.dat)) for msg in packet if msg.src == 0}
-  return not missing
+  return True
 
 
 def get_tesla_fw_versions(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multiplexing: ObdCallback) -> list[CarParams.CarFw]:
