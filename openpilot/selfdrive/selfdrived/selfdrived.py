@@ -17,6 +17,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 
 from openpilot.selfdrive.car.car_events import CarEvents
+from openpilot.selfdrive.heliora.driving_confidence import DrivingConfidence, RoadView
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
@@ -140,6 +141,7 @@ class SelfdriveD:
     self.dm_lockout_set = False
     self.dm_uncertain_alerted = False
     self.state_machine = StateMachine()
+    self.driving_confidence = DrivingConfidence(DT_CTRL)
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
     # Determine startup event
@@ -461,6 +463,18 @@ class SelfdriveD:
       # TODO: lac.saturated includes speed and other checks, should be pulled out
       if undershooting and turning and lac.saturated:
         self.events.add(EventName.steerSaturated)
+
+    # Warn early when the car is losing track of the road. A driver who is already steering knows
+    if self.sm.seen['modelV2'] and not self.CP.notCar and not big_model_settling:
+      model_age = (self.sm.frame - self.sm.recv_frame['modelV2']) * DT_CTRL
+      self.driving_confidence.update(self.sm['modelV2'], self.sm.updated['modelV2'], model_age, CS.vEgo, self.active)
+      if not recent_steer_pressed:
+        if self.driving_confidence.road == RoadView.take_over:
+          self.events.add(EventName.roadUnclearTakeOver)
+        elif self.driving_confidence.camera_unstable:
+          self.events.add(EventName.cameraUnstable)
+        elif self.driving_confidence.road == RoadView.unsure:
+          self.events.add(EventName.roadUnclear)
 
     # Check for FCW
     stock_long_is_braking = self.enabled and not self.CP.openpilotLongitudinalControl and CS.aEgo < -1.25
