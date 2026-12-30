@@ -18,6 +18,7 @@ COCO_CAR = 2
 COCO_MOTORCYCLE = 3
 COCO_BUS = 5
 COCO_TRUCK = 7
+COCO_STOP_SIGN = 11
 COCO_ANIMALS = range(16, 24)  # dog to giraffe
 KEEP_CLASSES = {
   COCO_PERSON: "pedestrian",
@@ -229,8 +230,12 @@ class ObjectNet(YoloxNano):
     super().__init__(model_path, score_thr)
 
   def infer(self, image_bgr: np.ndarray) -> list[Detection]:
+    return self.look(image_bgr)[0]
+
+  def look(self, image_bgr: np.ndarray) -> tuple[list[Detection], list[Detection]]:
+    """Road users, animals and debris, and apart from them the stop signs."""
     if not self.available:
-      return []
+      return [], []
     blob = image_bgr.astype(np.float32).transpose(2, 0, 1)[None]
     # Two models in one file, each 1 x channels x boxes: see export() in tools/heliora_object_det/train_objects.py
     road, debris = (out.transpose(0, 2, 1) for out in self.session.run(None, {self.input_name: blob}))
@@ -240,7 +245,8 @@ class ObjectNet(YoloxNano):
     found += [d for d in seen if not any(_inside(d.box, f.box) > 0.5 for f in found)]
     for det in found:
       det.prob = float(np.interp(det.prob, (0.0, SURE_SCORE[det.cls], 1.0), (0.0, PLANNER_PROB, 1.0)))
-    return found
+    signs = self.decode_classes(debris, 1.0, 0, 0, self.input_w, self.input_h, {COCO_STOP_SIGN: "stop_sign"})
+    return found, signs
 
 
 def detector_status(model: YoloxNano | None = None) -> dict[str, Any]:

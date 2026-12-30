@@ -38,6 +38,10 @@ DESCRIPTIONS = {
     "cyclists, vehicles, animals and debris. The car then also brakes for people and animals in its path or about to step into it, but not for debris. " +
     "Falls back to stock lead vehicles if the detector is unavailable."
   ),
+  "HelioraStopSigns": tr_noop(
+    "Stop at stop signs that the road camera sees. The car stays stopped until you tap the accelerator. " +
+    "Works only when openpilot controls the speed. The accelerator always overrides."
+  ),
   "HelioraFSD": tr_noop(
     "Master switch for Heliora FSD-parity overlays (traffic lights, navigate-on-route, auto lane change). " +
     "Each behavior also has its own param. Tesla panda accel limits are unchanged. Driver supervision is required."
@@ -89,6 +93,12 @@ class TogglesLayout(Widget):
       "HelioraObjectDetector": (
         lambda: tr("Road Object Detector"),
         DESCRIPTIONS["HelioraObjectDetector"],
+        "warning.png",
+        False,
+      ),
+      "HelioraStopSigns": (
+        lambda: tr("Stop at Stop Signs"),
+        DESCRIPTIONS["HelioraStopSigns"],
         "warning.png",
         False,
       ),

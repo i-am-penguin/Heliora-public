@@ -28,7 +28,7 @@ Status key: **done** = implemented on this branch or already on the base; **part
 | Traffic light stop-and-go | done | `DAS_road.DAS_trafficLightColor` + `DAS_stopLineDist` plus model `shouldStop`. Red/yellow stop, creep toward the line, hold. |
 | Green-light chime | done | Tesla's light turning green, or the driving model wanting to go while the driver waits first in line, sets `HelioraFSDGreenChimeNow`; `soundd` plays the prompt chime. |
 | Creeping | done | Below ~1.2 m/s, creep until the 3.5 m hold point. |
-| Stop signs | done | UAE STOP class / advisory plus stop-line distance. |
+| Stop signs | done | The object detector finds the sign, `heliora/stop_signs.py` stops the car and holds it until the driver taps the accelerator (`HelioraStopSigns`, only with openpilot longitudinal control). Needs the detector model compiled on the comma. |
 | Yield / give way | done | GIVE_WAY advisory; slow and stop if the conflict stays close. |
 | Automatic lane changes (speed, route, exits, merges) | partial | Heliora proposes the change, HUD + chime announce it, and steering starts only after the driver indicator / stalk is on. BSM still blocks. UAE keep-right: pass on the left. |
 | Blind-spot checks | done | BSM blocks LC left/right. |

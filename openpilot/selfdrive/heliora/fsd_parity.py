@@ -321,6 +321,7 @@ class FSDOutputs:
   creep: bool = False
   mrm_active: bool = False
   advisory: str = ""
+  light_stop_line_m: float = float("inf")  # of a traffic light that shows a color
   follow_s: float = FOLLOW_STANDARD_S
   accel_max: float = TESLA_ACCEL_MAX
   nav_phase: str = "idle"
@@ -474,6 +475,9 @@ class FSDPlanner:
     elif math.isfinite(self._held_stop_m) and self._held_stop:
       self._held_stop_m = max(0.0, self._held_stop_m - v * PLANNER_DT_S)
       stop_m = self._held_stop_m
+
+    if light != TL_NONE:
+      out.light_stop_line_m = stop_m
 
     green_chime = False
     if self.enable_traffic:

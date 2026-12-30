@@ -51,6 +51,12 @@ class RoadCamera:
     x, y, z = self.config.intrinsics @ self._view_from_road[:, 0]
     return x / z, y / z
 
+  def direction(self, x: float, y: float) -> tuple[float, float]:
+    """How far ahead and to the right the ray through a frame pixel goes, per meter along the camera's axis."""
+    focal = self.config.focal_length
+    ahead, right, _ = self._view_from_road.T @ np.array([(x - self.config.width / 2) / focal, (y - self.config.height / 2) / focal, 1.0])
+    return max(ahead, 1e-3), right
+
   def locate(self, det: Detection, box: tuple[float, float, float, float] | None = None) -> Position:
     """``box`` is in frame pixels, and only needed if the detection's own is not."""
     x1, y1, x2, y2 = box or det.box
