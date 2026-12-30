@@ -26,7 +26,7 @@ def device(monkeypatch):
   monkeypatch.setenv("OPENPILOT_PREFIX", f"health{os.getpid()}")
   Path("/dev/shm", f"msgq_health{os.getpid()}").mkdir(exist_ok=True)
   monkeypatch.setattr(healthcheck, "_pgrep_running", lambda name: True)
-  state = {"dead": (), "started": False, "ignition": False, "safety": "noOutput", "silent": (), "blank": ()}
+  state = {"dead": (), "started": False, "ignition": False, "safety": "noOutput", "silent": (), "blank": (), "faults": (), "interrupts": 0}
   done = threading.Event()
 
   def publish():
@@ -37,8 +37,9 @@ def device(monkeypatch):
         vipc.create_buffers(stream, 4, 64, 32)
     vipc.start_listener()
     image = bytes(range(256)) * 12
+    start = time.monotonic()
     for i in range(10000):
-      if done.wait(0.05):
+      if done.wait(max(0., start + i * 0.05 - time.monotonic())):
         return
       if state["started"]:
         for service, (_, stream) in healthcheck.ONROAD_FEEDS.items():
@@ -53,6 +54,9 @@ def device(monkeypatch):
         msg = messaging.new_message("pandaStates", 1)
         msg.pandaStates[0].safetyModel = "tesla" if state["started"] else state["safety"]
         msg.pandaStates[0].ignitionCan = state["ignition"]
+        msg.pandaStates[0].faults = list(state["faults"])
+        msg.pandaStates[0].faultStatus = "faultTemp" if state["faults"] else "none"
+        msg.pandaStates[0].canState1.irq0CallRate = state["interrupts"]
         pm.send("pandaStates", msg)
       elif i % 10 == 1:
         msg = messaging.new_message("deviceState")
@@ -130,12 +134,38 @@ def test_parked_check_says_what_blocks_onroad(device, capsys):
   assert "FAIL  onroad start: still offroad because of: accepted_terms" in capsys.readouterr().out
 
 
+def test_interrupts_from_finding_the_car(device, capsys):
+  device.update(ignition=True, started=True, faults=("interruptRateCan2",), interrupts=1500)
+  assert healthcheck.check_with_cereal(15) == (True, [])
+  assert healthcheck.check_parked(10, 3, 2)
+  assert "INFO  interruptRateCan2 happened earlier" in capsys.readouterr().out
+
+
+def test_other_faults_and_a_busy_bus_still_fail(device):
+  device.update(faults=("interruptRateCan2",), interrupts=20000)
+  ok, problems = healthcheck.check_with_cereal(3)
+  assert not ok and problems == ["panda[0] faultStatus=faultTemp", "panda[0] faults=['interruptRateCan2']"]
+  device.update(faults=("interruptRateCan2", "relayMalfunction"), interrupts=1500)
+  time.sleep(1)
+  ok, problems = healthcheck.check_with_cereal(3)
+  assert not ok and problems == ["panda[0] faultStatus=faultTemp", "panda[0] faults=['relayMalfunction']"]
+
+
+def test_interrupt_limit_matches_the_panda():
+  config = Path(__file__).parents[2] / "panda/board/stm32h7/stm32h7_config.h"
+  assert f"#define CAN_INTERRUPT_RATE {healthcheck.CAN_INTERRUPT_RATE}U" in config.read_text()
+
+
 def test_camera_log_has_no_device_details(tmp_path, monkeypatch):
   from openpilot.common.hardware.hw import Paths
   monkeypatch.setattr(Paths, "swaglog_root", staticmethod(lambda: str(tmp_path)))
-  entries = [{"ctx": {"daemon": "camerad", "dongle_id": "secret"}, "msg": "sensor failed"}, {"ctx": {"daemon": "ui"}, "msg": "not camerad"}]
+  entries = [
+    {"ctx": {"daemon": "camerad", "dongle_id": "secret"}, "msg$s": "sensor failed"},
+    {"ctx": {"daemon": "camerad"}, "msg": "retried"},
+    {"ctx": {"daemon": "ui"}, "msg": "not camerad"},
+  ]
   (tmp_path / "swaglog.0000000001").write_text("\n".join(json.dumps(e) for e in entries))
-  assert healthcheck._camera_log() == ["sensor failed"]
+  assert healthcheck._camera_log() == ["sensor failed", "retried"]
 
 
 def test_no_messages(monkeypatch):
