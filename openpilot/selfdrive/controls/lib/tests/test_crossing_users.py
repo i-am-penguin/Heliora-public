@@ -23,6 +23,23 @@ def drive(v_ego, d, y, vy, seconds=1.0, **kw):
   return out
 
 
+def measured_drive(v_ego, d, y, vy, seed, seconds=3.0, cls="pedestrian", v=0.0):
+  """With errors as measured on the road: large, but most of them stay the same from look to look."""
+  users, rng, out, msg = CrossingUsers(), np.random.default_rng(seed), [], None
+  always, slow = rng.normal(size=2), rng.normal(size=2)
+  for i in range(int(seconds / DT_MDL)):
+    d += (v - v_ego) * DT_MDL
+    y += vy * DT_MDL
+    if i % 4 == 0 and d > 1.0:
+      slow = 0.7 * slow + 0.71 * rng.normal(size=2)
+      error = 0.77 * always + 0.57 * slow + 0.28 * rng.normal(size=2)
+      d_std, y_std = 0.09 * d, 0.45 if d < 30.0 else 0.9
+      msg = tracks(float(d + d_std * error[0]), float(y + y_std * error[1]), cls=cls, v=rng.uniform(0.0, 30.0))
+      msg.tracks[0].dRelStd, msg.tracks[0].yRelStd = d_std, y_std
+    out.append((users.update(msg, v_ego, (), ()), users.maybe, users.users))
+  return out
+
+
 def noisy_drive(v_ego, d, y, vy, seed, seconds=3.0, noise=1.0, users=None):
   """With the noise of a real detector, and new positions only when the road camera had its turn."""
   users, rng, out, msg = users or CrossingUsers(), np.random.default_rng(seed), [], None
@@ -70,6 +87,39 @@ class TestCrossingUsers(unittest.TestCase):
       out = noisy_drive(14.0, 45.0, -4.5, 1.4, seed)
       late += not any(s for s, _ in out[:int(1.0 / DT_MDL)])
     self.assertLess(late, 15)
+
+  def test_measured_errors_rarely_put_somebody_at_the_kerb_in_our_way(self):
+    sure = sum(any(s for s, _, _ in measured_drive(11.0, 45.0, -3.0, 0.0, seed)) for seed in range(200))
+    self.assertLess(sure, 30)
+
+  def test_measured_errors_do_not_hide_somebody_in_our_way(self):
+    noticed = sum(any(s or m for s, m, _ in measured_drive(11.0, 45.0, y, vy, seed)[:20]) for seed in range(100) for y, vy in ((0.0, 0.0), (-4.0, 1.4)))
+    self.assertGreater(noticed, 185)
+
+  def test_brakes_harder_the_surer_it_is(self):
+    hardest = [h for seed in range(50) for _, maybe, _ in measured_drive(11.0, 45.0, -3.0, 1.4, seed) for _, h in maybe]
+    self.assertGreaterEqual(min(hardest), 1.4)
+    self.assertLessEqual(max(hardest), 3.0)
+    self.assertGreater(max(hardest), 2.5)
+
+  def test_brakes_sooner_for_somebody_who_first_appears_close(self):
+    def hardest(d, look_from):
+      users = CrossingUsers()
+      for _ in range(200):
+        d -= 8.3 * DT_MDL
+        if d < look_from:
+          msg = tracks(d, -2.6)
+          msg.tracks[0].dRelStd, msg.tracks[0].yRelStd = 0.05 * d, 0.4
+          if d < 11.0:
+            return 9.0 if users.update(msg, 8.3, (), ()) else max([0.0, *(h for _, h in users.maybe)])
+          users.update(msg, 8.3, (), ())
+      return 0.0
+    self.assertGreater(hardest(60.0, 15.0), hardest(60.0, 45.0) + 0.3)  # from between parked cars, or waiting in plain sight
+
+  def test_noisy_speeds_do_not_make_a_car_ahead_look_slow(self):
+    slow = [u.vLead for seed in range(50) for *_, users in measured_drive(20.0, 40.0, 0.0, 0.0, seed, cls="vehicle", v=20.0) for u in users]
+    self.assertTrue(slow)
+    self.assertGreater(np.mean(np.array(slow) > 15.0), 0.95)
 
   def test_learns_how_noisy_the_detector_is(self):
     fooled = {}

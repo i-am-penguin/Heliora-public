@@ -382,7 +382,7 @@ class TestCar(unittest.TestCase):
     self.assertEqual(first, run_named(job))
 
   def test_options_reach_the_car(self):
-    shipped, options = (run_named(("person_crosses__30", mode, 0))["car"] for mode in ("shipped", "options"))
+    shipped, options = (run_named(("group_crosses__40", mode, 0))["car"] for mode in ("shipped", "options"))
     self.assertFalse(shipped["hit_was_reported"])
     self.assertFalse(options["collision"])
 
