@@ -641,6 +641,32 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       Priority.LOW, VisualAlert.steerRequired, AudibleAlert.promptRepeat, 2.),
   },
 
+  # Early warnings from heliora/driving_confidence.py. They never disengage. Priority.LOW keeps them
+  # below every driver monitoring alert that asks for action and below every fault.
+  EventName.roadUnclear: {
+    ET.WARNING: Alert(
+      "Be Ready to Take Over",
+      "Lane and Road Edges Unclear",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 1.),
+  },
+
+  EventName.roadUnclearTakeOver: {
+    ET.WARNING: Alert(
+      "Take Control",
+      "Lane and Road Edges Unclear",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.steerRequired, AudibleAlert.promptRepeat, 1.),
+  },
+
+  EventName.cameraUnstable: {
+    ET.WARNING: Alert(
+      "Be Ready to Take Over",
+      "Camera Picture Interrupted",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 2.),
+  },
+
   # Thrown when the fan is driven at >50% but is not rotating
   EventName.fanMalfunction: {
     ET.PERMANENT: NormalPermanentAlert("Fan Malfunction", "Contact comma.ai/support"),
