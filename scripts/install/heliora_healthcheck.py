@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """On-device Heliora health check.
 
-Looks at manager process state, panda safety mode, and faults.
+Looks at manager process state, cameras, driving models, panda safety mode, and faults.
 Exit 0 when healthy, 1 when the install should be rolled back.
+
+With --parked it checks each part once the car is on, and prints a line for each. It never rolls back.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
+from pathlib import Path
 
 ALWAYS_REQUIRED = (
   "manager",
@@ -41,6 +45,16 @@ OFFROAD_OK_SAFETY = {
 
 ONROAD_REQUIRED_SAFETY = "tesla"
 
+# service: what it is called on the parked check, and its VisionIPC stream if it's a camera
+ONROAD_FEEDS = {
+  "narrowRoadCameraState": ("road camera", 0),
+  "wideRoadCameraState": ("wide road camera", 2),
+  "cabinCameraState": ("cabin camera", 1),
+  "modelV2": ("driving model", None),
+  "driverStateV2": ("driver monitoring model", None),
+}
+FEED_HZ = 20.
+
 
 def _try_messaging():
   try:
@@ -66,7 +80,7 @@ def check_with_cereal(timeout_s: float) -> tuple[bool, list[str]]:
 
   services = ["managerState", "pandaStates", "selfdriveState", "deviceState"]
   needed = ("managerState", "pandaStates", "deviceState")
-  sm = messaging.SubMaster(services)
+  sm = messaging.SubMaster(services + list(ONROAD_FEEDS))
   deadline = time.monotonic() + timeout_s
   problems: list[str] = []
 
@@ -78,12 +92,20 @@ def check_with_cereal(timeout_s: float) -> tuple[bool, list[str]]:
     if missing:
       problems = [f"timed out waiting for {', '.join(missing)}"]
       continue
-    problems = _check_processes(sm) + _check_panda(sm) + _check_faults(sm)
+    problems = _check_processes(sm) + _check_feeds(sm) + _check_panda(sm) + _check_faults(sm)
     if not problems:
       break
 
   _report_onroad(sm)
   return (len(problems) == 0), problems
+
+
+def _blockers() -> str:
+  try:
+    from openpilot.common.params import Params
+    return Params().get("HelioraOnroadBlockers") or "unknown"
+  except Exception as e:
+    return f"unknown ({e})"
 
 
 def _report_onroad(sm) -> None:
@@ -92,11 +114,7 @@ def _report_onroad(sm) -> None:
   print(f"ignition: {ignition}, onroad: {sm['deviceState'].started}")
   if not ignition or sm["deviceState"].started:
     return
-  try:
-    from openpilot.common.params import Params
-    blockers = Params().get("HelioraOnroadBlockers") or "unknown"
-  except Exception as e:
-    blockers = f"unknown ({e})"
+  blockers = _blockers()
   print(f"NOTE: the car is on, but the device stays offroad because of: {blockers}")
   if "accepted_terms" in blockers or "completed_training" in blockers:
     print("NOTE: accept the terms and finish the training guide on the comma's screen")
@@ -124,6 +142,13 @@ def _check_processes(sm) -> list[str]:
     if proc is not None and proc.shouldBeRunning and not proc.running:
       problems.append(f"process {name} should be running but is not (exit {proc.exitCode})")
   return problems
+
+
+def _check_feeds(sm) -> list[str]:
+  # A process can run without producing anything, so look at what it sends
+  if not sm["deviceState"].started:
+    return []
+  return [f"nothing from the {name}" for service, (name, _) in ONROAD_FEEDS.items() if not sm.alive[service]]
 
 
 def _check_panda(sm) -> list[str]:
@@ -168,6 +193,119 @@ def _check_faults(sm) -> list[str]:
   return problems
 
 
+def _image_problem(stream: int) -> str | None:
+  """The frames must also reach other processes: this imports the camera buffers as the driving model does"""
+  from msgq.visionipc import VisionIpcClient
+  client = VisionIpcClient("camerad", stream, True)
+  deadline = time.monotonic() + 5
+  while not client.connect(False):
+    if time.monotonic() > deadline:
+      return "no image stream"
+    time.sleep(0.1)
+  while time.monotonic() < deadline:
+    buf = client.recv()
+    if buf is not None:
+      luma = bytes(buf.data[:buf.uv_offset:101])
+      return "the image is blank" if max(luma) - min(luma) < 2 else None
+  return "no image received"
+
+
+def _measure_feeds(sm, seconds: float) -> dict[str, float]:
+  first: dict[str, tuple[int, int]] = {}
+  last: dict[str, tuple[int, int]] = {}
+  end = time.monotonic() + seconds
+  while time.monotonic() < end:
+    sm.update(100)
+    for service in ONROAD_FEEDS:
+      if sm.updated[service]:
+        last[service] = (sm[service].frameId, sm.logMonoTime[service])
+        first.setdefault(service, last[service])
+  rates = {}
+  for service in ONROAD_FEEDS:
+    frames, ns = (b - a for a, b in zip(first.get(service, (0, 0)), last.get(service, (0, 0)), strict=True))
+    rates[service] = frames * 1e9 / ns if ns > 0 else 0.
+  return rates
+
+
+def check_parked(timeout_s: float, start_timeout_s: float = 60., measure_s: float = 10.) -> bool:
+  messaging = _try_messaging()
+  if messaging is None:
+    print("FAIL  Heliora's messaging can't be loaded")
+    return False
+
+  results: list[bool] = []
+
+  def report(name: str, problem: str | None, detail: str = "") -> None:
+    results.append(problem is None)
+    print(f"{'PASS' if problem is None else 'FAIL'}  {name}{': ' if problem or detail else ''}{problem or detail}", flush=True)
+
+  sm = messaging.SubMaster(["managerState", "pandaStates", "selfdriveState", "deviceState", *ONROAD_FEEDS])
+
+  def wait_for(condition, seconds: float) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+      sm.update(500)
+      if condition():
+        return True
+    return False
+
+  def ignition() -> bool:
+    return sm.alive["pandaStates"] and any(ps.ignitionLine or ps.ignitionCan for ps in sm["pandaStates"])
+
+  print("Stay in Park. Press the brake so that the car is ready to drive, and keep sitting in the driver's seat.", flush=True)
+  if not wait_for(lambda: sm.seen["pandaStates"], 30):
+    report("panda", "no messages from it")
+    return False
+  if not wait_for(ignition, timeout_s):
+    report("car on", "the comma does not see that the car is on. If it was ready to drive, the car harness or the panda is the problem")
+    return False
+  report("car on", None)
+
+  if not wait_for(lambda: sm["deviceState"].started, start_timeout_s):
+    report("onroad start", f"still offroad because of: {_blockers()}")
+    return False
+  report("onroad start", None)
+
+  # The models take a while to load
+  wait_for(lambda: all(sm.alive[s] for s in ONROAD_FEEDS) and not _check_processes(sm) and not _check_panda(sm), start_timeout_s)
+  rates = _measure_feeds(sm, measure_s)
+  for service, (name, stream) in ONROAD_FEEDS.items():
+    rate = rates[service]
+    problem = None
+    if rate == 0:
+      problem = "nothing received"
+    elif rate < 0.9 * FEED_HZ:
+      problem = f"only {rate:.1f} frames per second instead of {FEED_HZ:.0f}"
+    elif stream is not None:
+      problem = _image_problem(stream)
+    report(name, problem, f"{rate:.1f} frames per second")
+
+  sm.update(1000)
+  report("panda", "; ".join(_check_panda(sm)) or None)
+  report("processes", "; ".join(_check_processes(sm)) or None)
+  report("still onroad", None if sm["deviceState"].started else f"went offroad because of: {_blockers()}")
+  alert = " ".join(t for t in (sm["selfdriveState"].alertText1, sm["selfdriveState"].alertText2) if t)
+  if alert:
+    print(f"INFO  alert on the screen: {alert}")
+  return all(results)
+
+
+def _camera_log(lines: int = 20) -> list[str]:
+  """Only the text of camerad's own messages, since the rest of a log line identifies the device"""
+  try:
+    from openpilot.common.hardware.hw import Paths
+    messages: list[str] = []
+    for path in sorted(Path(Paths.swaglog_root()).glob("swaglog.*"))[-5:]:
+      for line in path.read_text(errors="replace").splitlines():
+        if '"camerad"' in line:
+          entry = json.loads(line)
+          if entry.get("ctx", {}).get("daemon") == "camerad":
+            messages.append(str(entry.get("msg")))
+    return messages[-lines:]
+  except Exception as e:
+    return [f"can't be read ({e})"]
+
+
 def check_with_pgrep() -> tuple[bool, list[str]]:
   problems: list[str] = []
   for name in ("manager.py", "pandad", "hardwared", "ui"):
@@ -181,7 +319,15 @@ def main() -> int:
   parser.add_argument("--timeout", type=float, default=120.0, help="seconds to wait until everything is healthy")
   parser.add_argument("--allow-pgrep-fallback", action="store_true",
                       help="if cereal is unavailable, fall back to process checks")
+  parser.add_argument("--parked", action="store_true", help="wait for the car to be on, then check each camera, the panda and the onroad start")
   args = parser.parse_args()
+
+  if args.parked:
+    ok = check_parked(args.timeout)
+    print(f"PARKED CHECK {'PASS' if ok else 'FAIL'}")
+    if not ok:
+      print("\n  ".join(["last camera messages:", *_camera_log()]))
+    return 0 if ok else 1
 
   ok, problems = check_with_cereal(args.timeout)
   if not ok and args.allow_pgrep_fallback and problems == ["cereal messaging is not available"]:

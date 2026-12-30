@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import openpilot.cereal.messaging as messaging
+from msgq.visionipc import VisionIpcServer
 from openpilot.common.params import Params
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -20,21 +22,36 @@ POINTER = "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize {}\n"
 
 @pytest.fixture
 def device(monkeypatch):
-  """Publishes what the comma does: pandaStates at 10 Hz, the others at 2 Hz and never in the same instant"""
+  """Publishes what the comma does: cameras and models at 20 Hz, pandaStates at 10 Hz, the others at 2 Hz and never in the same instant"""
   monkeypatch.setenv("OPENPILOT_PREFIX", f"health{os.getpid()}")
   Path("/dev/shm", f"msgq_health{os.getpid()}").mkdir(exist_ok=True)
   monkeypatch.setattr(healthcheck, "_pgrep_running", lambda name: True)
-  state = {"dead": (), "started": False, "ignition": False, "safety": "noOutput"}
+  state = {"dead": (), "started": False, "ignition": False, "safety": "noOutput", "silent": (), "blank": ()}
   done = threading.Event()
 
   def publish():
-    pm = messaging.PubMaster(["managerState", "pandaStates", "deviceState"])
+    pm = messaging.PubMaster(["managerState", "pandaStates", "deviceState", *healthcheck.ONROAD_FEEDS])
+    vipc = VisionIpcServer("camerad")
+    for _, stream in healthcheck.ONROAD_FEEDS.values():
+      if stream is not None:
+        vipc.create_buffers(stream, 4, 64, 32)
+    vipc.start_listener()
+    image = bytes(range(256)) * 12
     for i in range(10000):
       if done.wait(0.05):
         return
+      if state["started"]:
+        for service, (_, stream) in healthcheck.ONROAD_FEEDS.items():
+          if service in state["silent"]:
+            continue
+          msg = messaging.new_message(service)
+          getattr(msg, service).frameId = i
+          pm.send(service, msg)
+          if stream is not None:
+            vipc.send(stream, bytes(len(image)) if service in state["blank"] else image, i, 0, 0)
       if i % 2 == 0:
         msg = messaging.new_message("pandaStates", 1)
-        msg.pandaStates[0].safetyModel = state["safety"]
+        msg.pandaStates[0].safetyModel = "tesla" if state["started"] else state["safety"]
         msg.pandaStates[0].ignitionCan = state["ignition"]
         pm.send("pandaStates", msg)
       elif i % 10 == 1:
@@ -79,6 +96,46 @@ def test_says_why_it_stays_offroad(device, capsys):
   ok, _ = healthcheck.check_with_cereal(15)
   out = capsys.readouterr().out
   assert ok and "stays offroad because of: completed_training" in out and "training guide" in out
+
+
+def test_onroad_without_a_camera_fails(device):
+  device.update(ignition=True, started=True)
+  assert healthcheck.check_with_cereal(15) == (True, [])
+  device["silent"] = ("wideRoadCameraState",)
+  time.sleep(1)
+  assert healthcheck.check_with_cereal(3) == (False, ["nothing from the wide road camera"])
+
+
+def test_parked_check(device, capsys):
+  # the driver turns the car on after starting the check
+  timer = threading.Timer(2, lambda: device.update(ignition=True, started=True))
+  timer.start()
+  assert healthcheck.check_parked(20, 10, 3), capsys.readouterr().out
+  out = capsys.readouterr().out
+  assert "FAIL" not in out and all(f"PASS  {name}: 2" in out or f"PASS  {name}: 1" in out for name, _ in healthcheck.ONROAD_FEEDS.values())
+
+
+def test_parked_check_names_each_broken_camera(device, capsys):
+  device.update(ignition=True, started=True, silent=("wideRoadCameraState",), blank=("cabinCameraState",))
+  assert not healthcheck.check_parked(10, 3, 2)
+  out = capsys.readouterr().out
+  assert "FAIL  wide road camera: nothing received" in out and "FAIL  cabin camera: the image is blank" in out
+  assert "PASS  road camera" in out and "PASS  panda" in out
+
+
+def test_parked_check_says_what_blocks_onroad(device, capsys):
+  device["ignition"] = True
+  Params().put("HelioraOnroadBlockers", "accepted_terms", block=True)
+  assert not healthcheck.check_parked(10, 2, 2)
+  assert "FAIL  onroad start: still offroad because of: accepted_terms" in capsys.readouterr().out
+
+
+def test_camera_log_has_no_device_details(tmp_path, monkeypatch):
+  from openpilot.common.hardware.hw import Paths
+  monkeypatch.setattr(Paths, "swaglog_root", staticmethod(lambda: str(tmp_path)))
+  entries = [{"ctx": {"daemon": "camerad", "dongle_id": "secret"}, "msg": "sensor failed"}, {"ctx": {"daemon": "ui"}, "msg": "not camerad"}]
+  (tmp_path / "swaglog.0000000001").write_text("\n".join(json.dumps(e) for e in entries))
+  assert healthcheck._camera_log() == ["sensor failed"]
 
 
 def test_no_messages(monkeypatch):

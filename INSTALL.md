@@ -106,6 +106,16 @@ ssh comma@192.168.43.1 "bash /data/heliora_deploy/heliora_healthcheck.sh"
 
 With the car on, it also prints `onroad: True`. If the comma stays offroad with the car on, it prints the reason.
 
+### Check the cameras while parked
+
+Do this once before the first drive. Sit in the driver's seat with the car in Park, and run:
+
+```bash
+ssh comma@192.168.43.1 "bash /data/heliora_deploy/heliora_healthcheck.sh --parked"
+```
+
+Then press the brake so that the car is ready to drive, and stay in Park. In about a minute it prints PASS or FAIL for the onroad start, each of the three cameras, both driving models, the panda and the processes. It changes nothing. If a line says FAIL, send `/data/heliora_deploy/parked_check.txt`; it has no device details in it.
+
 - The car is recognized as a Tesla Model Y, not MOCK
 - Driving settings show the adjacent-vehicle buffer toggle (off by default)
 - Speeds are in km/h
