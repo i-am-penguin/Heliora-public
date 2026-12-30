@@ -55,6 +55,12 @@ ONROAD_FEEDS = {
 }
 FEED_HZ = 20.
 
+# Finding out which car it is includes a question on the OBD-II wires. No one answers there on a Tesla, so the panda's
+# second CAN controller retries as fast as it can. The panda counts that as too many interrupts and remembers it until
+# it restarts, but does nothing else with it: PERMANENT_FAULTS is 0, and the limit is on interrupts, not on steering.
+INTERRUPT_RATE_FAULTS = {"interruptRateCan1": 0, "interruptRateCan2": 1, "interruptRateCan3": 2}
+CAN_INTERRUPT_RATE = 16000  # per second, in panda/board/stm32h7/stm32h7_config.h
+
 
 def _try_messaging():
   try:
@@ -151,6 +157,25 @@ def _check_feeds(sm) -> list[str]:
   return [f"nothing from the {name}" for service, (name, _) in ONROAD_FEEDS.items() if not sm.alive[service]]
 
 
+def _is_past_interrupt_fault(ps, fault: str) -> bool:
+  """The panda once had too many interrupts from a CAN bus, but that bus is fine now"""
+  if fault not in INTERRUPT_RATE_FAULTS:
+    return False
+  can = getattr(ps, f"canState{INTERRUPT_RATE_FAULTS[fault]}")
+  return not can.busOff and max(can.irq0CallRate, can.irq1CallRate) <= CAN_INTERRUPT_RATE
+
+
+def _panda_notes(sm) -> list[str]:
+  notes = []
+  for ps in sm["pandaStates"]:
+    for fault in map(str, ps.faults):
+      if _is_past_interrupt_fault(ps, fault):
+        can = getattr(ps, f"canState{INTERRUPT_RATE_FAULTS[fault]}")
+        notes.append(f"{fault} happened earlier, and the bus is fine now: {can.irq0CallRate} interrupts per second, " +
+                     f"{can.totalErrorCnt} errors and {can.canCoreResetCnt} resets since the panda started")
+  return notes
+
+
 def _check_panda(sm) -> list[str]:
   problems: list[str] = []
   pandas = list(sm["pandaStates"])
@@ -167,10 +192,11 @@ def _check_panda(sm) -> list[str]:
     mode = str(ps.safetyModel)
     fault_status = str(ps.faultStatus)
     faults = [str(f) for f in ps.faults]
-    if fault_status not in ("none", "FaultStatus.none"):
+    past = [f for f in faults if _is_past_interrupt_fault(ps, f)]
+    if fault_status != "none" and not (fault_status == "faultTemp" and past and past == faults):
       problems.append(f"panda[{i}] faultStatus={fault_status}")
-    if faults:
-      problems.append(f"panda[{i}] faults={faults}")
+    if active := [f for f in faults if f not in past]:
+      problems.append(f"panda[{i}] faults={active}")
     if ps.heartbeatLost:
       problems.append(f"panda[{i}] heartbeatLost")
     if started:
@@ -282,6 +308,8 @@ def check_parked(timeout_s: float, start_timeout_s: float = 60., measure_s: floa
 
   sm.update(1000)
   report("panda", "; ".join(_check_panda(sm)) or None)
+  for note in _panda_notes(sm):
+    print(f"INFO  {note}")
   report("processes", "; ".join(_check_processes(sm)) or None)
   report("still onroad", None if sm["deviceState"].started else f"went offroad because of: {_blockers()}")
   alert = " ".join(t for t in (sm["selfdriveState"].alertText1, sm["selfdriveState"].alertText2) if t)
@@ -300,7 +328,8 @@ def _camera_log(lines: int = 20) -> list[str]:
         if '"camerad"' in line:
           entry = json.loads(line)
           if entry.get("ctx", {}).get("daemon") == "camerad":
-            messages.append(str(entry.get("msg")))
+            # the log files name it msg$s
+            messages += [str(v) for k, v in entry.items() if k.split("$")[0] == "msg"]
     return messages[-lines:]
   except Exception as e:
     return [f"can't be read ({e})"]

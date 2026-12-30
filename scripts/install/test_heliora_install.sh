@@ -61,6 +61,7 @@ make_prebuilt_tree() {
   : > "${dest}/prebuilt"
   printf '%s\n' "${src_commit}" > "${dest}/git_src_commit"
   # Fake ELF-like files; architecture checks are skipped in this test.
+  cp "${ROOT}/openpilot/common/params_keys.h" "${dest}/openpilot/common/params_keys.h"
   printf 'fake\n' > "${dest}/openpilot/common/libparams_c.so"
   printf 'fake\n' > "${dest}/openpilot/system/camerad/camerad"
   printf 'fake\n' > "${dest}/openpilot/selfdrive/pandad/pandad"
@@ -82,6 +83,8 @@ git -C "${WORKDIR}/src" -c user.email=test@heliora.local -c user.name=HelioraTes
 git -C "${WORKDIR}/src" push -q "${FAKE_REMOTE}" device
 
 mkdir -p "${DATA_ROOT}/openpilot" "${DATA_ROOT}/params/d"
+printf 1 > "${DATA_ROOT}/params/d/HelioraVisionLights"  # saved by an earlier install, where it was on by default
+printf 1 > "${DATA_ROOT}/params/d/HelioraTeslaNav"
 printf '#!/usr/bin/env bash\necho stock\n' > "${DATA_ROOT}/openpilot/launch_openpilot.sh"
 printf 'stock\n' > "${DATA_ROOT}/openpilot/STOCK"
 
@@ -120,6 +123,10 @@ assert_file "${DATA_ROOT}/openpilot.heliora.bak/STOCK"
 assert_eq "$(tr -d '[:space:]' < "${DATA_ROOT}/openpilot/git_src_commit")" "8f0cd5bff7300845e0e3176f3fb9e28f3e5abfb6" "installed RC git_src_commit"
 assert_eq "$(cat "${DATA_ROOT}/params/d/DisableUpdates")" "1" "DisableUpdates param"
 assert_eq "$(cat "${DATA_ROOT}/params/d/HelioraUAE")" "1" "HelioraUAE param"
+for key in HelioraVisionLights HelioraLateralBuffer HelioraLongitudinalSafety HelioraUAESpeedLimitControl HelioraSpeedBumps; do
+  assert_eq "$(cat "${DATA_ROOT}/params/d/${key}")" "0" "${key} starts off"
+done
+assert_eq "$(cat "${DATA_ROOT}/params/d/HelioraTeslaNav")" "1" "the owner's Tesla account options stay"
 assert_file "${DATA_ROOT}/heliora_deploy/pending_healthcheck"
 if grep -q HELIORA_HEALTHCHECK_HOOK "${DATA_ROOT}/openpilot/launch_chffrplus.sh"; then
   pass "boot hook installed"

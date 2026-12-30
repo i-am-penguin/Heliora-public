@@ -15,7 +15,7 @@ You will use these software branches:
 
 | Branch | What it is | When to use it |
 |---|---|---|
-| `heliora/v6-candidate` | Installable Heliora for this Model Y | Normal install |
+| `heliora/v6-release` | Installable Heliora for this Model Y | Normal install |
 | `device` | comma's openpilot v1.0.1 plus the Model Y fingerprint fix | Known-good fallback. Never edit this branch |
 
 If SSH already works, go straight to step 3.
@@ -73,7 +73,7 @@ You should see a prompt on the comma. Leave this SSH window open.
 On the comma (in the SSH window), run this one command:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/i-am-penguin/Heliora-public/heliora/v6-candidate/scripts/install/heliora_install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/i-am-penguin/Heliora-public/heliora/v6-release/scripts/install/heliora_install.sh | bash
 ```
 
 The installer will:
@@ -83,7 +83,7 @@ The installer will:
 3. Stop there, with nothing changed, if any check fails
 4. Move the current `/data/openpilot` aside as a backup
 5. Put Heliora in `/data/openpilot`
-6. Set safe default params (updates off, km/h on, UAE display on, speed-changing options off)
+6. Set safe default params (updates off, km/h on, UAE display on) and turn every optional Heliora feature off, even if an earlier install left it on
 7. Reboot
 
 It never updates or reflashes AGNOS when the comma runs 20.8 or a rebuild of it such as 20.8-sunnypilot.1.
