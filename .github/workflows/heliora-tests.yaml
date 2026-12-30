@@ -80,6 +80,9 @@ jobs:
     - name: Traffic control scenarios
       if: ${{ !cancelled() }}
       run: bash scripts/holdout_gate.sh traffic | tee traffic.txt
+    - name: Handover scenarios
+      if: ${{ !cancelled() }}
+      run: python tools/heliora_sim/handover_eval.py | tee handover.txt
     - name: Laneless scenarios
       if: ${{ !cancelled() }}
       run: python tools/heliora_sim/laneless_eval.py | tee laneless.txt
@@ -96,7 +99,7 @@ jobs:
       if: ${{ !cancelled() }}
       run: |
         {
-          for f in gate fsd nav traffic laneless; do
+          for f in gate fsd nav traffic handover laneless; do
             if [ -f "$f.txt" ]; then echo "- **$f**: $(tail -n 1 "$f.txt")"; fi
           done
           if [ -f sim_ci/ci_report.md ]; then cat sim_ci/ci_report.md; fi
