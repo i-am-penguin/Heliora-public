@@ -20,7 +20,13 @@ function agnos_init {
       sudo reboot
     fi
     while true; do
-      "$DIR/openpilot/common/hardware/comma/updater" "$AGNOS_PY" "$MANIFEST"
+      if [ -x "$DIR/openpilot/common/hardware/comma/updater" ]; then
+        "$DIR/openpilot/common/hardware/comma/updater" "$AGNOS_PY" "$MANIFEST"
+      else
+        # a release leaves out the updater's screen, see scripts/install/build_release.py
+        "$AGNOS_PY" --swap "$MANIFEST" && sudo reboot
+        sleep 10
+      fi
     done
   fi
 }
@@ -81,6 +87,8 @@ function launch {
   if [ -f /AGNOS ]; then
     agnos_init
     # after agnos_init, the AGNOS updater needs NetworkManager. systemd-cat: errors go to the journal
+    # detectors that the installer could not compile because the car was on
+    setsid systemd-cat -t heliora_compile python3 "$DIR/scripts/install/heliora_compile_models.py" --wait "$DIR" < /dev/null &
     until setsid -w systemd-cat -t networkd python3 "$DIR/openpilot/system/networkd.py" < /dev/null; do sleep 1; done &
   fi
 

@@ -96,10 +96,8 @@ chroot "${WORK}/root" /bin/bash /data/build.sh
 python3 -I "${ROOT}/scripts/install/heliora_verify_release.py" --list-binaries | while read -r name; do
   mkdir -p "$(dirname "${ROOT}/${name}")"
   install -m 755 "${WORK}/data/openpilot/${name}" "${ROOT}/${name}"
-  case "${name}" in
-    # 20 MB of debug info each, for generated math
-    */libcar.so | */libpose.so) /usr/lib/llvm-20/bin/llvm-strip -g "${ROOT}/${name}" ;;
-  esac
+  # two thirds of the files is debug info. The .symtab stays, for backtraces
+  /usr/lib/llvm-20/bin/llvm-strip -g "${ROOT}/${name}"
 done
 git -C "${ROOT}" rev-parse HEAD > "${ROOT}/git_src_commit"
 TZ=UTC git -C "${ROOT}" show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd HEAD > "${ROOT}/git_src_commit_date"

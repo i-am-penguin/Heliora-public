@@ -55,6 +55,12 @@ ONROAD_FEEDS = {
 }
 FEED_HZ = 20.
 
+# service: what it is called, and the options that use it. Each says itself whether its model is loaded
+DETECTORS = {
+  "helioraObjectTracks": ("people and objects", ("HelioraObjectDetector", "HelioraLongitudinalSafety")),
+  "helioraSpeedBumps": ("speed bumps", ("HelioraSpeedBumps",)),
+}
+
 # The panda counts too many interrupts from a CAN bus as a fault and remembers it until it restarts. It does nothing else
 # with it (PERMANENT_FAULTS is 0), so once the bus is fine it's no reason to undo an installation. The parked check still fails.
 INTERRUPT_RATE_FAULTS = {"interruptRateCan1": 0, "interruptRateCan2": 1, "interruptRateCan3": 2}
@@ -111,6 +117,26 @@ def _blockers() -> str:
     return Params().get("HelioraOnroadBlockers") or "unknown"
   except Exception as e:
     return f"unknown ({e})"
+
+
+def _detector_problem(sm, service: str) -> str | None:
+  if not sm.alive[service]:
+    return "it sends nothing"
+  state = sm[service]
+  # until the first drive there is no calibration, but by then the model is loaded
+  if state.available or state.fallbackReason == "not calibrated":
+    return None
+  return f"not loaded: {state.fallbackReason or 'no reason given'}. Turn the car off for a few minutes, so that the comma can prepare it"
+
+
+def _report_detectors(sm, report) -> None:
+  from openpilot.common.params import Params
+  params = Params()
+  for service, (name, options) in DETECTORS.items():
+    if any(params.get_bool(o) for o in options):
+      report(f"detector for {name}", _detector_problem(sm, service))
+    else:
+      print(f"INFO  detector for {name}: off")
 
 
 def _report_onroad(sm) -> None:
@@ -263,7 +289,7 @@ def check_parked(timeout_s: float, start_timeout_s: float = 60., measure_s: floa
     results.append(problem is None)
     print(f"{'PASS' if problem is None else 'FAIL'}  {name}{': ' if problem or detail else ''}{problem or detail}", flush=True)
 
-  sm = messaging.SubMaster(["managerState", "pandaStates", "selfdriveState", "deviceState", *ONROAD_FEEDS])
+  sm = messaging.SubMaster(["managerState", "pandaStates", "selfdriveState", "deviceState", *ONROAD_FEEDS, *DETECTORS])
 
   def wait_for(condition, seconds: float) -> bool:
     end = time.monotonic() + seconds
@@ -308,6 +334,7 @@ def check_parked(timeout_s: float, start_timeout_s: float = 60., measure_s: floa
   report("panda", "; ".join(_check_panda(sm, allow_past_faults=False)) or None)
   for line in _bus_details(sm):
     print(f"INFO  {line}")
+  _report_detectors(sm, report)
   report("processes", "; ".join(_check_processes(sm)) or None)
   report("still onroad", None if sm["deviceState"].started else f"went offroad because of: {_blockers()}")
   alert = " ".join(t for t in (sm["selfdriveState"].alertText1, sm["selfdriveState"].alertText2) if t)

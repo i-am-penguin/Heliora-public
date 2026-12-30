@@ -116,15 +116,11 @@ acts. Set it again from the boxes on nothing that `evaluate.py` prints.
 
 ## On the comma
 
-The comma runs a compiled copy, `openpilot/selfdrive/modeld/models/heliora_objects_tinygrad.safetensors`. **It isn't in git yet, and until it is
-there the detector does nothing on the comma**, whatever the setting: it reports that it is unavailable. It can only be made on the comma,
-because the compiler runs the model on that GPU to check the result. Over SSH, with the car off:
+The comma runs a compiled copy, `openpilot/selfdrive/modeld/models/heliora_objects_tinygrad.safetensors`. It isn't in git, because it can
+only be made on the comma: the compiler runs the model on that GPU to check the result. `scripts/install/heliora_compile_models.py` does
+that by itself, during the installation or when the car is next off. Until it is there the detector reports that it is unavailable.
+`heliora_healthcheck.sh --parked` shows if it has loaded. A new model is compiled again with the next installation.
 
-```bash
-cd /data/openpilot && tools/heliora_object_det/compile_for_comma.sh
-```
-
-To keep it for the next install, commit the file with `git add -f`. A new model needs this again.
 `custom.capnp` has a new object class, so the native programs need a rebuild as well.
 
 Before relying on it, check that `inferenceMs` stays below 50 and that the driving model drops no frames, then record a few drives
