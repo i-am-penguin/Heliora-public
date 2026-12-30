@@ -295,7 +295,7 @@ class TestDesireHelperAbort(unittest.TestCase):
     cs = SimpleNamespace(
       vEgo=30.0, leftBlinker=False, rightBlinker=False,
       steeringPressed=False, steeringTorque=0.0,
-      leftBlindspot=False, rightBlindspot=False,
+      brakePressed=False, leftBlindspot=False, rightBlindspot=False,
     )
     dh.update(cs, True, 0.0)
     cs.leftBlinker = True

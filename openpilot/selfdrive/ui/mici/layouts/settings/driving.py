@@ -34,8 +34,9 @@ class DrivingLayoutMici(NavScroller):
                                       description="Detect pedestrians, cyclists, and vehicles on the road and wide cameras.\n" +
                                                   "Falls back to stock lead vehicles if the detector is unavailable.")
     fsd_toggle = BigParamControl("FSD parity overlays", "HelioraFSD",
-                                 description="Traffic lights, navigate-on-route, auto lane change, and related FSD-parity behaviors.\n" +
-                                             "Each item also has its own param. Supervision is required.")
+                                 description="The indicator alone starts a lane change, or a turn below 32 km/h.\n" +
+                                             "Stopping for lights, speed limits and other speed changes also need alpha longitudinal, " +
+                                             "in the developer settings. Supervision is required.")
     always_on_dm_toggle = BigParamControl("always-on driver monitor", "AlwaysOnDM", description="Monitor the driver even when openpilot is not engaged.")
     enable_openpilot = BigParamControl("enable openpilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description="Enable to use openpilot driver assistance.\n" +

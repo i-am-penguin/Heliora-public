@@ -41,7 +41,6 @@ COMFORT_DECEL_LIMIT = 2.5
 COMFORT_JERK_LIMIT = 2.0
 EMERGENCY_JERK_LIMIT = 5.0
 PLANNER_DT_S = 0.05
-TTC_EMERGENCY_S = 2.6
 TTC_EARLY_S = 4.0
 CUTIN_MAX_RANGE_M = 85.0
 PED_MAX_RANGE_M = 95.0
@@ -50,6 +49,8 @@ PED_CORRIDOR_M = 4.2
 CUTIN_CORRIDOR_M = 4.1
 STATIONARY_LEAD_V = 0.8
 VEHICLE_IN_WAY_M = 2.0  # half our width plus half of the other car's, and a bit of room
+NEAREST_STOP_M = 2.0  # stopping this far behind a lead is still fine
+STOPPED_LEAD_NOISE_V = 1.0
 STOCK_PLAN_DECEL = 2.0  # m/s^2: the stock plan handles a lead that needs less than this
 LEAD_BRAKES_DECEL = 2.0  # m/s^2 needed behind a lead that brakes, to brake for its stop right away
 CAMERA_TO_BUMPER_M = 1.52  # detector distances start at the camera, radarState's at the bumper
@@ -334,9 +335,13 @@ def same_vehicle(detected: LeadCandidate, lead: LeadCandidate) -> bool:
 
 
 def needs_more_than_stock(v_ego: float, lead: LeadCandidate) -> bool:
-  """The stock plan follows and stops behind ordinary leads by itself. Taking those over upsets its following distance."""
-  return (-decel_to_hold_gap(v_ego, lead.v_lead, lead.d_rel) >= STOCK_PLAN_DECEL
-          or time_to_collision(lead.d_rel, v_ego, lead.v_lead) < TTC_EMERGENCY_S)
+  """The stock plan follows and stops behind ordinary leads by itself. Taking those over upsets its following distance.
+
+  Time to collision alone says nothing here: every normal stop behind a queue ends with less than 2.6 s of it, and on a
+  recorded drive that turned a stop at 2 m/s^2 into one at the limit. So does a stopped car that reads as reversing slowly.
+  """
+  v_lead = 0.0 if -STOPPED_LEAD_NOISE_V < lead.v_lead < 0.0 else lead.v_lead
+  return -decel_to_hold_gap(v_ego, v_lead, lead.d_rel, margin_m=NEAREST_STOP_M) >= STOCK_PLAN_DECEL
 
 
 def lead_brakes_accel(v_ego: float, leads: Any) -> float:

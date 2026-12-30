@@ -9,7 +9,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.heliora import fsd_runtime
-from openpilot.selfdrive.heliora.fsd_parity import TESLA_ACCEL_MAX, TESLA_ACCEL_MIN, TL_RED
+from openpilot.selfdrive.heliora.fsd_parity import FSDInputs, FSDOutputs, FSDPlanner, TESLA_ACCEL_MAX, TESLA_ACCEL_MIN, TL_RED
 from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime, apply_longitudinal
 from openpilot.selfdrive.heliora.mapfusion.schema import FusedMap, Maneuver
 from tools.heliora_sim.replay_fsd import SERVICES, MemoryParams, ReplaySM
@@ -290,6 +290,23 @@ def test_outputs_are_published():
   assert store.get("HelioraFSDAutoLaneChangeDir") == store.get("HelioraFSDLaneChangeProposal") == "left"
   assert "tap left indicator" in store.get("HelioraFSDAdvisory")
   assert store.get("HelioraFSDLaneChangeChimeNow") is True
+
+
+@pytest.mark.parametrize("out, value", [
+  (FSDOutputs(), "none"), (FSDOutputs(indicator_is_for_route=True), "hold"), (FSDOutputs(indicator_is_for_route=True, proposed_lane_change="left"), "left"),
+])
+def test_an_indicator_for_the_route_is_not_for_a_lane_change(monkeypatch, out, value):
+  store = MemoryParams()
+  rt = FSDRuntime(store)
+  monkeypatch.setattr(rt.planner, "update", lambda inp: out)
+  rt.update(LiveSM())
+  assert store.get("HelioraFSDAutoLaneChangeDir") == value
+
+
+def test_where_an_indicator_is_for_the_route():
+  assert not FSDPlanner().update(FSDInputs(v_ego=15.0, lat_active=True)).indicator_is_for_route
+  for place in ("roundabout", "toll_gantry", "no_lane_change_zone"):
+    assert FSDPlanner().update(FSDInputs(v_ego=15.0, lat_active=True, **{place: True})).indicator_is_for_route, place
 
 
 @pytest.mark.parametrize("params", [None, "raises"])

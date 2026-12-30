@@ -244,3 +244,10 @@ class TestOnTheCar(unittest.TestCase):
   def test_a_stopped_car_that_seems_to_move_slowly(self):
     self.assertLess(self.run_overlay(6.0, one=lead(9.0, 3.0), tracks=[track("vehicle", 10.5, 0.0, 0.8)])[-1], -1.5)
     self.assertEqual(self.run_overlay(6.0, one=lead(9.0, 3.0), tracks=[track("vehicle", 10.5, 0.0, 2.8)])[-1], self.run_overlay(6.0, one=lead(9.0, 3.0))[-1])
+
+  def test_an_ordinary_stop_behind_a_queue_stays_ordinary(self):
+    """From a recorded drive: a stopped car that reads as reversing slowly. Time to collision goes below 2.6 s on every such stop."""
+    for v, gap, v_lead in ((7.1, 20.9, -0.8), (5.9, 14.8, -0.7), (4.1, 11.0, -0.5), (2.6, 7.1, -0.2), (1.4, 5.3, -0.3)):
+      with self.subTest(v=v):
+        self.assertEqual(self.run_overlay(v, one=lead(gap, v_lead), stock=-2.0)[-1], -2.0)
+    self.assertLess(self.run_overlay(7.0, one=lead(9.0, 0.0), stock=-2.0)[-1], -3.0, "this one is too close to stop gently")

@@ -11,10 +11,11 @@ Private fork of [commaai/openpilot](https://github.com/commaai/openpilot) `maste
 3. Adjacent-vehicle lateral buffer (`HelioraLateralBuffer`) — **integrated** (default OFF; toggleable in Driving settings or via `echo -n 1 > /data/params/d/HelioraLateralBuffer`). Uses Tesla blind-spot CAN signals (`DAS_status.DAS_blindSpotRearLeft` / `DAS_blindSpotRearRight`) and `modelV2` lane-line/road-edge geometry to shift `0.30` m away from a vehicle alongside, `0.40` m on Tesla's stronger warning and up to `0.50` m on its side-collision warning, at `≤ 0.20 m/s`, disabled below `15 km/h`, during lane changes, when both sides are occupied, or when the opposite lane line (`< 1.35 m`) or road edge (`< 1.45 m`) is close. No panda safety or steering torque/angle limits are modified.
 4. Longitudinal safety overlay (`HelioraLongitudinalSafety`) — **integrated** (default OFF). Adds to the stock plan's braking and never takes from it. Makes room for vehicles that cut in close, eases off for people at the edge of the road, escalates braking to the Tesla allowed floor (`-3.48 m/s^2`) when stopping distance or TTC is insufficient, and raises FCW. Panda safety limits and driver override are unchanged.
 5. UAE localisation — **integrated** (not yet tested on the car). Details below.
-6. FSD-parity overlays — see `FSD_PARITY.md`. Master param `HelioraFSD` follows the feature docs. Tesla Fleet nav stays default OFF. Tesla panda TX is unchanged.
+6. FSD-parity overlays — see `FSD_PARITY.md` for what works on the real car. Master param `HelioraFSD` follows the feature docs. Tesla Fleet nav stays default OFF. Tesla panda TX is unchanged.
 7. Laneless / faded-line steering — model path remains the steering source; Heliora lateral features degrade to road edges, Tesla DAS CAN, and adjacent vehicles when paint is missing. See `LANELESS.md`.
 8. Simulator plus fine-tuning of the driving model on an RTX 3090. The car keeps the genuine device driving model.
-9. Red lights — as in [sunnypilot](https://github.com/sunnypilot/sunnypilot), the driving model stops for lights the camera sees, and Tesla's own light data can add braking. `openpilot/selfdrive/heliora/sunnypilot/` holds sunnypilot's green light chime. See `docs/RED_LIGHTS.md`.
+9. Red lights — as in [sunnypilot](https://github.com/sunnypilot/sunnypilot), the driving model stops for lights the camera sees, and Tesla's own light data can add braking. See `docs/RED_LIGHTS.md`.
+10. Lane changes and turns from the indicator alone — sunnypilot's, without a nudge. `openpilot/selfdrive/heliora/sunnypilot/` holds sunnypilot's code for these and its green light chime.
 
 This project uses software from Haibin Wen and SUNNYPILOT LLC and is licensed under a custom license requiring permission for use.
 

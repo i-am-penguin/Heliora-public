@@ -119,6 +119,17 @@ def test_parked_check(device, capsys):
   assert "FAIL" not in out and all(f"PASS  {name}: 2" in out or f"PASS  {name}: 1" in out for name, _ in healthcheck.ONROAD_FEEDS.values())
 
 
+def test_parked_check_says_when_speed_control_is_off(device, capsys):
+  from opendbc.car.structs import car
+  device.update(ignition=True, started=True)
+  for speed_control in (False, True):
+    Params().put("CarParams", car.CarParams.new_message(openpilotLongitudinalControl=speed_control).to_bytes(), block=True)
+    assert healthcheck.check_parked(10, 3, 2)
+    out = capsys.readouterr().out
+    assert ("NOT WORKING  Speed control is off" in out) != speed_control
+    assert "NOT WORKING  Tesla's stop sign" in out, "no messages from the car in this test"
+
+
 def test_parked_check_names_each_broken_camera(device, capsys):
   device.update(ignition=True, started=True, silent=("wideRoadCameraState",), blank=("cabinCameraState",))
   assert not healthcheck.check_parked(10, 3, 2)
