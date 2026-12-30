@@ -17,7 +17,7 @@ from enum import StrEnum
 
 # Time budget for one lane change: driver reacts, the car crosses, and it settles again.
 CHANGE_BUDGET_S = 12.0
-DEFAULT_CHANGES = 3  # lanes to allow for when the lane count is unknown
+DEFAULT_CHANGES = 4  # lanes to allow for when the lane count is unknown
 HORIZON_MIN_M = 150.0
 HORIZON_MAX_M = 2000.0
 
@@ -30,11 +30,13 @@ EDGE_CONFIRM_S = 1.0      # a neighboring lane must be gone this long to count a
 LANE_CONFIRM_S = 0.3      # and seen this long to be offered again
 REMIND_EVERY_S = 8.0
 MAX_REMINDERS = 3
-STEER_REMIND_GAP_S = 3.0
+CHIME_GAP_S = 3.0         # never chime more often than this, whatever the reason
 URGENT_PER_CHANGE_S = 7.0
 
 SIGNAL_TIME_S = 5.0       # ask for the indicator this long before the maneuver itself
 SIGNAL_MIN_M = 60.0
+EXIT_SIGNAL_DECEL = 1.5   # for an exit also leave room to slow down, which waits for the indicator
+EXIT_SIGNAL_REACT_S = 2.0
 DESIRE_TIME_S = 4.0
 TURN_DESIRE_MAX_MS = 14.0
 LANE_CHANGE_MIN_MS = 8.94  # desire_helper does not start a change below 20 mph
@@ -226,6 +228,15 @@ def adjacent_lane_ok(line_y: float, outer_y: float, edge_y: float | None = None,
   return not (abs(edge_y - outer_y) < 0.6 and width < SHOULDER_WIDTH_MAX_M)
 
 
+def signal_distance_m(kind: Kind, v_ego: float) -> float:
+  """How far before the maneuver to ask for the indicator."""
+  v = max(v_ego, 0.0)
+  d = max(SIGNAL_MIN_M, v * SIGNAL_TIME_S)
+  if kind == Kind.EXIT:
+    d = max(d, (v * v - EXIT_SPEED_MS ** 2) / (2.0 * EXIT_SIGNAL_DECEL) + v * EXIT_SIGNAL_REACT_S)
+  return d
+
+
 def format_distance(distance_m: float) -> str:
   if distance_m >= 1000.0:
     return f"{distance_m / 1000.0:.1f} km"
@@ -234,29 +245,33 @@ def format_distance(distance_m: float) -> str:
 
 
 @dataclass
-class _Steady:
-  """A boolean that must hold its new value for a while before it flips."""
+class Steady:
+  """
+  A boolean that flips once enough evidence against its value has built up, on_s or off_s of it.
+  Single wrong frames only slow that down, so a wrong first reading cannot get stuck on a flickering lane line.
+  """
   on_s: float
   off_s: float
   value: bool | None = None
-  _since: float | None = None
+  _level: float = 0.0  # 0 is surely false, 1 surely true
+  _last_t: float = 0.0
 
   def update(self, raw: bool, t: float) -> bool:
     if self.value is None:
-      self.value = raw
-    elif raw == self.value:
-      self._since = None
+      self.value, self._level = raw, float(raw)
     else:
-      if self._since is None:
-        self._since = t
-      if t - self._since >= (self.on_s if raw else self.off_s):
-        self.value = raw
-        self._since = None
+      dt = max(0.0, t - self._last_t)
+      full_s = self.on_s if raw else self.off_s
+      step = dt / full_s if full_s > 0.0 else 1.0
+      self._level = min(1.0, self._level + step) if raw else max(0.0, self._level - step)
+      if self._level in (0.0, 1.0):
+        self.value = self._level == 1.0
+    self._last_t = t
     return self.value
 
 
-def _steady_lane() -> _Steady:
-  return _Steady(LANE_CONFIRM_S, EDGE_CONFIRM_S)
+def _steady_lane() -> Steady:
+  return Steady(LANE_CONFIRM_S, EDGE_CONFIRM_S)
 
 
 @dataclass
@@ -268,8 +283,8 @@ class NavLaneChangePlanner:
   _changes_done: int = 0
   _lane_index: int | None = None
   _lane_count: int = 0
-  _left: _Steady = field(default_factory=_steady_lane)
-  _right: _Steady = field(default_factory=_steady_lane)
+  _left: Steady = field(default_factory=_steady_lane)
+  _right: Steady = field(default_factory=_steady_lane)
   _was_changing: bool = False
   _change_side: str = "none"
   _change_blocked: bool = False
@@ -314,12 +329,12 @@ class NavLaneChangePlanner:
           self._lane_index += {"left": -1, "right": 1}.get(self._change_side, 0)
     self._was_changing = inp.lane_change_active
 
-  def _track_index(self, lanes: tuple[Lane, ...], left: bool, right: bool) -> None:
+  def _track_index(self, lanes: tuple[Lane, ...], left: bool, right: bool, between_lanes: bool) -> None:
     n = len(lanes)
     if n != self._lane_count:
       self._lane_count, self._lane_index = n, None
-    if not n:
-      return
+    if not n or between_lanes:
+      return  # neighbors seen while crossing belong to neither lane, and _track_change does the counting
     if not left and right:
       self._lane_index = 0
     elif not right and left:
@@ -392,15 +407,15 @@ class NavLaneChangePlanner:
         kind = Kind.RIGHT_EXIT
         self._roundabout_missed = True
 
-    if not inp.lane_change_active:  # halfway across, the neighbor lanes already belong to the next lane
-      self._track_index(inp.lanes, left, right)
+    self._track_index(inp.lanes, left, right, inp.lane_change_active or inp.t < self._settle_until)
     target, changes, in_position = self._target(inp, kind, side, left, right)
     commit = commit_distance_m(v)
     plan = NavLanePlan(kind=kind)
 
     # An overtake now would need a change back later, so stop offering them one change earlier.
     plan.hold_other_changes = dist <= planning_horizon_m(v, DEFAULT_CHANGES + 1)
-    if dist > planning_horizon_m(v, changes):
+    # Count the changes already made, or the car would pause between them on a wide road and run out of room.
+    if dist > planning_horizon_m(v, changes + self._changes_done):
       return plan
 
     label = self._label(kind, side, dist)
@@ -473,17 +488,17 @@ class NavLaneChangePlanner:
     urgent = time_left < changes * URGENT_PER_CHANGE_S
     plan.advisory = f"{label}: tap {target} indicator{' now' if urgent else ''}"
     since = inp.t - self._last_chime
-    if self._reminders == 0 or (self._reminders < MAX_REMINDERS and since >= REMIND_EVERY_S):
+    if self._reminders < MAX_REMINDERS and since >= (CHIME_GAP_S if self._reminders == 0 else REMIND_EVERY_S):
       self._reminders += 1
       self._urgent_sent = self._urgent_sent or urgent
       plan.chime = self._chime(inp.t)
-    elif urgent and not self._urgent_sent and since >= STEER_REMIND_GAP_S:
+    elif urgent and not self._urgent_sent and since >= CHIME_GAP_S:
       self._urgent_sent = True
       plan.chime = self._chime(inp.t)
     if inp.driver_steer == target:
       # The driver is moving over without signaling.
       plan.advisory = f"Indicator off: tap {target} indicator"
-      if not plan.chime and since >= STEER_REMIND_GAP_S:
+      if not plan.chime and since >= CHIME_GAP_S:
         plan.chime = self._chime(inp.t)
 
   def _final(self, inp: NavLaneInputs, plan: NavLanePlan, kind: Kind, side: str, dist: float, v: float, label: str) -> None:
@@ -496,7 +511,7 @@ class NavLaneChangePlanner:
       if kind == Kind.ROUNDABOUT and inp.left_indicator != inp.right_indicator and dist <= max(SIGNAL_MIN_M, v * SIGNAL_TIME_S):
         # Straight on is not signaled at the entry. Right would tell others the car leaves at the first exit.
         plan.advisory = f"{label}: indicator off"
-        if self._signal_reminders == 0:
+        if self._signal_reminders == 0 and inp.t - self._last_chime >= CHIME_GAP_S:
           self._signal_reminders = 1
           plan.chime = self._chime(inp.t)
       elif kind == Kind.ROUNDABOUT and not inp.lanes and inp.lane_left and not inp.lane_right:
@@ -516,10 +531,11 @@ class NavLaneChangePlanner:
       if dist <= max(SIGNAL_MIN_M, v * DESIRE_TIME_S):
         plan.desire = self._desire(kind, side, v)
       return
-    signal_m = max(SIGNAL_MIN_M, v * SIGNAL_TIME_S)
+    signal_m = signal_distance_m(kind, v)
     if dist <= signal_m and not opposite:
       plan.advisory = f"{label}: tap {side} indicator"
-      if self._signal_reminders == 0 or (self._signal_reminders == 1 and dist <= signal_m / 2.0):
+      due = self._signal_reminders == 0 or (self._signal_reminders == 1 and dist <= signal_m / 2.0)
+      if due and inp.t - self._last_chime >= CHIME_GAP_S:
         self._signal_reminders += 1
         plan.chime = self._chime(inp.t)
 
@@ -537,7 +553,8 @@ class NavLaneChangePlanner:
       return
     # A left indicator still on from the entry has to change to right, so ask then as well.
     plan.advisory = f"{label}: tap right indicator"
-    if self._signal_reminders == 0 or (self._signal_reminders == 1 and dist <= window / 2.0):
+    due = self._signal_reminders == 0 or (self._signal_reminders == 1 and dist <= window / 2.0)
+    if due and inp.t - self._last_chime >= CHIME_GAP_S:
       self._signal_reminders += 1
       plan.chime = self._chime(inp.t)
 
