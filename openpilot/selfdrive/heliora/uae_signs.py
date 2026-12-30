@@ -2,7 +2,7 @@
 Heliora UAE Camera-Based Traffic Sign Recognition & CAN/Camera/Map Speed-Limit Fusion.
 
 Pure-Python + NumPy runtime module (no cereal/GPU required for unit tests or simulation;
-uses onnxruntime when available on comma four QCS8550 or PC).
+the network runs through vision_runtime.py).
 
 Supported UAE sign classes:
   * Bilingual Arabic/English circular speed limits (30..160 km/h, incl. Eastern Arabic ٠١٢٣٤٥٦٧٨٩)
@@ -20,8 +20,11 @@ from collections.abc import Iterable, Sequence
 
 import numpy as np
 
+from openpilot.selfdrive.heliora import vision_runtime
 from openpilot.selfdrive.heliora.uae_sign_text import POSTED_LIMITS_KPH, read_sign_text
 
+
+DETECT_HZ = 2.0
 
 # Eastern Arabic (Arabic-Indic) and Persian/Urdu digit translation table
 _ARABIC_DIGIT_MAP = str.maketrans(
@@ -249,30 +252,25 @@ class UAESignDetector:
     return self._session is not None
 
   def _load_session(self) -> None:
+    assert self.model_path is not None
     try:
-      import onnxruntime as ort  # type: ignore[import-not-found]
-      providers = [p for p in ("QNNExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider")
-                   if p in ort.get_available_providers()]
-      if not providers:
-        providers = ["CPUExecutionProvider"]
-      self._session = ort.InferenceSession(str(self.model_path), providers=providers)
-      self._input_name = self._session.get_inputs()[0].name
+      self._session = vision_runtime.load(self.model_path, DETECT_HZ)
+      self._input_name = self._session.input_name
     except Exception:
       self._session = None
       self._input_name = None
 
   def _load_digit_session(self) -> None:
+    assert self.digit_model_path is not None
     try:
-      import onnxruntime as ort  # type: ignore[import-not-found]
-      providers = [p for p in ("QNNExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider")
-                   if p in ort.get_available_providers()]
-      if not providers:
-        providers = ["CPUExecutionProvider"]
-      self._digit_session = ort.InferenceSession(str(self.digit_model_path), providers=providers)
-      self._digit_input_name = self._digit_session.get_inputs()[0].name
+      self._digit_session = vision_runtime.load(self.digit_model_path, DETECT_HZ, watch=False)
+      self._digit_input_name = self._digit_session.input_name
     except Exception:
       self._digit_session = None
       self._digit_input_name = None
+
+  def due(self) -> bool:
+    return self._session is not None and self._session.due()
 
   def detect(self, frame_rgb: np.ndarray, timestamp_s: float, source_camera: str = "roadCameraState") -> list[SignDetection]:
     """Run ONNX inference on an HxWx3 RGB frame. Returns empty list if model not loaded."""

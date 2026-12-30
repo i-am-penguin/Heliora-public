@@ -2,8 +2,7 @@
 
 Uses the public sunnypilot speed-limit cutter + classifier (CC BY-NC-SA 4.0). The networks were made for
 speed signs. On comma's public demo drive they read red at green lights and on roads without a light.
-Inference is capped at 5 Hz so cutter (~30 ms) plus up to five classifier crops stays inside a comma four
-budget beside the driving model.
+It takes at most 2 looks a second, see vision_runtime.py.
 """
 from __future__ import annotations
 
@@ -14,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from openpilot.selfdrive.heliora import vision_runtime
 from openpilot.selfdrive.heliora.fsd_parity import TL_GREEN, TL_NONE, TL_RED, TL_YELLOW
 
 MODELS = Path(__file__).resolve().parent / "models"
@@ -32,7 +32,7 @@ FINETUNED_LABELS = {
   "give_way": "other_sign:give_way",
 }
 
-DETECT_HZ = 5.0
+DETECT_HZ = 2.0
 CUTTER_SCORE = 0.30
 MAX_BOXES = 5
 BAND_W = 896
@@ -107,25 +107,23 @@ class LightVision:
     self._classes: list[str] = []
     self._finetuned = False
     try:
-      import onnxruntime as ort  # type: ignore[import-not-found]
       if not CUTTER_PATH.exists() or not CLASSIFIER_PATH.exists():
         return
-      opts = ort.SessionOptions()
-      opts.intra_op_num_threads = 1
-      opts.inter_op_num_threads = 1
-      providers = ["CPUExecutionProvider"]
-      self._cutter = ort.InferenceSession(str(CUTTER_PATH), sess_options=opts, providers=providers)
+      self._cutter = vision_runtime.load(CUTTER_PATH, DETECT_HZ)
       if FINETUNED_CLASSIFIER_PATH.exists():
-        self._classifier = ort.InferenceSession(str(FINETUNED_CLASSIFIER_PATH), sess_options=opts, providers=providers)
+        self._classifier = vision_runtime.load(FINETUNED_CLASSIFIER_PATH, DETECT_HZ * MAX_BOXES, watch=False)
         self._classes = list(FINETUNED_CLASSES)
         self._finetuned = True
       else:
-        self._classifier = ort.InferenceSession(str(CLASSIFIER_PATH), sess_options=opts, providers=providers)
+        self._classifier = vision_runtime.load(CLASSIFIER_PATH, DETECT_HZ * MAX_BOXES, watch=False)
         contract = json.loads(CONTRACT_PATH.read_text())
         self._classes = list(contract["output"]["classes"])
       self.ready = True
     except Exception:
       self.ready = False
+
+  def due(self) -> bool:
+    return self.ready and self._cutter.due()
 
   def infer(self, rgb: np.ndarray) -> VisionLights:
     if not self.ready or rgb is None or rgb.ndim != 3:

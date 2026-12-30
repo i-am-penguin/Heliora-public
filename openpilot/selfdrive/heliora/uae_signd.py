@@ -13,12 +13,11 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
-from openpilot.selfdrive.heliora.uae_signs import SpeedLimitFusion, UAESignDetector
+from openpilot.selfdrive.heliora.uae_signs import DETECT_HZ, SpeedLimitFusion, UAESignDetector
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent / "models" / "heliora_uae_signs.onnx"
 DEFAULT_DIGIT_MODEL_PATH = Path(__file__).resolve().parent / "models" / "heliora_uae_speed_digits.onnx"
 DEFAULT_INPUT_SIZE = 416
-DETECT_HZ = 5.0
 
 
 def detector_enabled(heliora_uae: bool, sign_detector: bool, camera_signs: bool = True) -> bool:
@@ -104,7 +103,7 @@ def main() -> None:
     if buf is None:
       continue
     now = time.monotonic()
-    if now - last_run < 1.0 / DETECT_HZ:
+    if not (detector.due() if detector.ready else now - last_run >= 1.0 / DETECT_HZ):
       continue
     last_run = now
     sm.update(0)

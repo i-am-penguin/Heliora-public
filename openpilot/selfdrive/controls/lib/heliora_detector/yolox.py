@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 
+from openpilot.selfdrive.heliora import vision_runtime
+
 INPUT_SIZE = 416
 VIEW_W, VIEW_H = 640, 256
 COCO_PERSON = 0
@@ -31,7 +33,6 @@ KEEP_CLASSES = {
 # (plane, train, boat, lights, hydrant, signs, meters, bench, bird, cat, kite).
 DEBRIS_CLASSES = dict.fromkeys(set(range(80)) - set(KEEP_CLASSES) - {4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 33}, "debris")
 DEFAULT_MODEL = Path(__file__).resolve().parents[3] / "heliora" / "models" / "heliora_objects.onnx"
-COMPILED_MODEL = Path(__file__).resolve().parents[3] / "modeld" / "models" / "heliora_objects_tinygrad.safetensors"
 
 
 @dataclass
@@ -78,29 +79,9 @@ def _nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float = 0.45) -> list[i
   return keep
 
 
-class TinygradSession:
-  """The model compiled like the driving model, with the one onnxruntime call that is used here. The comma has no onnxruntime."""
-
-  def __init__(self, name: str):
-    from tinygrad.tensor import Tensor
-    from openpilot.selfdrive.modeld.helpers import load_model
-    artifact = load_model(name)
-    self._run = artifact["run"]
-    ((self._input, (shape, dtype, device)),) = artifact["input_specs"].items()
-    self._host = np.zeros(shape, dtype=dtype)
-    self._host_buffer = Tensor(self._host, device="NPY")._buffer()
-    self._tensor = Tensor(self._host, device=device).contiguous().realize()
-    self._outputs = {k: Tensor(np.zeros(s, dtype=t), device=d).contiguous().realize() for k, (s, t, d) in artifact["output_specs"].items()}
-
-  def run(self, _names, inputs: dict[str, np.ndarray]) -> list[np.ndarray]:
-    self._host[:] = next(iter(inputs.values()))
-    self._tensor._buffer().copy_from(self._host_buffer)
-    self._run(output_buffers=self._outputs, **{self._input: self._tensor})
-    return [out.numpy() for out in self._outputs.values()]
-
-
 class YoloxNano:
   input_h = input_w = INPUT_SIZE
+  hz = 5.0  # looks a second, see vision_runtime.py
 
   def __init__(self, model_path: str | Path | None = None, score_thr: float = 0.35):
     self.model_path = Path(model_path) if model_path else DEFAULT_MODEL
@@ -113,19 +94,19 @@ class YoloxNano:
 
   def _load(self) -> None:
     try:
-      if self.model_path == DEFAULT_MODEL and COMPILED_MODEL.exists():
-        self.session = TinygradSession(DEFAULT_MODEL.stem)
-      elif self.model_path.exists():
-        import importlib
-        ort = importlib.import_module("onnxruntime")
-        self.session = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
-        self.input_name = self.session.get_inputs()[0].name
-      else:
-        self.fallback_reason = f"missing model {self.model_path.name}"
-        return
+      self.session = vision_runtime.load(self.model_path, self.hz)
+      self.input_name = self.session.input_name
       self.available = True
     except Exception as exc:
       self.fallback_reason = f"object detector failed to load: {exc}"
+
+  def due(self) -> bool:
+    """Whether to take a look now. False while there is no time for it next to the driving software."""
+    return self.available and self.session.due()
+
+  @property
+  def paused_for(self) -> str:
+    return self.session.paused_for if self.available else ""
 
   def infer(self, image_bgr: np.ndarray) -> list[Detection]:
     if not self.available or self.session is None:

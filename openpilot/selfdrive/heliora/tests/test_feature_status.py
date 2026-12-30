@@ -7,11 +7,11 @@ from openpilot.selfdrive.heliora.feature_status import AUTOPILOT_BUS, UI_MAP_ADD
 GOOD = {"DAS_road": {}, "DAS_status": {}, "DAS_status2": {}, "DAS_bodyControls": {}}
 
 
-def report(speed_control=True, enabled=(), nav=False, onnxruntime=True, detector_compiled=False, bus=AUTOPILOT_BUS, **messages):
+def report(speed_control=True, enabled=(), nav=False, onnxruntime=True, bus=AUTOPILOT_BUS, **messages):
   packer = CANPacker("tesla_model3_party")
   values = {k: v for k, v in (GOOD | messages).items() if v is not None}
   frames = [packer.make_can_msg(name, bus, signals) for name, signals in values.items()] + ([(UI_MAP_ADDR, bytes(8), 1)] if nav else [])
-  return missing_features(speed_control, frames, lambda key: key in enabled, onnxruntime, detector_compiled)
+  return missing_features(speed_control, frames, lambda key: key in enabled, onnxruntime)
 
 
 def test_nothing_missing():
@@ -42,11 +42,6 @@ def test_other_buses_do_not_count():
 
 def test_only_options_that_are_on_are_named():
   assert report(onnxruntime=False) == []
-  assert len(report(onnxruntime=False, enabled=("HelioraVisionLights", "HelioraUAESignDetector"))) == 2
+  assert len(report(onnxruntime=False, enabled=("HelioraVisionLights", "HelioraObjectDetector"))) == 2
   assert len(report(enabled=("HelioraTeslaNav",))) == 1
   assert report(enabled=("HelioraTeslaNav",), nav=True) == []
-
-
-@pytest.mark.parametrize("onnxruntime, compiled, works", [(True, False, True), (False, True, True), (False, False, False)])
-def test_object_detector(onnxruntime, compiled, works):
-  assert (report(enabled=("HelioraObjectDetector",), onnxruntime=onnxruntime, detector_compiled=compiled) == []) == works
