@@ -19,7 +19,7 @@ from tools.heliora_sim.generator import (
 )
 from tools.heliora_sim.gpu_harness.carla_runner import is_carla_available, run_carla_scenario
 from tools.heliora_sim.gpu_harness.metadrive_runner import is_metadrive_available, run_metadrive_scenario
-from tools.heliora_sim.perception import RealisticPerception
+from tools.heliora_sim.perception import RANGE_M, RealisticPerception, weather_bin
 from tools.heliora_sim.physics import (
   DT_MODEL,
   DT_SIM,
@@ -129,6 +129,8 @@ def run_controls_full_scenario(spec: FullScenarioSpec, stack: BranchStack,
       apply_speed_governor, governor_speed_ms, reliable_range_m,
       NIGHT_CROSSING_CAP_KPH, URBAN_NIGHT_CAP_KPH,
     )
+    # Slow down when the weather hides the road, as in realworld/closed_loop.py
+    stack.long_safety_obj.visibility_range_m = RANGE_M["vehicle"][weather_bin(spec.env.weather)]
     stack.long_safety_obj.night = night
     stack.long_safety_obj.crossing_or_urban = bool(night and (urban or "dubai" in str(getattr(spec, "scenario_id", "")).lower() or "pedestrian" in str(getattr(spec, "description", "")).lower()))
     ped_ctx = stack.long_safety_obj.crossing_or_urban
