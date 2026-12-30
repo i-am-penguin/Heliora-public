@@ -34,7 +34,6 @@ OBJECT_TRACKS_MAX_AGE_S = 0.5
 CROSSING_MARGIN = 3.0  # m to somebody who crosses
 CROSSING_WAIT_DIST = 10.0  # m
 CROSSING_MIN_DECEL = 0.6  # m/s^2, below this there is time to wait and see
-CROSSING_EASE_OFF_DECEL = 1.2  # m/s^2, while it may still be noise
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 
@@ -227,10 +226,10 @@ class LongitudinalPlanner:
         output_a_target_mpc = min(output_a_target_mpc, -need)
       elif v_ego < 1.0 and min(lead.dRel for lead in crossing) < CROSSING_WAIT_DIST:
         output_a_target_mpc = min(output_a_target_mpc, -CROSSING_MIN_DECEL)  # let them pass before driving off
-    if self.crossing_users.maybe:
-      need = max(required_decel(v_ego, lead.dRel, lead.vLead, 0.0, CROSSING_MARGIN) for lead in self.crossing_users.maybe)
+    for lead, hardest in self.crossing_users.maybe:
+      need = required_decel(v_ego, lead.dRel, lead.vLead, 0.0, CROSSING_MARGIN)
       if need > CROSSING_MIN_DECEL:
-        output_a_target_mpc = min(output_a_target_mpc, -min(need, CROSSING_EASE_OFF_DECEL))
+        output_a_target_mpc = min(output_a_target_mpc, -min(need, hardest))
     output_a_target_mpc = min(output_a_target_mpc, self.early_brake.update(v_ego, leads, a_prev))
     output_should_stop_mpc = should_stop(v_ego, output_a_target_mpc)
     curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll, conservative=self.uae_curve_slowdown)
@@ -269,7 +268,7 @@ class LongitudinalPlanner:
     self.heliora_long_safety.das_aeb = bool(getattr(cs, "stockAeb", False))
     self.heliora_long_safety.das_fcw = bool(getattr(cs, "stockFcw", False))
     safety = self.heliora_long_safety.apply_radar(
-      v_ego, self.output_a_target, sm['radarState'], object_tracks=object_tracks, path_x=path.x, path_y=path.y,
+      v_ego, self.output_a_target, sm['radarState'], object_tracks={"available": True, "tracks": self.crossing_users.users},
       measured_leads=present_leads(*checked_leads),
     )
     if self.heliora_long_safety.enabled:

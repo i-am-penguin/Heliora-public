@@ -53,7 +53,9 @@ VEHICLE_IN_WAY_M = 2.0  # half our width plus half of the other car's, and a bit
 STOCK_PLAN_DECEL = 2.0  # m/s^2: the stock plan handles a lead that needs less than this
 LEAD_BRAKES_DECEL = 2.0  # m/s^2 needed behind a lead that brakes, to brake for its stop right away
 CAMERA_TO_BUMPER_M = 1.52  # detector distances start at the camera, radarState's at the bumper
-SAME_VEHICLE_M = 5.0
+SAME_VEHICLE_M = 5.0  # a detection this close to a lead of the driving model is that lead
+SAME_VEHICLE_RATIO = 0.3  # or within this part of the distance, because the detector may be that far off
+SAME_VEHICLE_SLOWER = 0.7  # m/s: unless the detector is sure that it is this much slower, such as a stopped car that seems to move
 ANIMAL_IN_WAY_M = 2.3  # up to 3 m long
 # A person at the edge of the road may step out. Ease off, but don't brake hard for somebody who only stands there.
 ROADSIDE_PERSON_M = 3.4
@@ -325,6 +327,12 @@ def decel_to_hold_gap(v_ego: float, v_lead: float, gap_m: float, margin_m: float
   return -(rel * rel) / (2.0 * usable)
 
 
+def same_vehicle(detected: LeadCandidate, lead: LeadCandidate) -> bool:
+  """Whether a detection adds nothing to a lead. The driving model usually measures the speed of a vehicle better."""
+  return (abs(detected.d_rel - lead.d_rel) <= max(SAME_VEHICLE_M, SAME_VEHICLE_RATIO * lead.d_rel)
+          and detected.v_lead > lead.v_lead - SAME_VEHICLE_SLOWER)
+
+
 def needs_more_than_stock(v_ego: float, lead: LeadCandidate) -> bool:
   """The stock plan follows and stops behind ordinary leads by itself. Taking those over upsets its following distance."""
   return (-decel_to_hold_gap(v_ego, lead.v_lead, lead.d_rel) >= STOCK_PLAN_DECEL
@@ -531,10 +539,9 @@ class HelioraLongitudinalSafety:
     lead_two = _lead_from_radar(getattr(radar_state, "leadTwo", None) if radar_state is not None else None)
     if not self.enabled:
       return escalate_braking(v_ego, a_target, None, enabled=False, a_min=self.a_min, a_max=self.a_max)
-    known = [lead.d_rel for lead in (lead_one, lead_two) if lead is not None]
-    # The driving model measures the speed of a vehicle better than the detector does
+    known = [lead for lead in (lead_one, lead_two) if lead is not None]
     extra = [c for c in leads_from_object_tracks(object_tracks, path_x=path_x, path_y=path_y)
-             if c.kind != "vehicle" or all(abs(c.d_rel - d) > SAME_VEHICLE_M for d in known)]
+             if c.kind != "vehicle" or not any(same_vehicle(c, lead) for lead in known)]
     roadside = [c for c in extra if c.kind in ("pedestrian", "cyclist") and abs(c.y_rel) >= IN_PATH_HALF_WIDTH_M]
     extra = [c for c in extra if c not in roadside]
     too_close = [lead_one]
