@@ -31,6 +31,7 @@ MAX_RANGE_T = 6.0  # s
 HISTORY_T = 1.5  # s
 MAX_GONE_T = 0.6  # s
 MIN_LOOKS = 2  # one may be a false detection
+MAYBE_LOOKS = 3  # the first two don't tell which way they walk, which is not enough to slow down for somebody who may just stand there
 SAME_SIGMAS = 2.0  # two tracks this close together, in terms of their error, are one person seen in two views
 SAME_SIDE_M = 1.5  # but never further apart than this to the side, or it is somebody who walks next to them
 # Expected noise of one look. The real noise is measured while driving, and may be higher.
@@ -39,7 +40,7 @@ SIDE_NOISE_RATIO = 0.015  # of the distance to the side, because an error in ran
 FRESH_NOISE = 0.6  # of the error: the rest stays the same from look to look, so it doesn't look like movement
 SURE_IN_WAY = 0.6  # chance that they really are in the way, to brake as hard as it takes
 MAYBE_IN_WAY = 0.12  # to ease off, more the surer it gets
-EASE_OFF_V = [1.4, 3.0]  # m/s^2, from maybe to sure
+EASE_OFF_V = [0.5, 3.0]  # m/s^2, from maybe to sure
 WALKS = ((0.0, 0.7), (0.8, 0.05), (1.4, 0.05), (2.2, 0.05), (-0.8, 0.05), (-1.4, 0.05), (-2.2, 0.05))  # m/s across our path, and how common
 APPEARS_T = 2.5  # s: somebody first seen this close was hidden, so they are probably walking into the road rather than waiting
 APPEARS_WAITING = 0.2  # how much less common it then is that they stand still or walk away
@@ -113,7 +114,7 @@ class CrossingUsers:
     self.owner: dict[tuple[int, str], int] = {}  # whose track it is, in seen
     # Who seems to be in the way or to start crossing, but it may still be noise, and the hardest braking for it in m/s^2
     self.maybe: list[tuple[Lead, float]] = []
-    self.users: list[SimpleNamespace] = []  # everybody who was seen more than once, averaged, as tracks relative to our path
+    self.users: list[SimpleNamespace] = []  # everybody who was seen often enough, averaged, as tracks relative to our path
     self.t = 0.0
     self.travelled = 0.0
     self.people = 0
@@ -204,7 +205,8 @@ class CrossingUsers:
       speed = min(v_ego, max(0.0, vx) + SPEED_SIGMAS * error / noise * FRESH_NOISE * float(recent[:, 3].mean()))
       error *= self.noise_scale
     side_error = float(recent[:, 4].mean())
-    self._add_user(cls, recent, speed, side_error)
+    if cls == "vehicle" or len(c.looks) >= MAYBE_LOOKS:
+      self._add_user(cls, recent, speed, side_error)
     age = self.t - recent[:, 0]
     d = float(np.mean(recent[:, 1])) - self.travelled
     t_arrive = max(d, 0.0) / max(v_ego, 1.0)
@@ -217,7 +219,7 @@ class CrossingUsers:
         user = Lead(max(d, 0.0), 0.0, 0.0)
         if chance > SURE_IN_WAY:
           out.append(user)
-        else:
+        elif len(c.looks) >= MAYBE_LOOKS:
           self.maybe.append((user, float(np.interp(chance, [MAYBE_IN_WAY, SURE_IN_WAY], EASE_OFF_V))))
       return
     if abs(vy) < vx or abs(vy) < MIN_LAT_V[cls]:

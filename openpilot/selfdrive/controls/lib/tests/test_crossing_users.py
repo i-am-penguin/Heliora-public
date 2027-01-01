@@ -96,9 +96,14 @@ class TestCrossingUsers(unittest.TestCase):
     noticed = sum(any(s or m for s, m, _ in measured_drive(11.0, 45.0, y, vy, seed)[:20]) for seed in range(100) for y, vy in ((0.0, 0.0), (-4.0, 1.4)))
     self.assertGreater(noticed, 185)
 
+  def test_two_looks_at_somebody_beside_the_road_change_nothing(self):
+    for seed in range(20):
+      out = measured_drive(25.0, 50.0, -4.5, 0.0, seed, seconds=8 * DT_MDL)
+      self.assertFalse(any(s or m or u for s, m, u in out))
+
   def test_brakes_harder_the_surer_it_is(self):
     hardest = [h for seed in range(50) for _, maybe, _ in measured_drive(11.0, 45.0, -3.0, 1.4, seed) for _, h in maybe]
-    self.assertGreaterEqual(min(hardest), 1.4)
+    self.assertGreaterEqual(min(hardest), 0.5)
     self.assertLessEqual(max(hardest), 3.0)
     self.assertGreater(max(hardest), 2.5)
 

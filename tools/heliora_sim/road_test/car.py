@@ -166,7 +166,15 @@ class Detector:
                      [0.3, 0.37, 0.75, 1.81, 2.13, 2.13], [0.93, 0.75, 0.82, 0.59, 0.36, 0.05], [0.93, 0.64, 0.41, 0.05, 0.01, 0.0]])
   VEHICLES = np.array([[0.04, 0.04, 0.04, 0.05, -0.03, 0.05], [0.12, 0.12, 0.11, 0.18, 0.15, 0.25],
                        [0.34, 0.29, 0.44, 0.63, 0.91, 1.27], [0.98, 0.94, 0.87, 0.79, 0.62, 0.38], [0.98, 0.91, 0.72, 0.45, 0.19, 0.08]])
-  FALSE_PEOPLE, FALSE_PEOPLE_AHEAD = 0.10, 0.001  # per look, beside our path and in it
+  # People it sees where nobody is, 71 times in 2,080 looks of the far view in the recorded drives. Most are a thing beside the
+  # road that looks like somebody for a while, so they stay where they are. In our path there was none: that chance is a guess.
+  FALSE_PEOPLE, FALSE_PEOPLE_AHEAD = 0.034, 0.001  # new ones per look
+  FALSE_SHARES = (0.0, 0.05, 0.25, 0.5, 0.75, 0.95, 1.0)
+  FALSE_AHEAD_M = (16.6, 27.2, 45.8, 59.0, 73.9, 105.6, 133.1)
+  FALSE_SIDE_M = (2.6, 4.3, 7.0, 8.5, 12.7, 17.0, 31.1)
+  FALSE_LAST_S = (0.1, 0.1, 0.1, 0.1, 0.4, 1.4, 2.3)
+  FALSE_SEEN = 0.81  # in how many of the looks meanwhile
+  FALSE_JUMPS = 1.4  # from one look to the next, they move this much more than the error of real people does
   SIDE = {"far": math.tan(math.radians(15.7)), "near": math.tan(math.radians(30.5)), "wide": math.tan(math.radians(57.5))}  # half the width of each view
   CLASSES = {"pedestrian": "pedestrian", "bicycle": "cyclist", "animal": "animal"}
   ANIMAL_FOUND = 0.6  # a guess. In photos the detector found 54% of the animals that were 40 px tall and 79% at 80 px
@@ -179,6 +187,7 @@ class Detector:
     self.rng = np.random.default_rng(seed)
     self.reach = RANGE_M["pedestrian"][weather] / RANGE_M["pedestrian"]["day"]
     self.errors: dict[str, _Seen] = {}
+    self.nobody: list[dict] = []  # false people
     self.tracks: dict[tuple[str, str], dict] = {}
     self.next_id = 0
     self.frame = 0
@@ -195,6 +204,29 @@ class Detector:
     self.frame += 1
     self.on_the_way.append([{k: v for k, v in tr.items() if k not in ("t", "missed")} for tr in self.tracks.values()])
     return self.on_the_way[0]
+
+  def _false_people(self, t: float, v_ego: float) -> dict[str, tuple[str, float, float, float, float]]:
+    def draw(values: tuple) -> float:
+      return float(np.interp(self.rng.random(), self.FALSE_SHARES, values))
+
+    for ahead, chance in ((False, self.FALSE_PEOPLE), (True, self.FALSE_PEOPLE_AHEAD)):
+      if self.rng.random() < chance:
+        side = self.rng.uniform(-1.6, 1.6) if ahead else self.rng.choice([-1, 1]) * draw(self.FALSE_SIDE_M)
+        error = _Seen(self.rng)
+        error.always = np.zeros(2)  # it is in the measured positions already
+        self.nobody.append({"name": f"nobody{self.frame}{ahead}", "gap": draw(self.FALSE_AHEAD_M), "side": float(side),
+                            "t": t, "until": t + draw(self.FALSE_LAST_S), "error": error})
+    found = {}
+    for one in self.nobody:
+      one["gap"] -= v_ego * (t - one["t"])
+      new, one["t"] = one["t"] == t, t
+      error = self.FALSE_JUMPS * one["error"].look(t, 1.0)[0]
+      if one["gap"] > 2.0 and (new or self.rng.random() < self.FALSE_SEEN):
+        _, spread, side_spread, _, _ = (float(np.interp(one["gap"], self.FAR_M, row)) for row in self.PEOPLE)
+        found[one["name"]] = ("pedestrian", float(one["gap"] * max(0.3, 1.0 + spread * error[0])), float(one["side"] + side_spread * error[1]),
+                              spread * one["gap"], side_spread)
+    self.nobody = [one for one in self.nobody if t < one["until"] and one["gap"] > 2.0]
+    return found
 
   def _look(self, view: str, objects: list[dict], ego_d: float, v_ego: float) -> None:
     t = self.frame * DT_MODEL
@@ -214,10 +246,7 @@ class Detector:
         d, y = distance * max(0.3, 1.0 + bias + spread * error[0]), side + side_spread * error[1]
         found[obj["name"]] = cls, float(d), float(y), spread * distance, side_spread
     if view == "far":
-      for ahead, chance in ((False, self.FALSE_PEOPLE), (True, self.FALSE_PEOPLE_AHEAD)):
-        if self.rng.random() < chance:
-          side = self.rng.uniform(-1.6, 1.6) if ahead else self.rng.choice([-1, 1]) * self.rng.uniform(1.6, 10.0)
-          found[f"nobody{self.frame}{ahead}"] = "pedestrian", float(self.rng.uniform(15.0, 80.0)), float(side), 4.0, 0.9
+      found |= self._false_people(t, v_ego)
 
     for (track_view, name), tr in list(self.tracks.items()):
       if track_view == view and name not in found:
