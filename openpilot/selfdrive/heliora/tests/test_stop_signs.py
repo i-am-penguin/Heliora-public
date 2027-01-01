@@ -9,7 +9,7 @@ import numpy as np
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.heliora_detector.detectord import _publish
 from openpilot.selfdrive.controls.plannerd import new_signs
-from openpilot.selfdrive.heliora.stop_signs import MAP_PATH, SeenSign, StopSignMap, StopSignPlanner, sign_face
+from openpilot.selfdrive.heliora.stop_signs import MAP_PATH, SeenSign, StopSignMap, StopSignPlanner, is_give_way, locate_signs, sign_face
 from openpilot.selfdrive.test.driving_chain import KPH, Drive
 
 SIGN_M = 90.0
@@ -31,6 +31,10 @@ def signs(at=SIGN_M, right=3.0, reach=45.0, prob=0.7, aspect=0.95, scale=1.0, mi
 def lookalike(**face):
   see = signs()
   return lambda s: [replace(sign, **face) for sign in see(s)]
+
+
+def kind(name, see):
+  return lambda s: [replace(sign, kind=name) for sign in see(s)]
 
 
 def drive(see, kph=40, seconds=20.0, each=None, enabled=True):
@@ -154,9 +158,96 @@ class TestStopSigns(unittest.TestCase):
       outcomes.append(planner.tracker.nearest() is not None)
     self.assertEqual(outcomes, [False, True])
 
+  def test_a_give_way_sign_slows_the_car(self):
+    for kph in (30, 50):
+      with self.subTest(kph=kph):
+        car = drive(kind("giveWay", signs(prob=0.1)), kph, seconds=30.0)
+        self.assertLess(min(car.speeds), 30 * KPH)
+        self.assertGreater(min(car.speeds), 20 * KPH)
+        self.assertGreater(car.x, SIGN_M + 50.0)
+        self.assertGreaterEqual(car.hardest, -2.5)
+
+  def test_stops_at_a_give_way_sign_for_somebody(self):
+    for coming in (False, True):
+      with self.subTest(coming=coming):
+        planner, see = StopSignPlanner(DT_MDL), kind("giveWay", signs(miss=0.0))
+        s, v, a, hold = 0.0, 30 * KPH, 0.0, False
+        for i in range(round(20.0 / DT_MDL)):
+          limit, hold = planner.update(v, a, see(s) if i % 5 == 0 else None, coming=coming and i < 300)
+          a = min(limit, float(np.clip(30 * KPH - v, -0.5, 1.0)))
+          v = max(0.0, v + a * DT_MDL)
+          s += v * DT_MDL
+        self.assertEqual(hold, coming)  # also after they are gone, because the camera can't see that the way is clear
+        if coming:
+          self.assertTrue(SIGN_M - 9.0 < s < SIGN_M - 1.0)
+
+  def test_give_way_signs_that_are_not_ours(self):
+    for name, see in {"side road": signs(right=10.0), "two looks": lambda s: signs(miss=0.0)(s) if 60.0 < s < 62.0 else []}.items():
+      with self.subTest(name):
+        self.assertGreater(min(drive(kind("giveWay", see)).speeds), 38 * KPH)
+
+  def test_a_mapped_give_way_sign_slows_the_car(self):
+    planner = StopSignPlanner(DT_MDL)
+    planner.tracker.set_mapped(40.0, "giveWay")
+    limits = [planner.update(50 * KPH, 0.0, []) for _ in range(20)]
+    self.assertLess(limits[-1][0], -0.5)
+    self.assertFalse(limits[-1][1])
+    self.assertEqual(planner.advisory, "Give way")
+
+  def test_stops_behind_a_school_bus(self):
+    for right in (-6.0, -2.5, 0.0, 3.0):  # coming the other way, ahead of us, in the next lane
+      with self.subTest(right=right):
+        car = drive(kind("stopArm", signs(right=right)), 40, seconds=40.0)
+        self.assertEqual(car.v, 0.0)
+        self.assertLess(car.x, SIGN_M - 9.0)
+        self.assertGreater(car.x, SIGN_M - 22.0)
+
+  def test_a_folded_stop_arm_means_nothing(self):
+    self.assertGreater(min(drive(kind("stopArm", signs(right=-2.5, aspect=0.4))).speeds), 38 * KPH)
+
+  def test_a_green_light_does_not_overrule_a_school_bus(self):
+    planner = StopSignPlanner(DT_MDL)
+    see, s = kind("stopArm", signs()), 0.0
+    while s < SIGN_M - 20.0:
+      accel, _ = planner.update(40 * KPH, 0.0, see(s), light_m=SIGN_M - 14.0 - s)
+      s += 40 * KPH * DT_MDL
+    self.assertLess(accel, -1.0)
+    self.assertEqual(planner.advisory, "School bus")
+
+  def test_kinds_of_signs(self):
+    camera = SimpleNamespace(config=SimpleNamespace(focal_length=1000.0), direction=lambda x, y: (1.0, 0.0))
+    cut = SimpleNamespace(image=np.full((256, 640, 3), (30, 160, 210), np.uint8), step=1.0, to_frame=lambda box: box)  # all yellow
+    # A 3 m high bus 20 m away. Its stop arm is 22 pixels wide, and a real sign at that distance is 37
+    bus = SimpleNamespace(cls="bus", prob=0.8, box=(200.0, 50.0, 320.0, 200.0))
+
+    def see(x, size, *others, y=100.0):
+      sign = SimpleNamespace(cls="stop_sign", prob=0.8, box=(x, y, x + size, y + size))
+      (found,) = locate_signs(camera, cut, [sign, *others])
+      return found.kind, round(found.distance)
+    self.assertEqual(see(185.0, 22.5, bus), ("stopArm", 20))
+    self.assertEqual(see(185.0, 22.5), ("stop", 33))
+    self.assertEqual(see(185.0, 37.5, bus), ("stop", 20))
+    self.assertEqual(see(450.0, 22.5, bus), ("stop", 33))
+    self.assertEqual(see(185.0, 22.5, bus, y=55.0), ("stop", 33))  # a real one behind it, seen over its roof line
+    cut.image[:] = 200
+    self.assertEqual(see(185.0, 22.5, bus), ("stop", 33))  # a white van
+
+  def test_is_give_way(self):
+    y, x = np.mgrid[-40:41, -40:41] / 30.0
+    edge = np.maximum(-y, (abs(x) * 2.0 + y) / 1.0)  # a triangle on its tip, in a box from -1 to 1
+    background, white, red = (120, 130, 125), (220, 220, 220), (40, 30, 170)
+    box = (10.0, 10.0, 70.0, 70.0)
+    give_way = np.select([edge[..., None] < 0.6, edge[..., None] < 1.0], [white, red], background).astype(np.uint8)
+    limit = np.select([np.hypot(x, y)[..., None] < 0.8, np.hypot(x, y)[..., None] < 1.0], [white, red], background).astype(np.uint8)
+    self.assertTrue(is_give_way(give_way, box))
+    self.assertFalse(is_give_way(give_way[::-1], box))  # a warning sign
+    self.assertFalse(is_give_way(limit, box))
+    self.assertFalse(is_give_way(np.full_like(limit, 120), box))
+
   def test_map_file(self):
     rows = json.loads(MAP_PATH.read_text())["stop_signs"]
     self.assertGreater(len(rows), 200)
+    self.assertGreater(len(json.loads(MAP_PATH.read_text())["give_way_signs"]), 200)
     lat, lon, heading = rows[0]
     back = math.radians(heading + 180.0)
     before = (lat + 50.0 * math.cos(back) / 111320.0, lon + 50.0 * math.sin(back) / (111320.0 * math.cos(math.radians(lat))))
@@ -182,7 +273,7 @@ class TestStopSigns(unittest.TestCase):
   def test_message_from_detector_to_planner(self):
     sent = {}
     pm = SimpleNamespace(send=lambda name, msg: sent.update({name: msg}))
-    _publish(pm, True, "", 1.0, [], 120.0, [SeenSign(30.0, 3.0, 0.9, 0.8, 0.5, 0.25)])
+    _publish(pm, True, "", 1.0, [], 120.0, [SeenSign(30.0, 3.0, 0.9, 0.8, 0.5, 0.25, "stopArm")])
 
     class SM(dict):
       updated = {"helioraObjectTracks": True}
@@ -191,7 +282,7 @@ class TestStopSigns(unittest.TestCase):
     assert signs_seen is not None
     (sign,) = signs_seen
     self.assertAlmostEqual(sign.distance, 30.0)
-    self.assertEqual((sign.right, sign.red, sign.corners), (3.0, 0.5, 0.25))
+    self.assertEqual((sign.right, sign.red, sign.corners, sign.kind), (3.0, 0.5, 0.25, "stopArm"))
     self.assertAlmostEqual(age, 0.22, places=3)
 
 

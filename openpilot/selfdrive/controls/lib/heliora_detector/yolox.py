@@ -125,7 +125,9 @@ class YoloxNano:
     return self.decode_classes(raw, scale, pad_x, pad_y, image_w, image_h, KEEP_CLASSES)
 
   def decode_classes(self, raw: np.ndarray, scale: float, pad_x: int, pad_y: int,
-                     image_w: int, image_h: int, keep: dict[int, str]) -> list[Detection]:
+                     image_w: int, image_h: int, keep: dict[int, str], least: float | None = None) -> list[Detection]:
+    """``least`` asks for everything with at least that score, even where another class is more likely."""
+    score_thr = self.score_thr if least is None else least
     pred = np.asarray(raw)
     if pred.ndim == 3:
       pred = pred[0]
@@ -148,7 +150,7 @@ class YoloxNano:
         pred[:, :2] = (pred[:, :2] + grid) * stride
         pred[:, 2:4] = np.exp(np.clip(pred[:, 2:4], -8.0, 8.0)) * stride
     # YOLOX ONNX export: [cx, cy, w, h, obj, cls...]
-    pred = pred[pred[:, 4] >= self.score_thr]
+    pred = pred[pred[:, 4] >= score_thr]
     boxes_cxcywh, cls_scores = pred[:, :4], pred[:, 5:]
     groups = {n: [c for c, m in keep.items() if m == n and c < cls_scores.shape[1]] for n in dict.fromkeys(keep.values())}
     groups = {n: ids for n, ids in groups.items() if ids}
@@ -160,8 +162,8 @@ class YoloxNano:
     names = np.array(list(groups))[best]
     cls_ids = np.array([ids[int(np.argmax(c[ids]))] for c, ids in zip(cls_scores, (groups[n] for n in names), strict=True)], dtype=int)
     others = [c for c in range(cls_scores.shape[1]) if c not in keep]
-    keep_mask = scores >= self.score_thr
-    if others:
+    keep_mask = scores >= score_thr
+    if others and least is None:
       keep_mask &= sure >= cls_scores[:, others].max(axis=1)
     boxes_cxcywh, scores, cls_ids, names = (v[keep_mask] for v in (boxes_cxcywh, scores, cls_ids, names))
     if len(scores) == 0:
@@ -195,6 +197,8 @@ class YoloxNano:
 # The planner acts on tracks from PLANNER_PROB on. The scores of the model are not equally honest for every class: at these ones it was
 # about as rarely wrong in recorded drives, so they are published as PLANNER_PROB. See tools/heliora_object_det/README.md.
 PLANNER_PROB = 0.55
+MAYBE_SCORE = 0.02
+BUS_SCORE = 0.3
 SURE_SCORE = {"pedestrian": 0.35, "cyclist": 0.30, "vehicle": 0.55, "animal": 0.25, "debris": 0.15}
 
 
@@ -223,7 +227,11 @@ class ObjectNet(YoloxNano):
     return self.look(image_bgr)[0]
 
   def look(self, image_bgr: np.ndarray) -> tuple[list[Detection], list[Detection]]:
-    """Road users, animals and debris, and apart from them the stop signs."""
+    """Road users, animals and debris, and apart from them the signs: "stop_sign", or "maybe_sign" with a very low score,
+    and every "bus", because a school bus carries a stop sign.
+
+    COCO has no give way sign, but the model takes one for a bad stop sign. The shape of a "maybe_sign" tells, see stop_signs.py.
+    """
     if not self.available:
       return [], []
     blob = image_bgr.astype(np.float32).transpose(2, 0, 1)[None]
@@ -235,7 +243,10 @@ class ObjectNet(YoloxNano):
     found += [d for d in seen if not any(_inside(d.box, f.box) > 0.5 for f in found)]
     for det in found:
       det.prob = float(np.interp(det.prob, (0.0, SURE_SCORE[det.cls], 1.0), (0.0, PLANNER_PROB, 1.0)))
-    signs = self.decode_classes(out, 1.0, 0, 0, self.input_w, self.input_h, {COCO_STOP_SIGN: "stop_sign"})
+    size = self.input_w, self.input_h
+    signs = self.decode_classes(out, 1.0, 0, 0, *size, {COCO_STOP_SIGN: "stop_sign"})
+    signs += self.decode_classes(out, 1.0, 0, 0, *size, {COCO_STOP_SIGN: "maybe_sign"}, MAYBE_SCORE)
+    signs += self.decode_classes(out, 1.0, 0, 0, *size, {COCO_BUS: "bus"}, BUS_SCORE)
     return found, signs
 
 
