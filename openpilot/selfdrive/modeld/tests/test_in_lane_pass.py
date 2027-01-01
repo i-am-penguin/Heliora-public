@@ -42,6 +42,18 @@ class TestInLanePass(unittest.TestCase):
       self.in_lane_pass.reset()
       self.assertIsNone(self.request(lead))
 
+  def test_moves_away_from_a_cone(self):
+    lines = [SimpleNamespace(x=LINE_X, y=STRAIGHT + side * 1.825) for side in (-1.0, 1.0)]
+    for side, half_width, moves in ((1.4, 0.2, True), (-1.4, 0.2, True), (0.5, 0.2, False), (2.2, 0.2, False)):
+      with self.subTest(side=side):
+        self.in_lane_pass.reset()
+        for _ in range(10):
+          offset = self.in_lane_pass.update((), *lines, V_EGO, DT_MDL, [(40.0, side, half_width)])
+        if moves:
+          self.assertLess(offset * side, 0.0)
+        else:
+          self.assertIsNone(offset)
+
   def test_waits_for_a_steady_detection(self):
     self.assertIsNone(self.request(stopped_car(), seconds=CONFIRM_TIME - DT_MDL))
 

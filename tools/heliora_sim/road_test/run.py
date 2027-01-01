@@ -22,7 +22,7 @@ from tools.heliora_sim.road_test.situations import all_scenarios
 
 KNOWN = Path(__file__).with_name("known_problems.json")
 MODES: dict[str, tuple[str, ...]] = {  # the families to test in each mode, those that its options are meant for
-  "shipped": (), "detector": ("people",), "options": ("people", "side_traffic", "public"),
+  "shipped": (), "detector": ("people", "roadworks"), "options": ("people", "side_traffic", "public", "roadworks"),
 }
 RECORD_SEEDS = (0, 1, 2)  # a problem that only shows up with some camera noise is a known problem too
 

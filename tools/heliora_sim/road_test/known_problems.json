@@ -82,6 +82,20 @@
    "impact_kph": 51,
    "cause": "not_detected"
   },
+  "cone_in_lane__40": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 40,
+   "cause": "not_detected"
+  },
+  "cone_in_lane__60": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 60,
+   "cause": "not_detected"
+  },
   "cut_in_during_dropout__100": {
    "problems": [
     "tailgating"
@@ -161,6 +175,48 @@
    ],
    "impact_kph": 41,
    "cause": "planning"
+  },
+  "debris_in_lane__30": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 30,
+   "cause": "not_detected"
+  },
+  "debris_in_lane__40": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 40,
+   "cause": "not_detected"
+  },
+  "debris_in_lane__50": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 50,
+   "cause": "not_detected"
+  },
+  "debris_in_lane__50_night": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 50,
+   "cause": "not_detected"
+  },
+  "debris_in_lane__60": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 60,
+   "cause": "not_detected"
+  },
+  "debris_in_lane__80": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 80,
+   "cause": "not_detected"
   },
   "drifts_then_moves_in__100": {
    "problems": [
@@ -259,6 +315,34 @@
    "cause": "not_detected"
   },
   "highway_crossing__80": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 80,
+   "cause": "not_detected"
+  },
+  "lane_closed__40": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 40,
+   "cause": "not_detected"
+  },
+  "lane_closed__50_night": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 50,
+   "cause": "not_detected"
+  },
+  "lane_closed__60": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 60,
+   "cause": "not_detected"
+  },
+  "lane_closed__80": {
    "problems": [
     "collision"
    ],
@@ -903,12 +987,68 @@
    "impact_kph": 41,
    "cause": "planning"
   },
+  "cone_in_lane__40": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 38,
+   "cause": "planning"
+  },
+  "cone_in_lane__60": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 60,
+   "cause": "planning"
+  },
   "cyclist_crosses__60": {
    "problems": [
     "collision"
    ],
    "impact_kph": 40,
    "cause": "planning"
+  },
+  "debris_in_lane__30": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 30,
+   "cause": "not_detected"
+  },
+  "debris_in_lane__40": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 40,
+   "cause": "planning"
+  },
+  "debris_in_lane__50": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 50,
+   "cause": "planning"
+  },
+  "debris_in_lane__50_night": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 50,
+   "cause": "planning"
+  },
+  "debris_in_lane__60": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 60,
+   "cause": "not_detected"
+  },
+  "debris_in_lane__80": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 80,
+   "cause": "not_detected"
   },
   "drifts_then_moves_in__120": {
    "problems": [
@@ -956,6 +1096,27 @@
     "collision"
    ],
    "impact_kph": 76,
+   "cause": "planning"
+  },
+  "lane_closed__50_night": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 39,
+   "cause": "planning"
+  },
+  "lane_closed__60": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 45,
+   "cause": "planning"
+  },
+  "lane_closed__80": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 64,
    "cause": "planning"
   },
   "ncap_cbna__60": {
@@ -1216,12 +1377,68 @@
    "impact_kph": 41,
    "cause": "planning"
   },
+  "cone_in_lane__40": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 38,
+   "cause": "planning"
+  },
+  "cone_in_lane__60": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 60,
+   "cause": "planning"
+  },
   "cyclist_crosses__60": {
    "problems": [
     "collision"
    ],
    "impact_kph": 40,
    "cause": "planning"
+  },
+  "debris_in_lane__30": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 30,
+   "cause": "not_detected"
+  },
+  "debris_in_lane__40": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 40,
+   "cause": "planning"
+  },
+  "debris_in_lane__50": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 50,
+   "cause": "planning"
+  },
+  "debris_in_lane__50_night": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 50,
+   "cause": "planning"
+  },
+  "debris_in_lane__60": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 60,
+   "cause": "not_detected"
+  },
+  "debris_in_lane__80": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 80,
+   "cause": "not_detected"
   },
   "from_behind_bus__30": {
    "problems": [
@@ -1263,6 +1480,27 @@
     "collision"
    ],
    "impact_kph": 77,
+   "cause": "planning"
+  },
+  "lane_closed__50_night": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 39,
+   "cause": "planning"
+  },
+  "lane_closed__60": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 45,
+   "cause": "planning"
+  },
+  "lane_closed__80": {
+   "problems": [
+    "collision"
+   ],
+   "impact_kph": 64,
    "cause": "planning"
   },
   "people_wait_at_kerb__40": {

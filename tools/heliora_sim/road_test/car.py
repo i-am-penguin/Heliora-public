@@ -6,7 +6,8 @@ LatControlAngle, LateralBufferController and the Tesla CarController.
 Modelled: the camera. The driving model itself does not run, so it is given no credit for slowing down by itself: its
 own acceleration request is always a little above the present one. The 2026 Model Y sends no radar tracks to openpilot,
 so leads come from vision alone. Pedestrians are not leads for the driving model here. The car sees them only through
-the object detector, which is one of the options that are off by default. The planner ignores debris.
+the object detector, which is one of the options that are off by default. Cones and debris are seen by
+the detector only as well.
 """
 from __future__ import annotations
 
@@ -22,8 +23,10 @@ from opendbc.car.structs import car
 from openpilot.cereal import custom, log
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.controls.lib.heliora_detector.tracker import FAST_V
+from openpilot.selfdrive.controls.lib.road_obstacles import RoadObstacles, lane_middle
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA, RadarD
 from openpilot.selfdrive.modeld.constants import ModelConstants
+from openpilot.selfdrive.modeld.in_lane_pass import InLanePass
 from tools.heliora_sim.branch_hooks import BranchStack, eval_lateral_buffer
 from tools.heliora_sim.perception import RANGE_M
 from tools.heliora_sim.physics import DT_MODEL, DT_SIM, EgoState, Road
@@ -39,7 +42,7 @@ OPTIONS = {  # what each mode turns on; the rest is off, as shipped
   "options": ("HelioraLongitudinalSafety", "HelioraObjectDetector", "HelioraLateralBuffer"),
 }
 DETECTOR_RANGE_M = 100.0  # for people by day
-SMALL = ("pedestrian", "animal", "debris")
+SMALL = ("pedestrian", "animal", "debris", "cone")
 
 
 class Messages(dict):
@@ -168,7 +171,15 @@ class Detector:
                        [0.3, 0.3, 0.4, 0.6, 0.7, 1.1], [0.98, 0.97, 0.94, 0.88, 0.75, 0.57]])
   FALSE_PEOPLE, FALSE_PEOPLE_AHEAD = 0.070, 0.001  # per look, beside our path and in it
   ROAD_SIDE = math.tan(math.radians(20.0))  # half the width of the road camera's view
-  CLASSES = {"pedestrian": "pedestrian", "bicycle": "cyclist", "animal": "animal"}
+  CLASSES = {"pedestrian": "pedestrian", "bicycle": "cyclist", "animal": "animal", "debris": "debris"}
+  # Debris, by its height in the far view, in photos of real roads. Here it is half a meter tall.
+  DEBRIS_PX, DEBRIS_FOUND = [8.0, 10.0, 16.0, 24.0, 40.0, 80.0], [0.0, 0.01, 0.09, 0.33, 0.61, 0.75]
+  DEBRIS_PX_M = 0.5 * 1141.5
+  # Cones, by evaluate_cones.py on 42 PandaSet drives: as the tables above, with the chance in the far and in the near view.
+  CONE_M = np.array([10.0, 22.5, 37.5, 52.5, 70.0])
+  CONES = np.array([[0.0, 0.12, 0.16, 0.08, 0.08], [0.13, 0.10, 0.25, 0.14, 0.14], [0.3, 0.33, 0.6, 0.5, 0.6],
+                    [0.6, 0.58, 0.59, 0.29, 0.0], [0.63, 0.27, 0.09, 0.02, 0.0]])
+  CONE_FRAMES = 10  # 2 looks a second
   ANIMAL_FOUND = 0.6  # a guess. In photos the detector found 52% of the animals that were 40 px tall and 75% at 80 px
   VIEW_M = {"far": 110.0, "near": 40.0, "wide": 15.0}  # further away than this is too small in the picture. Vehicles: twice as far
   LOST_LOOKS, LOST_S = 4, 1.0  # as in ObjectTracker
@@ -180,6 +191,7 @@ class Detector:
     self.tracks: dict[tuple[str, str], dict] = {}
     self.next_id = 0
     self.frame = 0
+    self.cones: list[dict] = []  # from the last look
 
   def _view(self, look: int, v_ego: float) -> str:
     if v_ego > FAST_V:
@@ -188,9 +200,27 @@ class Detector:
 
   def update(self, objects: list[dict], ego_d: float, v_ego: float) -> list[dict]:
     if self.frame % 2 == 0:
-      self._look(self._view(self.frame // 2, v_ego), objects, ego_d, v_ego)
+      # Debris was added when the detector took 5 looks a second, so it is only in every other round of views
+      seen = [o for o in objects if o["kind"] != "cone" and (o["kind"] != "debris" or self.frame // 8 % 2 == 0)]
+      self._look(self._view(self.frame // 2, v_ego), seen, ego_d, v_ego)
+    if self.frame % self.CONE_FRAMES == self.CONE_FRAMES // 2:
+      self._look_for_cones(self.frame // self.CONE_FRAMES, [o for o in objects if o["kind"] == "cone"], ego_d, v_ego)
     self.frame += 1
-    return [{k: v for k, v in tr.items() if k not in ("t", "missed")} for tr in self.tracks.values()]
+    return [{k: v for k, v in tr.items() if k not in ("t", "missed")} for tr in self.tracks.values()] + self.cones
+
+  def _look_for_cones(self, look: int, cones: list[dict], ego_d: float, v_ego: float) -> None:
+    near, self.cones = look % (4 if v_ego > FAST_V else 2) == 1, []
+    for obj in cones:
+      distance, side = obj["gap"] + RADAR_TO_CAMERA, obj["d"] - ego_d
+      if distance < (3.0 if near else 8.0) or abs(side) > (0.55 if near else 0.27) * distance:
+        continue
+      bias, spread, side_spread, far_chance, near_chance = (float(np.interp(distance / self.reach, self.CONE_M, r)) for r in self.CONES)
+      error, seen = self.errors.setdefault(obj["name"], _Seen(self.rng)).look(self.frame * DT_MODEL, near_chance if near else far_chance)
+      if seen:
+        self.next_id += 1
+        self.cones.append({"trackId": self.next_id, "class": "cone", "prob": 0.7, "vLead": 0.0, "vLat": 0.0,
+                           "dRelStd": spread * distance, "yRelStd": side_spread,
+                           "dRel": float(distance * max(0.3, 1.0 + bias + spread * error[0])), "yRel": float(side + side_spread * error[1])})
 
   def _look(self, view: str, objects: list[dict], ego_d: float, v_ego: float) -> None:
     t = self.frame * DT_MODEL
@@ -204,6 +234,9 @@ class Detector:
       bias, spread, side_spread, chance = (float(np.interp(distance / self.reach, self.FAR_M, row)) for row in table)
       if cls == "animal":
         chance = min(chance, self.ANIMAL_FOUND)
+      if cls == "debris":
+        zoom = 1.0 if view == "far" else 1.0 / 2.1
+        chance = 0.0 if view == "wide" else float(np.interp(zoom * self.DEBRIS_PX_M * self.reach / distance, self.DEBRIS_PX, self.DEBRIS_FOUND))
       error, seen = self.errors.setdefault(obj["name"], _Seen(self.rng)).look(t, chance)
       if seen:
         d, y = distance * max(0.3, 1.0 + bias + spread * error[0]), side + side_spread * error[1]
@@ -251,6 +284,7 @@ class Car:
     self.radard = RadarD()
     self.camera = Camera(sc)
     self.detector = Detector(sc.seed, sc.weather)
+    self.road_obstacles, self.in_lane_pass = RoadObstacles(), InLanePass()
     detector_on = "HelioraObjectDetector" in self.options
     self.sm = Messages()
     self.sm.alive["helioraObjectTracks"] = detector_on
@@ -314,9 +348,9 @@ class Car:
     return m
 
   def _tracks(self, ego: EgoState, vehicles: list[dict], small: list[dict]) -> custom.HelioraObjectTracks:
-    msg = custom.HelioraObjectTracks.new_message(available=True)
-    found = [o for o in vehicles + small if o["kind"] != "debris"]
-    msg.tracks = self.detector.update(found, ego.d, ego.v)
+    msg = custom.HelioraObjectTracks.new_message(available=True, frameAgeMs=CAMERA_DELAY_S * 1e3)
+    msg.tracks = self.detector.update(vehicles + small, ego.d, ego.v)
+    self.reported.update(o["name"] for o in small if o["kind"] == "cone" and self.detector.errors.get(o["name"]) is not None)
     self.reported.update(name for _, name in self.detector.tracks)
     return msg
 
@@ -338,7 +372,12 @@ class Car:
 
     from openpilot.selfdrive.controls.lib import heliora_longitudinal_safety as safety
     safety.ESCAPE_REQUEST_D = 0.0  # planner and steering are separate processes on the car, so this request never arrives
-    self.shift = eval_lateral_buffer(self.stack, sm["carState"], DT_MODEL, LANE_M) if "HelioraLateralBuffer" in self.options else 0.0
+    self.shift = 0.0
+    if "HelioraLateralBuffer" in self.options:
+      left, right = (SimpleNamespace(x=[0.0, 200.0], y=[ego.d + side] * 2) for side in (-LANE_M / 2, LANE_M / 2))
+      self.road_obstacles.update(sm["helioraObjectTracks"], ego.v, *lane_middle(left, right))
+      offset = self.in_lane_pass.update((), left, right, ego.v, DT_MODEL, self.road_obstacles.to_pass())
+      self.shift = eval_lateral_buffer(self.stack, sm["carState"], DT_MODEL, LANE_M, requested_offset=offset)
 
     v = max(6.0, ego.v)
     preview = max(6.0, min(28.0, 0.35 * ego.v + 4.0))

@@ -45,6 +45,7 @@ from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import chestnut_present, chestnut_compiled, load_model, wait_for_chestnut
+from openpilot.selfdrive.controls.lib.road_obstacles import RoadObstacles, lane_middle
 from openpilot.selfdrive.modeld.in_lane_pass import InLanePass
 from openpilot.selfdrive.modeld.lateral_offset import (
   CameraOffsetHelper,
@@ -346,6 +347,8 @@ def main(demo=False):
     sm_socks.append("helioraMultiCamPerception")
     # Optional on stock logs; fusion falls back when the feed is missing or stale.
     ignore_mc.append("helioraMultiCamPerception")
+  sm_socks.append("helioraObjectTracks")
+  ignore_mc.append("helioraObjectTracks")  # the detector is an option
   sm = SubMaster(sm_socks, ignore_alive=ignore_mc, ignore_avg_freq=ignore_mc, ignore_valid=ignore_mc)
 
   publish_state = PublishState()
@@ -375,6 +378,7 @@ def main(demo=False):
   camera_offset_helper = CameraOffsetHelper()
   lateral_buffer = LateralBufferController()
   in_lane_pass = InLanePass()
+  road_obstacles = RoadObstacles()
   pass_offset: float | None = None
   lateral_buffer_enabled = False
   multicam_fusion = MultiCamFusionEngine()
@@ -643,7 +647,10 @@ def main(demo=False):
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 
       last_lane_change_prob = float(lane_change_prob)
-      pass_offset = in_lane_pass.update(mv2.leadsV3, mv2.laneLines[1], mv2.laneLines[2], v_ego, DT_MDL)
+      tracks_age = (time.monotonic_ns() - sm.logMonoTime["helioraObjectTracks"]) * 1e-9
+      road_obstacles.update(sm["helioraObjectTracks"] if sm.seen["helioraObjectTracks"] and tracks_age < 0.5 else None, v_ego,
+                            *lane_middle(mv2.laneLines[1], mv2.laneLines[2]))
+      pass_offset = in_lane_pass.update(mv2.leadsV3, mv2.laneLines[1], mv2.laneLines[2], v_ego, DT_MDL, road_obstacles.to_pass())
       adj_left = None
       adj_right = None
       if len(mv2.leadsV3):

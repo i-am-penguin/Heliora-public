@@ -43,7 +43,8 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Roundabouts, left priority | speed control | From the map: slows on approach, yields to a car in the left blind spot. |
 | Pedestrians, cyclists, animals | speed control | The driving model brakes by itself. `HelioraObjectDetector` (off by default) adds earlier braking, see `tools/heliora_object_det/README.md`. |
 | Emergency vehicles | not working | It needs Tesla's side collision warning, which always reads 0. No siren detection. |
-| Cones, construction, debris, potholes | not working | The object detector sees debris but does not brake for it. Nothing detects cones or potholes. Map incidents can slow the car. |
+| Cones, construction, debris | partly, off by default, simulation only | With the object detector on, the car brakes for cones and debris in its way, slows down in roadworks and, with the lateral buffer on, moves over inside the lane. It sees cones from about 45 m and debris from about 25 m, which is too late to stop above 40 km/h. Barriers and delineator posts are not seen. |
+| Potholes | not working | Nothing detects them. Map incidents can slow the car. |
 | Double-parked cars, narrow roads with oncoming traffic | not working | Nothing detects them. The driving model steers around some of them. |
 | Merge / zipper | not working | Nothing measures the gap. |
 | School zones | speed control | From the map. School buses are not detected. |
@@ -242,7 +243,7 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | `HelioraFSDAutoLaneChange` | 1 | Propose LC; the indicator alone starts a lane change, or a turn below 32 km/h |
 | `HelioraFSDNav` | 1 | Nav desires + offline router; also starts `navd` |
 | `HelioraFSDVRU` | 1 | Ped / cyclist / animal stop |
-| `HelioraFSDConstruction` | 1 | Cones, debris, pothole cap |
+| `HelioraFSDConstruction` | 1 | Cones, debris, roadworks, pothole cap |
 | `HelioraFSDWeather` | 1 | Wiper / fog caps |
 | `HelioraFSDMRM` | 1 | Unresponsive slow-to-stop |
 | `HelioraFSDSpeedProfileEnable` | 1 | Chill / Standard / Hurry |

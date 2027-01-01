@@ -43,12 +43,12 @@ mode say nothing about the car's end-to-end model.
 
 ## Road Test Against a Skilled Driver (`road_test/`)
 
-399 driving scenarios from 115 situations, each driven by the car's real lead tracking, planner and controllers and by a model of a skilled human driver (UN Regulation 157: sees a hazard, needs 0.4 s to judge it and 0.75 s to react, then brakes at 0.774 g). A scenario fails when the car does worse than that driver has to: it hits something the driver avoids, leaves the lane, brakes for nothing, follows too closely, gets stuck or takes an unmarked bump too fast.
+427 driving scenarios from 124 situations, each driven by the car's real lead tracking, planner and controllers and by a model of a skilled human driver (UN Regulation 157: sees a hazard, needs 0.4 s to judge it and 0.75 s to react, then brakes at 0.774 g). A scenario fails when the car does worse than that driver has to: it hits something the driver avoids, leaves the lane, brakes for nothing, follows too closely, gets stuck or takes an unmarked bump too fast.
 
 - Everything: `python tools/heliora_sim/road_test/run.py`, with the optional features on: add `--options`
 - Part of it: `--only cut_in -v` (part of a name, or a family such as `public`)
 - As tests: `python tools/test_runner.py tools/heliora_sim/road_test/tests`. A problem listed in `known_problems.json` is reported as skipped; a new or clearly worse one fails. After a fix, run `run.py --record` and commit the file.
 
-The `public` family repeats openpilot's own braking manoeuvres and the Euro NCAP emergency braking tests.
+The `roadworks` family has cones and things on the road. The `public` family repeats openpilot's own braking manoeuvres and the Euro NCAP emergency braking tests.
 
 What it can't show: the driving model does not run, so what the camera reports (range, delay, noise) is an assumption, and as shipped the planner here is never told about people on foot. Tesla's own emergency braking is not simulated. Passing says that the planner and controls react well enough, not that the car is safe on the road.

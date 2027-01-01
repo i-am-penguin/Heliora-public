@@ -166,7 +166,7 @@ def test_published_tracks_reach_the_braking_overlay():
   assert [lead.v_lead for lead in leads] == pytest.approx([5.0, 5.0, 0.0], abs=0.2)
 
 
-def test_debris_is_reported_but_not_braked_for():
+def test_debris_is_nobody_who_may_step_into_our_way():
   pm = FakePubMaster()
   _publish(pm, True, "", 12.0, drive(15.0, 0.0, cls="debris", views=(FAR,)))
   out = pm.msg.helioraObjectTracks
@@ -189,7 +189,7 @@ class Stop(Exception):
   pass
 
 
-def run_daemon(monkeypatch, frames, params, available=True, camera="ok"):
+def run_daemon(monkeypatch, frames, params, available=True, camera="ok", cones=False):
   """The real detectord main loop with a fake camera, model, clock and bus. The car ahead drives 10 m/s slower."""
   sent, clock = [], [100.0]
 
@@ -227,10 +227,22 @@ def run_daemon(monkeypatch, frames, params, available=True, camera="ok"):
     paused_for = ""
 
     def due(self):
-      return True
+      return not cones or round((clock[0] - 100.0) / DT) % 2 == 0
 
     def infer(self, _):
       return [see(40.0 - 10.0 * (clock[0] - 100.0), view=current[0])[0]]
+
+  class Cones:
+    available = cones
+
+    def due(self):
+      return True
+
+    def next_view(self, _v_ego):
+      return FAR
+
+    def find(self, _image, view):
+      return [see(30.0, 2.0, "cone", view)[0]]
 
   def cut(buf, view, *args):
     current[0] = view
@@ -247,6 +259,7 @@ def run_daemon(monkeypatch, frames, params, available=True, camera="ok"):
   monkeypatch.setattr(detectord.messaging, "SubMaster", lambda _: sm)
   monkeypatch.setattr(detectord, "Ratekeeper", Rate)
   monkeypatch.setattr(detectord, "ObjectNet", Model)
+  monkeypatch.setattr(detectord, "ConeNet", Cones)
   monkeypatch.setattr(detectord, "time", SimpleNamespace(monotonic=lambda: clock[0]))
   monkeypatch.setattr(detectord, "cut_view", cut)
   streams = SimpleNamespace(VISION_STREAM_NARROW_ROAD="road", VISION_STREAM_WIDE_ROAD="wideRoad")
@@ -264,6 +277,17 @@ def test_daemon_tracks_a_lead(monkeypatch, switch):
   assert sorted(str(t.sourceCamera) for t in last.tracks) == ["road", "road", "wideRoad"]  # far, near and wide
   assert [t.vLead for t in last.tracks] == pytest.approx([10.0] * 3, abs=0.3)
   assert min(t.dRel for t in last.tracks) == pytest.approx(29.0, abs=0.3)
+
+
+def test_daemon_looks_for_cones_in_between(monkeypatch):
+  sent = run_daemon(monkeypatch, 12, {"HelioraObjectDetector"}, cones=True)
+  assert all(m.available for m in sent)
+  seen = [[str(getattr(t, "class")) for t in m.tracks].count("cone") for m in sent]
+  assert seen == [0, 1] * 6
+  found = [t for m in sent for t in m.tracks if str(getattr(t, "class")) == "cone"]
+  assert len({t.trackId for t in found}) == 6
+  assert all(t.vLead == 0.0 and t.prob >= 0.55 for t in found)
+  assert leads_from_object_tracks(sent[1]) == leads_from_object_tracks(sent[0])
 
 
 @pytest.mark.parametrize("kw, reason", [
