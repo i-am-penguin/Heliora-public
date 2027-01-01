@@ -179,7 +179,8 @@ class Detector:
   CONE_M = np.array([10.0, 22.5, 37.5, 52.5, 70.0])
   CONES = np.array([[0.0, 0.12, 0.16, 0.08, 0.08], [0.13, 0.10, 0.25, 0.14, 0.14], [0.3, 0.33, 0.6, 0.5, 0.6],
                     [0.6, 0.58, 0.59, 0.29, 0.0], [0.63, 0.27, 0.09, 0.02, 0.0]])
-  CONE_FRAMES = 10  # 2 looks a second
+  CONE_FRAMES = 10  # 2 looks a second up to 5 s after the last cone, otherwise 1
+  NEAR_CONES_FRAMES = 100
   ANIMAL_FOUND = 0.6  # a guess. In photos the detector found 52% of the animals that were 40 px tall and 75% at 80 px
   VIEW_M = {"far": 110.0, "near": 40.0, "wide": 15.0}  # further away than this is too small in the picture. Vehicles: twice as far
   LOST_LOOKS, LOST_S = 4, 1.0  # as in ObjectTracker
@@ -192,6 +193,7 @@ class Detector:
     self.next_id = 0
     self.frame = 0
     self.cones: list[dict] = []  # from the last look
+    self.cone_look, self.cone_frame = 0, -self.NEAR_CONES_FRAMES
 
   def _view(self, look: int, v_ego: float) -> str:
     if v_ego > FAST_V:
@@ -204,7 +206,11 @@ class Detector:
       seen = [o for o in objects if o["kind"] != "cone" and (o["kind"] != "debris" or self.frame // 8 % 2 == 0)]
       self._look(self._view(self.frame // 2, v_ego), seen, ego_d, v_ego)
     if self.frame % self.CONE_FRAMES == self.CONE_FRAMES // 2:
-      self._look_for_cones(self.frame // self.CONE_FRAMES, [o for o in objects if o["kind"] == "cone"], ego_d, v_ego)
+      if self.frame - self.cone_frame < self.NEAR_CONES_FRAMES or self.frame // self.CONE_FRAMES % 2 == 0:
+        self._look_for_cones(self.cone_look, [o for o in objects if o["kind"] == "cone"], ego_d, v_ego)
+        self.cone_look += 1
+        if self.cones:
+          self.cone_frame = self.frame
     self.frame += 1
     return [{k: v for k, v in tr.items() if k not in ("t", "missed")} for tr in self.tracks.values()] + self.cones
 

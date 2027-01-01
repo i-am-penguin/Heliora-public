@@ -1,4 +1,5 @@
 import math
+import time
 import unittest
 from types import SimpleNamespace
 from typing import Any
@@ -131,6 +132,17 @@ class TestCones(unittest.TestCase):
     if not net.available:
       self.skipTest(net.fallback_reason)
     self.assertEqual(net.find(np.full((VIEW_H, VIEW_W, 3), 114, np.uint8), FAR), [])
+
+  def test_looks_twice_as_often_near_cones(self):
+    net = ConeNet()
+    net.session, net.available = SimpleNamespace(due=lambda: True), True
+    now = time.monotonic()
+    net.looked_t = now - 0.6
+    self.assertFalse(net.due())
+    net.seen_t = now - 2.0
+    self.assertTrue(net.due())
+    net.seen_t, net.looked_t = now - 20.0, now - 1.0
+    self.assertTrue(net.due())
 
   def test_people_go_first(self):
     cones: Any = SimpleNamespace(due=lambda: True)

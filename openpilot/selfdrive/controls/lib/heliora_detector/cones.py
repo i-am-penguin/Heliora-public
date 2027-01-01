@@ -5,6 +5,8 @@ published weights exported at the size of our views, see tools/heliora_object_de
 """
 from __future__ import annotations
 
+import math
+import time
 from pathlib import Path
 
 import numpy as np
@@ -19,15 +21,22 @@ CONE_CLASSES = [48, 66]  # "Barrel/bucket" and "Traffic cone"
 # The score from which a box counts, per view: below it, boxes on nothing get more common than 2 in 1,000 looks.
 SURE_SCORE = {FAR.name: 0.10, NEAR.name: 0.20}
 MIN_SCORE = 0.08
+NEAR_CONES_S = 5.0  # after the last one
+IDLE_INTERVAL_S = 0.95
 
 
 class ConeNet(YoloxNano):
   input_h, input_w = VIEW_H, VIEW_W
-  hz = 2.0  # cones stand still, so this is enough
+  hz = 2.0  # near cones. Elsewhere half of that, to leave the time to the network that looks for people
 
   def __init__(self, model_path: str | Path | None = None):
     self.turn = 0
+    self.looked_t = self.seen_t = -math.inf
     super().__init__(model_path or MODEL, MIN_SCORE)
+
+  def due(self) -> bool:
+    now = time.monotonic()
+    return super().due() and (now - self.seen_t < NEAR_CONES_S or now - self.looked_t > IDLE_INTERVAL_S)
 
   def next_view(self, v_ego: float) -> View:
     """Mostly far ahead when driving fast, where the near view would show cones too late."""
@@ -38,6 +47,7 @@ class ConeNet(YoloxNano):
     """``image_bgr`` is the view as cut_view() makes it."""
     if not self.available:
       return []
+    self.looked_t = time.monotonic()
     blob = image_bgr[:, :, ::-1].astype(np.float32).transpose(2, 0, 1)[None] / 255.0
     boxes, scores = (out[0] for out in self.session.run(None, {self.input_name: blob}))
     if boxes.shape[0] == 4:
@@ -51,4 +61,6 @@ class ConeNet(YoloxNano):
     for i in _nms(boxes, best):
       x1, y1, x2, y2 = (float(v) for v in boxes[i])
       found.append(Detection("cone", float(np.interp(best[i], (0.0, SURE_SCORE[view.name], 1.0), (0.0, PLANNER_PROB, 1.0))), (x1, y1, x2, y2)))
+    if any(det.prob > PLANNER_PROB for det in found):
+      self.seen_t = self.looked_t
     return found

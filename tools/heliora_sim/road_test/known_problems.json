@@ -931,6 +931,12 @@
   }
  },
  "options": {
+  "between_cones__40": {
+   "problems": [
+    "stuck"
+   ],
+   "impact_kph": 0
+  },
   "camel_stands_in_road__100": {
    "problems": [
     "collision"
@@ -991,14 +997,14 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 38,
+   "impact_kph": 24,
    "cause": "planning"
   },
   "cone_in_lane__60": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 60,
+   "impact_kph": 58,
    "cause": "planning"
   },
   "cyclist_crosses__60": {
@@ -1102,21 +1108,21 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 39,
+   "impact_kph": 47,
    "cause": "planning"
   },
   "lane_closed__60": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 45,
+   "impact_kph": 36,
    "cause": "planning"
   },
   "lane_closed__80": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 64,
+   "impact_kph": 68,
    "cause": "planning"
   },
   "ncap_cbna__60": {
@@ -1321,6 +1327,12 @@
   }
  },
  "detector": {
+  "between_cones__40": {
+   "problems": [
+    "stuck"
+   ],
+   "impact_kph": 0
+  },
   "camel_stands_in_road__100": {
    "problems": [
     "collision"
@@ -1381,14 +1393,14 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 38,
+   "impact_kph": 24,
    "cause": "planning"
   },
   "cone_in_lane__60": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 60,
+   "impact_kph": 58,
    "cause": "planning"
   },
   "cyclist_crosses__60": {
@@ -1486,21 +1498,21 @@
    "problems": [
     "collision"
    ],
-   "impact_kph": 39,
+   "impact_kph": 47,
    "cause": "planning"
   },
   "lane_closed__60": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 45,
+   "impact_kph": 36,
    "cause": "planning"
   },
   "lane_closed__80": {
    "problems": [
     "collision"
    ],
-   "impact_kph": 64,
+   "impact_kph": 68,
    "cause": "planning"
   },
   "people_wait_at_kerb__40": {
