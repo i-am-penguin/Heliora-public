@@ -58,7 +58,7 @@ MAX_FRAME_DROP = 1.  # percent of the camera frames, as in selfdrived, which war
 
 # service: what it is called, and the options that use it. Each says itself whether its model is loaded
 DETECTORS = {
-  "helioraObjectTracks": ("people and objects", ("HelioraObjectDetector", "HelioraLongitudinalSafety")),
+  "helioraObjectTracks": ("people and objects", ("HelioraObjectDetector", "HelioraLongitudinalSafety", "HelioraStopSigns")),
   "helioraSpeedBumps": ("speed bumps", ("HelioraSpeedBumps",)),
   "helioraSiren": ("sirens", ("HelioraFSDEmergency",)),
 }

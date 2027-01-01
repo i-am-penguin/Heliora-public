@@ -32,8 +32,8 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Traffic lights | speed control | The driving model stops by itself. `DAS_road` also gives Tesla's own light color and stop line distance from 100 to 250 m away. Heliora adds braking only when a comfortable stop needs it (1 m/s²), so on the recorded drives it matches the model. |
 | Green-light chime | works | Tesla's light turning green, or the driving model wanting to go while the driver waits first in line. |
 | Creeping | speed control | Below about 1.2 m/s, creeps to 3.5 m before the line. |
-| Stop signs | not working | Tesla never reports stop signs here: `DAS_longCollisionWarning` always reads 15, "not available". The camera detector needs onnxruntime, which the comma does not have. |
-| Yield / give way | not working | Same detector as stop signs. Yielding at mapped roundabouts is below. |
+| Stop signs | speed control | The object detector finds the sign, `heliora/stop_signs.py` stops the car and holds it until the driver taps the accelerator (`HelioraStopSigns`). In simulation it stops in time up to 40 km/h by day and 30 km/h at night. Tesla never reports stop signs here: `DAS_longCollisionWarning` always reads 15, "not available". |
+| Yield / give way | not working | Nothing detects the sign on the comma yet. Yielding at mapped roundabouts is below. |
 | Lane changes | works | The indicator starts one after a second, without a nudge (from sunnypilot). It waits for a clear blind spot, does not cross the edge of the road, and one indicator gives one change. Heliora also proposes changes for a slow car ahead or the route. The driver must use the indicator. |
 | Blind-spot checks | works | Tesla's blind spot warnings block and abort lane changes. |
 | Turning at junctions | works | Below 32 km/h the indicator asks the driving model to turn (from sunnypilot), unless there is another lane on that side. On the recorded drives this covered every turn. |

@@ -11,6 +11,8 @@ radarState / modelV2 vehicle leads only.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
+from dataclasses import asdict
 
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
@@ -19,8 +21,9 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.controls.lib.heliora_detector.geometry import RoadCamera
 from openpilot.selfdrive.controls.lib.heliora_detector.tracker import ObjectTracker
-from openpilot.selfdrive.controls.lib.heliora_detector.views import WIDE, cut_off, cut_view, view_for_turn
+from openpilot.selfdrive.controls.lib.heliora_detector.views import FAR, NEAR, WIDE, cut_off, cut_view, view_for_turn
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import ObjectNet
+from openpilot.selfdrive.heliora.stop_signs import SeenSign, locate_signs
 
 CLASS_TO_CAPNP = {"pedestrian": "pedestrian", "cyclist": "cyclist", "vehicle": "vehicle", "animal": "animal", "debris": "debris"}
 MODEL_NAME = "heliora-objects-yolox-nano"
@@ -33,6 +36,13 @@ def _try_vision_client():
     return VisionIpcClient, VisionStreamType
   except Exception:
     return None, None
+
+
+def _is_on(params, key: str) -> bool:
+  try:
+    return params.get_bool(key)
+  except Exception:  # prebuilt params library from before this option
+    return False
 
 
 def mounted_camera(sm, wide: bool) -> RoadCamera | None:
@@ -49,7 +59,8 @@ def mounted_camera(sm, wide: bool) -> RoadCamera | None:
   return RoadCamera(cameras.wide_road, tuple(calib.rpyCalib), calib.height[0], from_device)
 
 
-def _publish(pm, available: bool, reason: str, inference_ms: float, tracks, frame_age_ms: float = 0.0) -> None:
+def _publish(pm, available: bool, reason: str, inference_ms: float, tracks, frame_age_ms: float = 0.0,
+             stop_signs: Sequence[SeenSign] = ()) -> None:
   msg = messaging.new_message("helioraObjectTracks")
   out = msg.helioraObjectTracks
   out.available = bool(available)
@@ -72,6 +83,7 @@ def _publish(pm, available: bool, reason: str, inference_ms: float, tracks, fram
     t.prob = float(tr.prob)
     t.sourceCamera = WIDE.camera if tr.view == WIDE.name else "road"
     t.occluded = False
+  out.stopSigns = [asdict(s) for s in stop_signs]
   pm.send("helioraObjectTracks", msg)
 
 
@@ -98,14 +110,9 @@ def main() -> None:
 
   while True:
     sm.update(0)
-    enabled = False
-    try:
-      enabled = params.get_bool("HelioraObjectDetector") or params.get_bool("HelioraLongitudinalSafety")
-    except Exception:
-      enabled = False
-
-    if not enabled:
-      _publish(pm, False, "HelioraObjectDetector/HelioraLongitudinalSafety off", 0.0, [])
+    objects = _is_on(params, "HelioraObjectDetector") or _is_on(params, "HelioraLongitudinalSafety")
+    if not objects and not _is_on(params, "HelioraStopSigns"):
+      _publish(pm, False, "HelioraObjectDetector/HelioraLongitudinalSafety/HelioraStopSigns off", 0.0, [])
       rk.keep_time()
       continue
 
@@ -123,7 +130,8 @@ def main() -> None:
       continue
 
     v_ego = float(sm["carState"].vEgo) if sm.seen["carState"] else 0.0
-    view = view_for_turn(frame_count, v_ego)
+    # Stop signs are far away, where the wide camera can't read them
+    view = view_for_turn(frame_count, v_ego) if objects else (FAR, NEAR)[frame_count % 2]
     frame_count += 1
     camera = mounted_camera(sm, view is WIDE)
     if camera is None:
@@ -150,12 +158,15 @@ def main() -> None:
 
     t0 = time.monotonic()
     cut = cut_view(buf, view, camera.horizon, camera.config.focal_length)
-    found = [(det, camera.locate(det, cut.to_frame(det.box))) for det in model.infer(cut.image) if not cut_off(view, det.box)]
+    seen, signs = model.look(cut.image)
+    stop_signs = locate_signs(camera, cut, signs)
+    # Only the options for people and vehicles may make the planner act on tracks
+    found = [(det, camera.locate(det, cut.to_frame(det.box))) for det in seen if not cut_off(view, det.box)] if objects else []
     now = time.monotonic()
     dt = max(0.05, now - last_t)
     last_t = now
     tracks = tracker.update(found, dt, v_ego, view.name)
-    _publish(pm, True, "", (now - t0) * 1000.0, tracks, now * 1000.0 - frame_ms)
+    _publish(pm, True, "", (now - t0) * 1000.0, tracks, now * 1000.0 - frame_ms, stop_signs)
     rk.keep_time()
 
 
