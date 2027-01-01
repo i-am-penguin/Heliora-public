@@ -2,6 +2,7 @@
 import pytest
 
 from opendbc.can.packer import CANPacker
+from openpilot.selfdrive.heliora import feature_status
 from openpilot.selfdrive.heliora.feature_status import AUTOPILOT_BUS, UI_MAP_ADDR, missing_features
 
 GOOD = {"DAS_road": {}, "DAS_status": {}, "DAS_status2": {}, "DAS_bodyControls": {}}
@@ -45,3 +46,9 @@ def test_only_options_that_are_on_are_named():
   assert len(report(onnxruntime=False, enabled=("HelioraVisionLights", "HelioraObjectDetector"))) == 2
   assert len(report(enabled=("HelioraTeslaNav",))) == 1
   assert report(enabled=("HelioraTeslaNav",), nav=True) == []
+
+
+def test_says_when_the_release_has_no_light_models(monkeypatch, tmp_path):
+  monkeypatch.setattr(feature_status, "CUTTER_PATH", tmp_path / "missing.onnx")
+  assert report() == []
+  assert "left out" in report(enabled=("HelioraVisionLights",))[0]
