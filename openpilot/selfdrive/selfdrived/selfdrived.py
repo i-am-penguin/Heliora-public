@@ -18,6 +18,7 @@ from openpilot.common.gps import get_gps_location_service
 
 from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.heliora.driving_confidence import DrivingConfidence, RoadView
+from openpilot.selfdrive.heliora.visibility import View, ViewAlert
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
@@ -83,7 +84,7 @@ class SelfdriveD:
     # TODO: de-couple selfdrived with card/conflate on carState without introducing controls mismatches
     self.car_state_sock = messaging.sub_sock('carState', timeout=20)
 
-    ignore = self.sensor_packets + self.gps_packets + ['alertDebug', 'lateralManeuverPlan', 'helioraSiren']
+    ignore = self.sensor_packets + self.gps_packets + ['alertDebug', 'lateralManeuverPlan', 'helioraSiren', 'helioraVisibility']
     if SIMULATION:
       ignore += ['cabinCameraState', 'managerState']
     if REPLAY:
@@ -93,7 +94,7 @@ class SelfdriveD:
                 'carOutput', 'driverMonitoringState', 'longitudinalPlan', 'deviceMotion', 'lateralDelay',
                 'managerState', 'vehicleParameters', 'radarState', 'lateralTorqueParameters',
                 'controlsState', 'carControl', 'driverAssistance', 'alertDebug', 'userBookmark',
-                'lateralManeuverPlan', 'helioraSiren'] + \
+                'lateralManeuverPlan', 'helioraSiren', 'helioraVisibility'] + \
                 self.camera_packets + self.sensor_packets + self.gps_packets
     try:
       from openpilot.cereal.services import SERVICE_LIST
@@ -142,6 +143,7 @@ class SelfdriveD:
     self.dm_uncertain_alerted = False
     self.state_machine = StateMachine()
     self.driving_confidence = DrivingConfidence(DT_CTRL)
+    self.view_alert = ViewAlert(DT_CTRL)
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
     # Determine startup event
@@ -478,6 +480,9 @@ class SelfdriveD:
 
     if self.sm.alive['helioraSiren'] and self.sm['helioraSiren'].heard:
       self.events.add(EventName.sirenHeard)
+    view = self.sm['helioraVisibility'].view.raw if self.sm.alive['helioraVisibility'] else 0
+    if self.view_alert.update(View(view), self.active):
+      self.events.add(EventName.poorVisibility)
 
     # Check for FCW
     stock_long_is_braking = self.enabled and not self.CP.openpilotLongitudinalControl and CS.aEgo < -1.25

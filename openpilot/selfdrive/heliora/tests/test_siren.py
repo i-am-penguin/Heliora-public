@@ -172,7 +172,7 @@ def test_a_merge_still_gets_its_own_braking():
   """Only the siren's own slowdown is that gentle"""
   def brakes(siren):
     planner = FSDPlanner()
-    return [planner.update(FSDInputs(v_ego=25.0, siren=siren, merge=True)).a_target for _ in range(60)][-1]
+    return [planner.update(FSDInputs(v_ego=25.0, siren=siren, merge=True, posted_limit_kph=70.0)).a_target for _ in range(60)][-1]
   assert brakes(True) == pytest.approx(brakes(False)) == pytest.approx(-CAP_BRAKE)
 
 

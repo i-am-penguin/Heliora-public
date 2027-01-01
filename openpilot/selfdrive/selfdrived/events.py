@@ -676,6 +676,15 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 2.),
   },
 
+  # Fog, dust, glare or a dirty lens, see heliora/visibility.py
+  EventName.poorVisibility: {
+    ET.WARNING: Alert(
+      "Poor Visibility",
+      "Be Ready to Take Over",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 2.),
+  },
+
   # Thrown when the fan is driven at >50% but is not rotating
   EventName.fanMalfunction: {
     ET.PERMANENT: NormalPermanentAlert("Fan Malfunction", "Contact comma.ai/support"),

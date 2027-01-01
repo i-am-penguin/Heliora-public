@@ -18,6 +18,7 @@ from openpilot.selfdrive.heliora.fsd_parity import (
   TL_RED,
   desire_to_nav,
 )
+from openpilot.selfdrive.heliora.gap_choice import BLIND_SPOT_UNAVAILABLE, TESLA_LANE, FrontTracker, LaneEnd, front_car, lane_end_m
 from openpilot.selfdrive.heliora.mapfusion.fusion import MapFusionEngine, advance
 from openpilot.selfdrive.heliora.mapfusion.providers import (
   GoogleProvider,
@@ -36,11 +37,15 @@ from openpilot.selfdrive.heliora.sunnypilot.green_light import GreenLightAlert
 from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
 from openpilot.selfdrive.heliora.uae_roundabout import RoundaboutMonitor, actors_from_tracks
 from openpilot.selfdrive.heliora.uae_rules import UAE_TZ, active_school_limit_kph, resolve_emirate
+from openpilot.selfdrive.heliora.visibility import View
 
 
 UNPROTECTED_TYPES = ("turn", "end of road", "uturn", "roundabout", "rotary")
 MERGE_ZONE_M = 400.0
+SIDE_MAX_AGE_S = 0.5  # modeld sends helioraMultiCamState at 20 Hz
+TRACKS_MAX_AGE_S = 0.5
 SIREN_MAX_AGE_S = 2.0
+VIEW_MAX_AGE_S = 2.0
 
 
 def _pbool(params, key: str, default: bool = False) -> bool:
@@ -78,6 +83,10 @@ def _pstr(params, key: str) -> str:
     return ""
 
 
+def _age_s(sm, service: str) -> float:
+  return (sm.logMonoTime["modelV2"] - sm.logMonoTime[service]) * 1e-9
+
+
 class FSDRuntime:
   def __init__(self, params=None):
     self.params = params
@@ -94,9 +103,12 @@ class FSDRuntime:
     self._last_advisory: str | None = None
     self.last_outputs = FSDOutputs()
     self.notice = ""  # from the planner, shown before our own advisory
+    self._route_turn = ""
     self.enabled = False
     self.map_fusion_enabled = False
     self._stop_line = StopLine()
+    self._lane_end = LaneEnd()
+    self._fronts = FrontTracker(), FrontTracker()
     self._green_light = GreenLightAlert()
     self._fusion = None
     self._fleet = None
@@ -199,6 +211,16 @@ class FSDRuntime:
       return bool(sm.seen["helioraSiren"] and age < SIREN_MAX_AGE_S and sm["helioraSiren"].heard)
     except Exception:
       return False
+
+  @staticmethod
+  def _view(sm) -> View:
+    try:
+      age = (sm.logMonoTime["carState"] - sm.logMonoTime["helioraVisibility"]) * 1e-9
+      if sm.seen["helioraVisibility"] and age < VIEW_MAX_AGE_S:
+        return View(sm["helioraVisibility"].view.raw)
+    except Exception:
+      pass
+    return View.good
 
   @staticmethod
   def _nav_age_s(sm) -> float:
@@ -307,6 +329,7 @@ class FSDRuntime:
         stds = [float(s) for s in mv.roadEdgeStds] if len(mv.roadEdgeStds) >= 2 else [None, None]
         inp.nav_lane_left_ok = adjacent_lane_ok(y[1], y[0], edges[0], stds[0])
         inp.nav_lane_right_ok = adjacent_lane_ok(y[2], y[3], edges[1], stds[1])
+        self._lanes_ahead(sm, inp, mv)
       inp.lane_change_active = str(mv.meta.laneChangeState) == "laneChangeStarting"
       # VRU proxy: e2e wants to stop with no vehicle lead
       if inp.model_should_stop and not inp.lead_present and inp.v_ego < 15.0:
@@ -325,6 +348,7 @@ class FSDRuntime:
     except Exception:
       pass
 
+    self._tesla_sides(sm, inp)
     try:
       if sm.alive.get("helioraMultiCamState", False) or (hasattr(sm, "alive") and sm.alive["helioraMultiCamState"]):
         mc = sm["helioraMultiCamState"]
@@ -338,6 +362,7 @@ class FSDRuntime:
       pass
 
     inp.siren = self._siren_heard(sm)
+    inp.view = self._view(sm)
 
     if self._fleet is not None:
       refresh = False
@@ -460,6 +485,36 @@ class FSDRuntime:
     inp.merge = dist < MERGE_ZONE_M and (mtype in ("merge", "fork", "on ramp") or "merge" in (mtype or ""))
     return inp
 
+  def _lanes_ahead(self, sm, inp: FSDInputs, mv) -> None:
+    lines = mv.laneLines
+    x = list(lines[1].x)
+    if str(mv.meta.laneChangeState) in ("laneChangeStarting", "laneChangeFinishing"):
+      self._lane_end = LaneEnd()  # the lines are about to be those of another lane
+    inp.lane_end_m = self._lane_end.update(lane_end_m(x, lines[1].y, lines[2].y, mv.laneLineProbs), inp.v_ego, PLANNER_DT_S)
+    if not sm.alive.get("helioraObjectTracks", False) or _age_s(sm, "helioraObjectTracks") > TRACKS_MAX_AGE_S:
+      return
+    msg = sm["helioraObjectTracks"]
+    inp.front_measured = bool(msg.available)
+    left, right = (front_car(msg.tracks, x, lines[a].y, lines[b].y) if there else None
+                   for a, b, there in ((1, 0, inp.lane_to_left), (2, 3, inp.lane_to_right)))
+    inp.front_left = self._fronts[0].update(left, inp.v_ego, PLANNER_DT_S)
+    inp.front_right = self._fronts[1].update(right, inp.v_ego, PLANNER_DT_S)
+
+  @staticmethod
+  def _tesla_sides(sm, inp: FSDInputs) -> None:
+    """What Tesla says about the lanes beside us. Anything but a fresh answer means that nobody knows."""
+    inp.left_known = inp.right_known = inp.tesla_lane_left = False
+    try:
+      if not sm.alive.get("helioraMultiCamState", False) or _age_s(sm, "helioraMultiCamState") > SIDE_MAX_AGE_S:
+        return
+      mc = sm["helioraMultiCamState"]
+      if mc.canVisionActive:
+        inp.left_known = mc.leftBlindspotLevel != BLIND_SPOT_UNAVAILABLE
+        inp.right_known = mc.rightBlindspotLevel != BLIND_SPOT_UNAVAILABLE
+        inp.tesla_lane_left = mc.autoLaneChangeState in TESLA_LANE["left"]
+    except Exception:
+      cloudlog.exception("Heliora: no blind spot signal")
+
   def _roundabout(self, sm, inp: FSDInputs, distance_m: float) -> None:
     try:
       actors = actors_from_tracks(sm["helioraObjectTracks"]) if sm.alive["helioraObjectTracks"] else []
@@ -500,16 +555,32 @@ class FSDRuntime:
     self._route_thread = threading.Thread(target=work, daemon=True)
     self._route_thread.start()
 
+  def _show(self, advisory: str) -> None:
+    """Clears it as well, or the last message stays on screen for the rest of the drive."""
+    if self.params is not None and advisory != self._last_advisory and (advisory or self._last_advisory is not None):
+      self._last_advisory = advisory
+      self.params.put("HelioraFSDAdvisory", advisory)
+
+  def junction(self, sm) -> tuple[str, bool]:
+    """Which way we turn, from the indicator or else the route, and whether Tesla sees a traffic light with a color."""
+    CS = sm["carState"]
+    turn = self._route_turn if CS.leftBlinker == CS.rightBlinker else "left" if CS.leftBlinker else "right"
+    return turn, _pint(self.params, "HelioraDASTrafficLight", TL_NONE) != TL_NONE or _pbool(self.params, "HelioraDASTrafficLightAhead")
+
   def update(self, sm) -> FSDOutputs:
     self.refresh_params()
     if not self.enabled:
+      self._route_turn = ""
       self.last_outputs = FSDOutputs()
+      self._show(self.notice)
       return self.last_outputs
     engaged = self._is_engaged(sm)
     if self._engaged and not engaged:
       self.planner.on_disengage()
     self._engaged = engaged
-    self.last_outputs = self.planner.update(self.build_inputs(sm))
+    inp = self.build_inputs(sm)
+    self._route_turn = {"turnLeft": "left", "turnRight": "right"}.get(inp.nav_desire, "") if inp.unprotected_turn else ""
+    self.last_outputs = self.planner.update(inp)
     try:
       if self._green_light.update(sm) and self.planner.enable_traffic:
         self.last_outputs.green_chime = True
@@ -520,11 +591,7 @@ class FSDRuntime:
       cloudlog.exception("Heliora green light alert failed")
     if self.params is not None:
       try:
-        # Clear it as well, or the last message stays on screen for the rest of the drive.
-        advisory = self.notice or self.last_outputs.advisory
-        if advisory != self._last_advisory:
-          self._last_advisory = advisory
-          self.params.put("HelioraFSDAdvisory", advisory)
+        self._show(self.notice or self.last_outputs.advisory)
         if self.last_outputs.green_chime:
           self.params.put_bool("HelioraFSDGreenChimeNow", True)
         if self.last_outputs.lane_change_chime:
@@ -532,7 +599,7 @@ class FSDRuntime:
         self.params.put("HelioraFSDDesire", self.last_outputs.desire)
         # Proposal is announced; desire_helper still requires the indicator before steering. "hold": the indicator is not for a lane change.
         proposal = self.last_outputs.proposed_lane_change
-        hold = proposal == "none" and self.last_outputs.indicator_is_for_route
+        hold = self.last_outputs.hold_indicator or (proposal == "none" and self.last_outputs.indicator_is_for_route)
         self.params.put("HelioraFSDAutoLaneChangeDir", "hold" if hold else proposal)
         self.params.put("HelioraFSDLaneChangeProposal", self.last_outputs.proposed_lane_change)
       except Exception:

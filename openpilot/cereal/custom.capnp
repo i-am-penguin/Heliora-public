@@ -156,7 +156,18 @@ struct HelioraSiren @0xf416ec09499d9d19 {
   inferenceMs @4 :Float32;
 }
 
-struct CustomReserved9 @0xa1680744031fdb2d {
+# How well the road camera sees. Written by visibilityd.
+struct HelioraVisibility @0xa1680744031fdb2d {
+  available @0 :Bool;
+  fallbackReason @1 :Text;
+  view @2 :View;
+  contrast @3 :Float32;         # around the horizon, in the last frame
+
+  enum View {
+    good @0;
+    poor @1;                    # less than about 300 m in fog
+    veryPoor @2;                # less than about 100 m
+  }
 }
 
 struct CustomReserved10 @0xcb9fd56c7057593a {

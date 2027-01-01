@@ -10,6 +10,7 @@ from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.heliora import fsd_runtime
 from openpilot.selfdrive.heliora.fsd_parity import FSDInputs, FSDOutputs, FSDPlanner, TESLA_ACCEL_MAX, TESLA_ACCEL_MIN, TL_RED
+from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime, apply_longitudinal
 from openpilot.selfdrive.heliora.mapfusion.schema import FusedMap, Maneuver
 from tools.heliora_sim.replay_fsd import SERVICES, MemoryParams, ReplaySM
@@ -36,6 +37,11 @@ class LiveSM(ReplaySM):
     setattr(obj, parts[-1], value)
     self.seen[service] = True
     return self
+
+
+def clear_sides(sm, state=6):
+  """Tesla's blind spot warnings arrive, and report nobody."""
+  return sm.set("helioraMultiCamState.canVisionActive", True).set("helioraMultiCamState.autoLaneChangeState", state)
 
 
 def inputs(sm, **params):
@@ -287,9 +293,98 @@ def test_a_failing_map_provider_is_contained(monkeypatch):
   assert (rt._fused, rt._fusion_busy) == (None, False)
 
 
+@pytest.mark.parametrize("car, nav, turn", [
+  ({"leftBlinker": True}, None, "left"), ({"rightBlinker": True}, ("turn", "left", 20.0), "right"), ({"leftBlinker": True, "rightBlinker": True}, None, ""),
+  ({}, ("turn", "left", 20.0), "left"), ({}, ("turn", "left", 200.0), ""), ({}, ("off ramp", "right", 20.0), ""),
+])
+def test_which_way_we_turn(car, nav, turn):
+  sm = LiveSM(**car)
+  if nav is not None:
+    for field, value in zip(("maneuverType", "maneuverModifier", "maneuverDistance"), nav, strict=True):
+      sm.set(f"navInstruction.{field}", value)
+  rt = FSDRuntime(MemoryParams())
+  rt.update(sm)
+  assert rt.junction(sm) == (turn, False)
+
+
+def test_the_planners_notice_is_shown_without_the_fsd_option():
+  store = MemoryParams({"HelioraFSD": False})
+  rt = FSDRuntime(store)
+  for notice in ("Waiting for crossing traffic", ""):
+    rt.notice = notice
+    rt.update(LiveSM())
+    assert store.get("HelioraFSDAdvisory") == notice
+
+
+@pytest.mark.parametrize("known, sm", [
+  (True, clear_sides(LiveSM())), (False, LiveSM()), (False, LiveSM().set("helioraMultiCamState.canVisionActive", False)),
+])
+def test_no_signal_means_nobody_knows(known, sm):
+  inp = inputs(sm)
+  assert (inp.left_known, inp.right_known, inp.tesla_lane_left) == (known, known, known)
+
+
+def test_an_old_or_unavailable_signal_is_not_known_either():
+  sm = clear_sides(LiveSM())
+  sm.logMonoTime["modelV2"] = int(0.6e9)
+  assert not inputs(sm).left_known
+  inp = inputs(clear_sides(LiveSM()).set("helioraMultiCamState.leftBlindspotLevel", 3))
+  assert (inp.left_known, inp.right_known) == (False, True)
+
+
+@pytest.mark.parametrize("state, offer", [(6, "left"), (8, "left"), (7, "none"), (1, "none"), (0, "none")])
+def test_tesla_can_only_speak_against_an_offer(state, offer):
+  def slow_lead(sm):
+    sm.set("radarState.leadOne.present", True).set("radarState.leadOne.dRel", 70.0).set("radarState.leadOne.vLead", 18.0)
+    return sm.set("modelV2.laneLines", [{"y": [y]} for y in (-5.4, -1.8, 1.8, 5.4)]).set("modelV2.laneLineProbs", [0.9] * 4)
+  assert FSDRuntime(MemoryParams()).update(slow_lead(clear_sides(LiveSM(), state))).proposed_lane_change == offer
+  busy = slow_lead(clear_sides(LiveSM(leftBlindspot=True), state))
+  assert FSDRuntime(MemoryParams()).update(busy).proposed_lane_change == "none", "the blind spot warning always wins"
+
+
+def road(**extra):
+  """Our lane and one on each side, seen up to 200 m ahead."""
+  x = [5.0 * i for i in range(41)]
+  sm = clear_sides(LiveSM(**extra)).set("modelV2.laneLines", [{"x": x, "y": [y] * 41} for y in (-5.4, -1.8, 1.8, 5.4)])
+  return sm.set("modelV2.laneLineProbs", [0.9] * 4)
+
+
+def test_the_indicator_holds_while_nobody_knows():
+  for known, value in ((True, "none"), (False, "hold")):
+    store = MemoryParams()
+    sm = road(leftBlinker=True).set("helioraMultiCamState.canVisionActive", known)
+    FSDRuntime(store).update(sm)
+    assert store.get("HelioraFSDAutoLaneChangeDir") == value
+
+
+def test_cars_ahead_in_the_next_lane_come_from_the_detector():
+  rt = FSDRuntime(MemoryParams())
+  sm = road().set("helioraObjectTracks.available", True)
+  sm.set("helioraObjectTracks.tracks", [{"class": "vehicle", "dRel": 40.0, "yRel": 3.6, "vLead": 20.0}, {"class": "vehicle", "dRel": 20.0, "yRel": 0.0}])
+  for _ in range(10):
+    inp = rt.build_inputs(sm)
+  assert inp.front_measured and inp.front_right is None
+  assert inp.front_left is not None and inp.front_left.gap == pytest.approx(40.0 - RADAR_TO_CAMERA, abs=3.0)
+  sm.logMonoTime["modelV2"] = int(0.6e9)
+  assert not rt.build_inputs(sm).front_measured
+
+
+def test_an_ending_lane_asks_for_the_one_beside_it():
+  rt, sm = FSDRuntime(MemoryParams()), road()
+  x = [5.0 * i for i in range(41)]
+  sm.set("modelV2.laneLines", [{"x": x, "y": y} for y in ([-5.4] * 41, [-1.8] * 41, [1.8 - 0.05 * max(0.0, d - 60.0) for d in x], [5.4] * 41)])
+  offers = []
+  for i in range(40):
+    if i:
+      sm.set("modelV2.laneLines", [{"x": x, "y": y} for y in (
+        [-5.4] * 41, [-1.8] * 41, [1.8 - 0.05 * max(0.0, d + 1.25 * i - 60.0) for d in x], [5.4] * 41)])
+    offers.append(rt.update(sm).proposed_lane_change)
+  assert offers[5] == "none" and offers[-1] == "left"
+
+
 def test_outputs_are_published():
   store = MemoryParams()
-  sm = LiveSM().set("radarState.leadOne.present", True).set("radarState.leadOne.dRel", 70.0).set("radarState.leadOne.vLead", 18.0)
+  sm = clear_sides(LiveSM()).set("radarState.leadOne.present", True).set("radarState.leadOne.dRel", 70.0).set("radarState.leadOne.vLead", 18.0)
   sm.set("modelV2.laneLines", [{"y": [y]} for y in (-5.4, -1.8, 1.8, 5.4)]).set("modelV2.laneLineProbs", [0.9] * 4)
   FSDRuntime(store).update(sm)
   assert store.get("HelioraFSDAutoLaneChangeDir") == store.get("HelioraFSDLaneChangeProposal") == "left"
@@ -366,6 +461,8 @@ def fuzz(seed):
     if overtaking and rng.random() < 0.9:
       sm.set("radarState.leadOne.present", True).set("radarState.leadOne.dRel", 70.0).set("radarState.leadOne.vLead", 18.0)
       sm.set("modelV2.laneLines", [{"y": [y]} for y in (-5.4, -1.8, 1.8, 5.4)]).set("modelV2.laneLineProbs", [0.9] * 4)
+    if rng.random() < 0.9:
+      clear_sides(sm)
     for s in SERVICES:
       sm.seen[s] = sm.seen[s] and rng.random() > 0.1
     out = rt.update(sm)

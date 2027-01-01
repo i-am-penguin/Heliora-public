@@ -361,3 +361,24 @@ def test_an_indicator_for_the_route_starts_nothing_by_itself():
   helper = run(DesireHelper(), car("right"), 5 * SECOND, follow_indicator=True, auto_lane_change_dir="hold")
   assert helper.lane_change_state == State.preLaneChange
   assert run(DesireHelper(), car("left", v=SLOW), 5, follow_indicator=True, auto_lane_change_dir="hold").desire == Desire.none
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_unknown_side_only_lets_the_driver_start_a_change(side):
+  """Tesla's blind spot warning has stopped. That is not the same as a clear lane."""
+  unknown = {f"{side}_known": False}
+  for kwargs in ({"follow_indicator": True}, {"auto_lane_change_dir": side}):
+    helper = run(DesireHelper(), car(side), 60, **kwargs, **unknown)
+    assert helper.lane_change_state == State.preLaneChange
+    run(helper, car(side, torque=2.0 if side == "left" else -2.0), **kwargs, **unknown)
+    assert helper.lane_change_state == State.laneChangeStarting
+    run(helper, car(side), 5, **kwargs, **unknown)
+    assert helper.lane_change_state == State.laneChangeStarting, "a running change goes on"
+
+
+def test_indicator_waits_a_full_second_after_the_signal_returns():
+  helper = run(DesireHelper(), car("left"), 60, follow_indicator=True, left_known=False)
+  run(helper, car("left"), 10, follow_indicator=True)
+  assert helper.lane_change_state == State.preLaneChange
+  run(helper, car("left"), 15, follow_indicator=True)
+  assert helper.lane_change_state == State.laneChangeStarting
