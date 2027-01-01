@@ -297,10 +297,19 @@ class TestConstructionSchoolMergeNarrow(unittest.TestCase):
     self.assertIn("narrow_oncoming", out.reasons)
     self.assertLess(out.lateral_offset_m, 0.0)
 
-  def test_zipper_waits(self):
+  def test_merge_waits_for_a_gap(self):
     p = FSDPlanner()
-    out = p.update(FSDInputs(v_ego=20.0, merge=True, merge_gap_s=0.8))
-    self.assertIn("zipper_wait", out.reasons)
+    for _ in range(60):
+      out = p.update(FSDInputs(v_ego=20.0, v_cruise=27.0, merge=True, posted_limit_kph=100.0, left_blinker=True, left_blindspot=True,
+                               lane_to_left=True, front_measured=True))
+    self.assertTrue(out.hold_indicator)
+    self.assertIn("match_gap", out.reasons)
+    self.assertLess(out.a_target, 0.0)
+
+  def test_merge_speed_follows_the_limit(self):
+    for measured, kph in ((True, 100.0), (False, 90.0)):
+      out = FSDPlanner().update(FSDInputs(v_ego=20.0, merge=True, posted_limit_kph=100.0, front_measured=measured))
+      self.assertAlmostEqual(out.v_cap_ms * 3.6, kph)
 
   def test_toll_holds_lane(self):
     p = FSDPlanner()

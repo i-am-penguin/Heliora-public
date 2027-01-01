@@ -34,8 +34,8 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Creeping | speed control | Below about 1.2 m/s, creeps to 3.5 m before the line. |
 | Stop signs | not working | Tesla never reports stop signs here: `DAS_longCollisionWarning` always reads 15, "not available". The camera detector needs onnxruntime, which the comma does not have. |
 | Yield / give way | not working | Same detector as stop signs. Yielding at mapped roundabouts is below. |
-| Lane changes | works | The indicator starts one after a second, without a nudge (from sunnypilot). It waits for a clear blind spot, does not cross the edge of the road, and one indicator gives one change. Heliora also proposes changes for a slow car ahead or the route. The driver must use the indicator. |
-| Blind-spot checks | works | Tesla's blind spot warnings block and abort lane changes. |
+| Lane changes | works | The indicator starts one after a second, without a nudge (from sunnypilot). It waits for a clear blind spot, does not cross the edge of the road, and one indicator gives one change. While Tesla's blind spot warning is missing or frozen, only a nudge starts a change. With speed control and the object detector on, the car also matches the speed of the cars ahead in that lane, and lets a car beside it pass. Heliora also proposes changes for a slow car ahead or the route. The driver must use the indicator. |
+| Blind-spot checks | works | Tesla's blind spot warnings block and abort lane changes. Tesla's "free lane" signal can only stop an offer to overtake, because it has contradicted those warnings on recorded drives. |
 | Turning at junctions | works | Below 32 km/h the indicator asks the driving model to turn (from sunnypilot), unless there is another lane on that side. On the recorded drives this covered every turn. |
 | Navigate-on-route, exits | works | Needs a destination set in comma connect. The route on Tesla's screen is not visible to the comma: `0x238` is absent from every drive checked. |
 | Unprotected left/right | not working | Yielding to crossing traffic waited for a Tesla warning that never comes. The driver must judge the gap. |
@@ -45,7 +45,7 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Emergency vehicles | not working | It needs Tesla's side collision warning, which always reads 0. No siren detection. |
 | Cones, construction, debris, potholes | not working | The object detector sees debris but does not brake for it. Nothing detects cones or potholes. Map incidents can slow the car. |
 | Double-parked cars, narrow roads with oncoming traffic | not working | Nothing detects them. The driving model steers around some of them. |
-| Merge / zipper | not working | Nothing measures the gap. |
+| Merge / zipper | speed control | Simulation only. Joins at the speed limit with the object detector on, and 10 km/h below it otherwise, because then nothing measures the cars ahead in the other lane. Eases off when the lane lines ahead run together and there is no gap. The comma can't see behind: a fast car from behind is known only once Tesla's blind spot warning reports it. |
 | School zones | speed control | From the map. School buses are not detected. |
 | Speed profiles, follow distance | speed control | openpilot's driving personality sets the distance. |
 | Auto max speed | speed control | Never above Tesla's fused limit or the map limit. It brakes gently down to a lower limit. |
@@ -249,7 +249,7 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | `HelioraFSDSpeedProfile` | 1 | 0 Chill, 1 Standard, 2 Hurry |
 | `HelioraFSDFollowSeconds` | 0.0 | 0 = profile default |
 | `HelioraFSDSchool` | 1 | School zone / bus |
-| `HelioraFSDMerge` | 1 | Zipper |
+| `HelioraFSDMerge` | 1 | Joining a road, and a lane that ends |
 | `HelioraFSDNarrow` | 1 | Narrow / oncoming |
 | `HelioraFSDPassAround` | 1 | Double-parked |
 | `HelioraFSDEmergency` | 1 | Emergency yield |

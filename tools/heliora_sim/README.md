@@ -52,3 +52,11 @@ mode say nothing about the car's end-to-end model.
 The `public` family repeats openpilot's own braking manoeuvres and the Euro NCAP emergency braking tests.
 
 What it can't show: the driving model does not run, so what the camera reports (range, delay, noise) is an assumption, and as shipped the planner here is never told about people on foot. Tesla's own emergency braking is not simulated. Passing says that the planner and controls react well enough, not that the car is safe on the road.
+
+## Merging and Lane Changes in Traffic (`merge_scenarios.py`)
+
+60 closed-loop situations: changes beside traffic, a lane that ends, joining a faster road, and Tesla signals that are missing or frozen.
+
+- As shipped: `python -m tools.heliora_sim.merge_scenarios`, with the object detector: add `--detector`
+
+The steering of the driving model during a change, Tesla's blind spot zone and the drivers around us are models, so the numbers compare versions. They don't show how the car does on the road.

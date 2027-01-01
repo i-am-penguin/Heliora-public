@@ -167,7 +167,12 @@ def synthetic_drive() -> list:
       if slow_lead:
         r.leadOne.present, r.leadOne.dRel, r.leadOne.vLead = True, 70.0, v - 6.0
 
+    def sides(mc, t=t):
+      mc.canVisionActive, mc.autoLaneChangeState = True, 6
+      mc.leftBlindspotLevel = int(40.0 <= t < 45.0 or 54.0 <= t < 60.0)
+
     add("carState", t, car)
+    add("helioraMultiCamState", t + 0.001, sides)
     add("radarState", t + 0.001, radar)
     if i % 10 == 0:
       add("driverMonitoringState", t + 0.001, lambda _: None)
