@@ -22,6 +22,7 @@ SIDE_STD_M = 0.25  # the middle of the box isn't the middle of the object, which
 KNOWN_HEIGHT = {0: (1.75, 0.13), 2: (1.66, 0.13)}
 OVERHANG_M, OVERHANG_STD_M = 1.0, 0.7  # from the bumper of a vehicle to where its wheels stand on the road
 HEIGHT_STD_RAD = 0.0025  # of the height in the picture
+FLAT_M = 0.5  # no vehicle is this low
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,14 @@ class RoadCamera:
     d = float(np.clip(1.0 / max(inverse, 1e-4) - behind, MIN_RANGE_M, MAX_RANGE_M))
     d_std = min(math.hypot(math.sqrt(var) * d * d, behind_std), 0.5 * d)
     return Position(d, float(-bearing * d), d_std, math.hypot(SIDE_STD_M, SIDE_STD_RAD * d, bearing * d_std))
+
+  def painted(self, det: Detection, box: tuple[float, float, float, float] | None = None) -> bool:
+    """Whether a "vehicle" is so low that it can only be paint. The detector takes large letters on the road for cars."""
+    x1, y1, x2, y2 = box or det.box
+    x, y = (x1 + x2) / 2 - self.config.width / 2, self.config.height / 2
+    top, bottom = ((self._view_from_road.T @ np.array([x, v - y, self.config.focal_length])) for v in (y1, y2))
+    down = bottom[2] / max(bottom[0], 1e-3)
+    return bool(det.cls == "vehicle" and down > 0.0 and (down - top[2] / max(top[0], 1e-3)) * self.height < FLAT_M * down)
 
 
 def closing_speed(prev_d: float | None, d_rel: float, dt: float, v_ego: float) -> float:

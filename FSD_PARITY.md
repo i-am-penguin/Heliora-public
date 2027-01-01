@@ -29,7 +29,7 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 
 | FSD capability | Status | What happens on the car |
 |---|---|---|
-| Traffic lights | speed control | The driving model stops by itself. `DAS_road` also gives Tesla's own light color and stop line distance from 100 to 250 m away. Heliora adds braking only when a comfortable stop needs it (1 m/s²), so on the recorded drives it matches the model. |
+| Traffic lights | speed control | The driving model stops by itself. `DAS_road` also gives Tesla's own light color and stop line distance from 100 to 250 m away. The line counts once it has come closer by as much as the car drove, over 5 m. Heliora adds braking only when a comfortable stop needs it (1 m/s²), so on the recorded drives it matches the model. |
 | Green-light chime | works | Tesla's light turning green, or the driving model wanting to go while the driver waits first in line. |
 | Creeping | speed control | Below about 1.2 m/s, creeps to 3.5 m before the line. |
 | Stop signs | speed control | The object detector finds the sign, `heliora/stop_signs.py` stops the car and holds it until the driver taps the accelerator (`HelioraStopSigns`). In simulation it stops in time up to 40 km/h by day and 30 km/h at night. Tesla never reports stop signs here: `DAS_longCollisionWarning` always reads 15, "not available". |
@@ -41,7 +41,7 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Unprotected left/right | not working | Yielding to crossing traffic waited for a Tesla warning that never comes. The driver must judge the gap. |
 | U-turns | speed control | The route slows to 12 km/h and requests a left turn. Tight ones depend on the driving model. |
 | Roundabouts, left priority | speed control | From the map: slows on approach, yields to a car in the left blind spot. |
-| Pedestrians, cyclists, animals | speed control | The driving model brakes by itself. `HelioraObjectDetector` (off by default) adds earlier braking, see `tools/heliora_object_det/README.md`. |
+| Pedestrians, cyclists, animals | speed control | The driving model brakes by itself. `HelioraObjectDetector` (off by default) adds earlier braking. It is the public YOLOX-Nano, unchanged, and looks up to 10 times a second, see `tools/heliora_object_det/README.md`. |
 | Emergency vehicles | not working | It needs Tesla's side collision warning, which always reads 0. No siren detection. |
 | Cones, construction, debris, potholes | not working | The object detector sees debris but does not brake for it. Nothing detects cones or potholes. Map incidents can slow the car. |
 | Double-parked cars, narrow roads with oncoming traffic | not working | Nothing detects them. The driving model steers around some of them. |

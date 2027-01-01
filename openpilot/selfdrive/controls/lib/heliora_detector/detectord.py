@@ -161,7 +161,8 @@ def main() -> None:
     seen, signs = model.look(cut.image)
     stop_signs = locate_signs(camera, cut, signs)
     # Only the options for people and vehicles may make the planner act on tracks
-    found = [(det, camera.locate(det, cut.to_frame(det.box))) for det in seen if not cut_off(view, det.box)] if objects else []
+    found = [(det, camera.locate(det, cut.to_frame(det.box))) for det in seen
+             if not cut_off(view, det.box) and not camera.painted(det, cut.to_frame(det.box))] if objects else []
     now = time.monotonic()
     dt = max(0.05, now - last_t)
     last_t = now

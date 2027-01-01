@@ -195,7 +195,7 @@ class YoloxNano:
 # The planner acts on tracks from PLANNER_PROB on. The scores of the model are not equally honest for every class: at these ones it was
 # about as rarely wrong in recorded drives, so they are published as PLANNER_PROB. See tools/heliora_object_det/README.md.
 PLANNER_PROB = 0.55
-SURE_SCORE = {"pedestrian": 0.40, "cyclist": 0.30, "vehicle": 0.55, "animal": 0.25, "debris": 0.15}
+SURE_SCORE = {"pedestrian": 0.35, "cyclist": 0.30, "vehicle": 0.55, "animal": 0.25, "debris": 0.15}
 
 
 def _inside(a: tuple, b: tuple) -> float:
@@ -204,9 +204,17 @@ def _inside(a: tuple, b: tuple) -> float:
   return max(w, 0.0) * max(h, 0.0) / max((a[2] - a[0]) * (a[3] - a[1]), 1e-6)
 
 
+def _rides_in(person: Detection, vehicle: Detection) -> bool:
+  """Somebody seen through the window of a vehicle. Whoever stands in front of it has their feet lower than that."""
+  if (person.cls, vehicle.cls) != ("pedestrian", "vehicle") or _inside(person.box, vehicle.box) < 0.8:
+    return False
+  return vehicle.box[3] - person.box[3] > 0.2 * (vehicle.box[3] - vehicle.box[1])
+
+
 class ObjectNet(YoloxNano):
-  """Takes the views from views.py as they are."""
+  """Takes the views from views.py as they are. YOLOX-Nano as Megvii published it, see tools/heliora_object_det/README.md."""
   input_h, input_w = VIEW_H, VIEW_W
+  hz = 10.0
 
   def __init__(self, model_path: str | Path | None = None, score_thr: float = 0.1):
     super().__init__(model_path, score_thr)
@@ -219,15 +227,15 @@ class ObjectNet(YoloxNano):
     if not self.available:
       return [], []
     blob = image_bgr.astype(np.float32).transpose(2, 0, 1)[None]
-    # Two models in one file, each 1 x channels x boxes: see export() in tools/heliora_object_det/train_objects.py
-    road, debris = (out.transpose(0, 2, 1) for out in self.session.run(None, {self.input_name: blob}))
-    found = self.decode(road, 1.0, 0, 0, self.input_w, self.input_h)
+    out = self.session.run(None, {self.input_name: blob})[0]
+    found = self.decode(out, 1.0, 0, 0, self.input_w, self.input_h)
+    found = [d for d in found if not any(_rides_in(d, v) for v in found)]
     # A bag that somebody carries is no debris
-    seen = self.decode_classes(debris, 1.0, 0, 0, self.input_w, self.input_h, DEBRIS_CLASSES)
+    seen = self.decode_classes(out, 1.0, 0, 0, self.input_w, self.input_h, DEBRIS_CLASSES)
     found += [d for d in seen if not any(_inside(d.box, f.box) > 0.5 for f in found)]
     for det in found:
       det.prob = float(np.interp(det.prob, (0.0, SURE_SCORE[det.cls], 1.0), (0.0, PLANNER_PROB, 1.0)))
-    signs = self.decode_classes(debris, 1.0, 0, 0, self.input_w, self.input_h, {COCO_STOP_SIGN: "stop_sign"})
+    signs = self.decode_classes(out, 1.0, 0, 0, self.input_w, self.input_h, {COCO_STOP_SIGN: "stop_sign"})
     return found, signs
 
 

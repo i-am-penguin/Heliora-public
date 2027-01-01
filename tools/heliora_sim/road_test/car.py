@@ -147,31 +147,33 @@ class _Seen:
     past = 0.0 if self.looked_t is None else t - self.looked_t
     keep = 0.7 ** (past / 0.2)
     self.slow = keep * self.slow + math.sqrt(1.0 - keep ** 2) * self.rng.normal(size=2)
-    memory = 0.0 if self.looked_t is None else 0.68 ** (past / 0.2)
+    memory = 0.0 if self.looked_t is None else 0.76 ** (past / 0.2)
     self.found = bool(self.rng.random() < chance + memory * (float(self.found) - chance))
     self.looked_t = t
     return math.sqrt(0.6) * self.always + math.sqrt(0.32) * self.slow + math.sqrt(0.08) * self.rng.normal(size=2), self.found
 
 
 class Detector:
-  """What detectord makes of the camera's objects, as measured on 26 PandaSet drives that the detector was not trained on.
+  """What detectord makes of the camera's objects, as measured on 26 PandaSet drives.
 
-  It runs at 10 Hz. When driving, every other look goes far ahead, and the rest take turns between nearby and the wide camera.
+  When driving, every other look goes far ahead, and the rest take turns between nearby and the wide camera. What a look sees arrives LATE_FRAMES later.
   Each view keeps its own tracks and repeats them in between, also for a while after it stops finding something. Distance
   comes from where the object meets the road. An error in it lasts for many looks, and so does missing somebody.
   """
   FAR_M = np.array([7.5, 22.5, 37.5, 52.5, 70.0, 90.0])
-  # distance error in the middle and its spread, spread to the side in m, chance to be found in one look
-  PEOPLE = np.array([[-0.01, -0.06, 0.09, 0.12, 0.04, -0.01], [0.04, 0.10, 0.11, 0.19, 0.14, 0.12],
-                     [0.3, 0.45, 0.9, 2.0, 1.4, 0.9], [0.93, 0.75, 0.76, 0.61, 0.49, 0.28]])
-  VEHICLES = np.array([[0.08, 0.07, 0.05, 0.08, 0.01, 0.06], [0.11, 0.12, 0.10, 0.15, 0.14, 0.19],
-                       [0.3, 0.3, 0.4, 0.6, 0.7, 1.1], [0.98, 0.97, 0.94, 0.88, 0.75, 0.57]])
-  FALSE_PEOPLE, FALSE_PEOPLE_AHEAD = 0.070, 0.001  # per look, beside our path and in it
-  ROAD_SIDE = math.tan(math.radians(20.0))  # half the width of the road camera's view
+  # distance error in the middle and its spread, spread to the side in m, chance to be found in one look of the far view and of the near view
+  PEOPLE = np.array([[-0.03, -0.05, 0.06, 0.07, 0.05, 0.05], [0.05, 0.08, 0.09, 0.20, 0.21, 0.21],
+                     [0.3, 0.37, 0.75, 1.81, 2.13, 2.13], [0.93, 0.75, 0.82, 0.59, 0.36, 0.05], [0.93, 0.64, 0.41, 0.05, 0.01, 0.0]])
+  VEHICLES = np.array([[0.04, 0.04, 0.04, 0.05, -0.03, 0.05], [0.12, 0.12, 0.11, 0.18, 0.15, 0.25],
+                       [0.34, 0.29, 0.44, 0.63, 0.91, 1.27], [0.98, 0.94, 0.87, 0.79, 0.62, 0.38], [0.98, 0.91, 0.72, 0.45, 0.19, 0.08]])
+  FALSE_PEOPLE, FALSE_PEOPLE_AHEAD = 0.10, 0.001  # per look, beside our path and in it
+  SIDE = {"far": math.tan(math.radians(15.7)), "near": math.tan(math.radians(30.5)), "wide": math.tan(math.radians(57.5))}  # half the width of each view
   CLASSES = {"pedestrian": "pedestrian", "bicycle": "cyclist", "animal": "animal"}
-  ANIMAL_FOUND = 0.6  # a guess. In photos the detector found 52% of the animals that were 40 px tall and 75% at 80 px
+  ANIMAL_FOUND = 0.6  # a guess. In photos the detector found 54% of the animals that were 40 px tall and 79% at 80 px
   VIEW_M = {"far": 110.0, "near": 40.0, "wide": 15.0}  # further away than this is too small in the picture. Vehicles: twice as far
   LOST_LOOKS, LOST_S = 4, 1.0  # as in ObjectTracker
+  FRAMES_PER_LOOK = 2  # at 20 Hz. It goes before the other networks, so it gets its 10 looks a second if one takes the comma 55 ms or less
+  LATE_FRAMES = 2  # a guess: 100 ms, since nobody has timed it on a comma
 
   def __init__(self, seed: int, weather: str = "day") -> None:
     self.rng = np.random.default_rng(seed)
@@ -180,6 +182,7 @@ class Detector:
     self.tracks: dict[tuple[str, str], dict] = {}
     self.next_id = 0
     self.frame = 0
+    self.on_the_way: deque[list[dict]] = deque([[]] * self.LATE_FRAMES, maxlen=self.LATE_FRAMES + 1)
 
   def _view(self, look: int, v_ego: float) -> str:
     if v_ego > FAST_V:
@@ -187,10 +190,11 @@ class Detector:
     return ("near", "wide")[look % 2]
 
   def update(self, objects: list[dict], ego_d: float, v_ego: float) -> list[dict]:
-    if self.frame % 2 == 0:
-      self._look(self._view(self.frame // 2, v_ego), objects, ego_d, v_ego)
+    if self.frame % self.FRAMES_PER_LOOK == 0:
+      self._look(self._view(self.frame // self.FRAMES_PER_LOOK, v_ego), objects, ego_d, v_ego)
     self.frame += 1
-    return [{k: v for k, v in tr.items() if k not in ("t", "missed")} for tr in self.tracks.values()]
+    self.on_the_way.append([{k: v for k, v in tr.items() if k not in ("t", "missed")} for tr in self.tracks.values()])
+    return self.on_the_way[0]
 
   def _look(self, view: str, objects: list[dict], ego_d: float, v_ego: float) -> None:
     t = self.frame * DT_MODEL
@@ -198,10 +202,11 @@ class Detector:
     for obj in objects:
       cls = self.CLASSES.get(obj["kind"], "vehicle")
       distance, side = obj["gap"] + RADAR_TO_CAMERA, obj["d"] - ego_d
-      if distance > self.VIEW_M[view] * (2.0 if cls == "vehicle" else 1.0) or (view != "wide" and abs(side) > self.ROAD_SIDE * distance):
+      if distance > self.VIEW_M[view] * (2.0 if cls == "vehicle" else 1.0) or abs(side) > self.SIDE[view] * distance:
         continue
       table = self.VEHICLES if cls == "vehicle" else self.PEOPLE
-      bias, spread, side_spread, chance = (float(np.interp(distance / self.reach, self.FAR_M, row)) for row in table)
+      bias, spread, side_spread, far, near = (float(np.interp(distance / self.reach, self.FAR_M, row)) for row in table)
+      chance = near if view == "near" else far
       if cls == "animal":
         chance = min(chance, self.ANIMAL_FOUND)
       error, seen = self.errors.setdefault(obj["name"], _Seen(self.rng)).look(t, chance)

@@ -20,10 +20,10 @@ import numpy as np
 
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.controls.lib.heliora_detector.geometry import OVERHANG_M, RoadCamera
+from openpilot.selfdrive.controls.lib.heliora_detector.tracker import ObjectTracker
 from openpilot.selfdrive.controls.lib.heliora_detector.views import FAR, NEAR, VIEW_H, VIEW_W, cut_off, cut_view
-from openpilot.selfdrive.controls.lib.heliora_detector.yolox import COCO_ANIMALS, ObjectNet
+from openpilot.selfdrive.controls.lib.heliora_detector.yolox import ObjectNet
 from tools.heliora_object_det.pandaset import CAMERA_HEIGHT_M, MOUNTING, Scene
-from tools.heliora_object_det.train_objects import warp
 
 COMMA = DEVICE_CAMERAS[("mici", "os04c10")].narrow_road
 COMMA_HEIGHT_M = 1.25
@@ -41,6 +41,16 @@ def comma_frame(image: np.ndarray, focal: float, cx: float, cy: float, camera=CO
   z = 1.0 if k < 1 else k
   m = np.array([[z, 0, camera.width / 2 - cx * k], [0, z, camera.height / 2 - cy * k]])
   return cv2.warpAffine(small, m, (camera.width, camera.height), borderValue=(114, 114, 114))
+
+
+def warp(image: np.ndarray, scale: float, left: float, top: float, size: tuple[int, int] = (VIEW_W, VIEW_H)) -> np.ndarray:
+  """The view whose corner is at (left, top) of the image, with ``scale`` view pixels per image pixel."""
+  if scale < 0.75:
+    image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    m = np.array([[1.0, 0.0, -left * scale], [0.0, 1.0, -top * scale]])
+  else:
+    m = np.array([[scale, 0.0, -left * scale], [0.0, scale, -top * scale]])
+  return cv2.warpAffine(image, m, size, borderValue=(114, 114, 114))
 
 
 def nv12(image: np.ndarray, stride: int = 1408):
@@ -74,12 +84,16 @@ def drive(job) -> list[dict]:
     return ((b[0] - scene.cx) * k + COMMA.width / 2, (b[1] - scene.cy) * k + COMMA.height / 2,
             (b[2] - scene.cx) * k + COMMA.width / 2, (b[3] - scene.cy) * k + COMMA.height / 2)
 
+  trackers = {name: ObjectTracker() for name in VIEWS}
   for i in range(every // 2, len(scene), every):
     buf = nv12(comma_frame(scene.image(i), scene.focal, scene.cx, scene.cy))
     objects = [o | {"box": to_comma(o["box"])} for o in scene.objects(i)]
     for name, view in VIEWS.items():
       cut = cut_view(buf, view, camera.horizon, COMMA.focal_length)
-      found = [(replace(d, box=cut.to_frame(d.box))) for d in net.infer(cut.image) if not cut_off(view, d.box)]
+      seen = [d for d in net.infer(cut.image) if not cut_off(view, d.box) and not camera.painted(d, cut.to_frame(d.box))]
+      # As the planner gets them: with the tracker, which looks at each view every ``every`` frames here
+      tracks = trackers[name].update([(d, camera.locate(d, cut.to_frame(d.box))) for d in seen], every * 0.1, 0.0, name)
+      found = [replace(d, prob=t.prob, box=cut.to_frame(d.box)) for d in seen for t in tracks if t.misses == 0 and t.box == d.box and t.cls == d.cls]
       side = cut.step * VIEW_W / 2
       for o in objects:
         b, d = o["box"], o["near"] if o["cls"] == "vehicle" else o["ahead"]
@@ -111,10 +125,9 @@ def in_path(pos) -> bool:
 
 
 def photos(data: Path, model: Path | None) -> dict[str, list[tuple[float, int]]]:
-  """Animals and debris that were not used for training, shown at several sizes. Real pictures, but not from a car's camera."""
+  """Animals and debris, shown at several sizes. Real pictures, but not from a car's camera."""
   net = ObjectNet(model)
-  sets = {"animal": [(r["file"], [b[1:] for b in r["boxes"] if b[0] in COCO_ANIMALS and b[4] - b[2] > 80])
-                     for r in json.loads((data / "data.json").read_text()) if r["kind"] == "coco" and r["split"] == "val"],
+  sets = {"animal": [(r["file"], [b for b in r["boxes"] if b[3] - b[1] > 80]) for r in json.loads((data / "animals.json").read_text())],
           "debris": [(f"debris_test/{r['file']}", r["boxes"]) for r in json.loads((Path(__file__).parent / "debris_test.json").read_text())]}
   out: dict = {}
   for cls, rows in sets.items():
@@ -210,13 +223,12 @@ def main() -> None:
   p = argparse.ArgumentParser(description=__doc__)
   p.add_argument("--data", type=Path, required=True, help="folder that prepare_data.py wrote")
   p.add_argument("--model", type=Path, help="default: the one in this repo")
-  p.add_argument("--all-scenes", action="store_true", help="also the drives used for training")
   p.add_argument("--every", type=int, default=2, help="frames of 0.1 s")
   p.add_argument("--workers", type=int, default=4)
   p.add_argument("--json", type=Path)
   args = p.parse_args()
   names = (Path(__file__).parent / "val_scenes.txt").read_text().split()
-  folders = sorted((args.data / "drives").iterdir()) if args.all_scenes else [args.data / "drives" / n for n in names]
+  folders = [args.data / "drives" / n for n in names]
   with ProcessPoolExecutor(args.workers) as pool:
     rows = [r for part in pool.map(drive, [(f, args.model, args.every) for f in folders]) for r in part]
   out = report(rows) | photos(args.data, args.model)

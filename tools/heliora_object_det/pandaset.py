@@ -100,7 +100,3 @@ class Scene:
           hidden |= (x > b[0]) & (x < b[2]) & (y > b[1]) & (y < b[3])
       o["hidden"] = float(hidden.mean())
     return out
-
-
-def scenes(root: Path) -> list[Scene]:
-  return [Scene(p) for p in sorted(root.iterdir()) if (p / "camera").is_dir()]

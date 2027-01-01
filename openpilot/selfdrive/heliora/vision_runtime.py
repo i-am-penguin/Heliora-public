@@ -3,13 +3,14 @@
 The GPU has no room for them. On recorded comma four drives the driving model takes 29 ms and driver monitoring 16 ms of
 every 50 ms, and the two wait for each other when they overlap.
 
-  net = load("heliora_objects", hz=5.0)     # openpilot/selfdrive/heliora/models/heliora_objects.onnx
-  if net.due():                             # at most hz times a second, less often when there is no time
+  net = load("heliora_speed_bumps", hz=4.0)  # openpilot/selfdrive/heliora/models/heliora_speed_bumps.onnx
+  if net.due():                              # at most hz times a second, less often when there is no time
     out = net.run(None, {net.input_name: image})
 
- - One network runs at a time, in every process together, at normal priority on the cores 5 and 6. The planner, the cameras
-   and the screen are realtime processes, so they always go first.
- - Every network is timed. All of them together get SHARE of one core. When they need more, each looks less often.
+ - They run at normal priority on the cores 5 and 6. The planner, the cameras and the screen are realtime processes, so they always go first.
+ - Every network is timed. All of them together get SHARE of one core. When they need more, they look less often.
+ - The one that sees people (FIRST) comes before the others, because every look it misses is a later brake. It gets up to FIRST_SHARE and
+   never waits. The others share what it leaves, and one of them runs at a time, in every process together.
  - When the driving model drops frames, or the plan comes late, all of them stop at once and come back slowly.
  - status() has the measured times, for the parked check.
 """
@@ -36,7 +37,10 @@ BUNDLED = HERE.parents[2] / "third_party" / "onnxruntime_comma"
 SHARED = Path("/dev/shm/heliora_vision")
 
 CORES = [5, 6]
-SHARE = 0.8  # of one core, for all networks together
+SHARE = 0.8  # of one core, for all networks together. On recorded drives core 5 was 65% busy and core 6 12%
+FIRST = "heliora_objects"
+FIRST_SHARE = 0.55
+NICE = 10  # of the others
 STALE_S = 5.0  # a network that has not run for this long does not count
 LOG_EVERY_S = 60.0
 
@@ -99,7 +103,7 @@ class Net:
     self._pause_s = PAUSE_S
     self._interval = 1.0 / hz
     self._started = self._last_log = clock()
-    shared.mkdir(exist_ok=True)
+    shared.mkdir(parents=True, exist_ok=True)
     self._lock = open(shared / "lock", "a")
     self._stats = shared / f"{name}.json"
 
@@ -126,7 +130,8 @@ class Net:
     start = self.clock()
     # Looks are counted from the last start, so that a slow one does not shift the next one
     self._next_run = max(self._next_run + self._interval, start + 0.5 * self._interval)
-    fcntl.flock(self._lock, fcntl.LOCK_EX)
+    if self.name != FIRST:
+      fcntl.flock(self._lock, fcntl.LOCK_EX)
     try:
       begin = self.clock()
       out = self.session.run(names, inputs)
@@ -155,9 +160,12 @@ class Net:
     new.replace(self._stats)
 
   def _pace(self, now: float) -> float:
-    """How many times longer than wanted to wait between looks, the same for every network."""
-    load = sum(s["ms"] * 1e-3 * s["wanted_hz"] for s in status(self.shared) if now - s["t"] < STALE_S)
-    return max(1.0, load / SHARE)
+    """How many times longer than wanted to wait between looks. The same for every network but the first."""
+    loads = {s["net"]: s["ms"] * 1e-3 * s["wanted_hz"] for s in status(self.shared) if now - s["t"] < STALE_S}
+    first = loads.pop(FIRST, 0.0)
+    if self.name == FIRST:
+      return max(1.0, first / FIRST_SHARE)
+    return max(1.0, sum(loads.values()) / (SHARE - min(first, FIRST_SHARE)))
 
 
 def status(shared: Path = SHARED) -> list[dict[str, Any]]:
@@ -186,5 +194,7 @@ def load(model: str | Path, hz: float, watch: bool = True) -> Net:
   if not PC:
     os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
     os.sched_setaffinity(0, CORES)
+    if path.stem != FIRST:
+      os.setpriority(os.PRIO_PROCESS, 0, NICE)
   session = ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
   return Net(session, path.stem, hz, DrivingWatch() if watch and not PC else None)
