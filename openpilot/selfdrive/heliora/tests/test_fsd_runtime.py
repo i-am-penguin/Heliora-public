@@ -8,6 +8,7 @@ import pytest
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+from openpilot.selfdrive.controls.lib.road_obstacles import RoadObstacles
 from openpilot.selfdrive.heliora import fsd_runtime
 from openpilot.selfdrive.heliora.fsd_parity import FSDInputs, FSDOutputs, FSDPlanner, TESLA_ACCEL_MAX, TESLA_ACCEL_MIN, TL_RED
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
@@ -279,6 +280,23 @@ def test_road_edges(edges, expected):
   sm = LiveSM().set("modelV2.roadEdges", [{"y": [] if y is None else [y]} for y in edges])
   inp, default = inputs(sm), inputs(LiveSM())
   assert (inp.left_road_edge_m, inp.right_road_edge_m) == (expected or (default.left_road_edge_m, default.right_road_edge_m))
+
+
+@pytest.mark.parametrize("kind, side, way, free", [("cone", 0.0, True, (True, True)), ("debris", 0.0, True, (True, True)),
+                                                   ("cone", 3.5, False, (False, True)), ("cone", -3.5, False, (True, False))])
+def test_cones_and_debris(kind, side, way, free):
+  rt = FSDRuntime(MemoryParams({}))
+  rt.road_obstacles = RoadObstacles()
+  for look in range(2):
+    track = SimpleNamespace(**{"class": kind}, trackId=look, dRel=40.0 - 25.0 * 0.5 * look, yRel=side, prob=0.8, dRelStd=1.0, yRelStd=0.1)
+    for _ in range(10):
+      rt.road_obstacles.update(SimpleNamespace(available=True, frameAgeMs=0.0, tracks=[track]), 25.0)
+  sm = LiveSM().set("modelV2.laneLineProbs", [0.9] * 4)
+  sm.set("modelV2.laneLines", [{"y": [y]} for y in (-5.4, -1.8, 1.8, 5.4)])
+  sm.set("modelV2.roadEdges", [{"y": [-7.0]}, {"y": [7.0]}])
+  inp = rt.build_inputs(sm)
+  assert (inp.cone_in_path, inp.debris_in_path) == (way and kind == "cone", way and kind == "debris")
+  assert (inp.lane_to_left, inp.lane_to_right) == free
 
 
 def test_a_failing_map_provider_is_contained(monkeypatch):

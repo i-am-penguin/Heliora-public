@@ -27,11 +27,14 @@ class DrivingLayoutMici(NavScroller):
     lateral_buffer_toggle = BigParamControl("adjacent-vehicle buffer", "HelioraLateralBuffer",
                                             description="Gently shift away (up to 0.25 m) from a vehicle in your blind spot.\n" +
                                                         "Active above 40 km/h when the opposite lane line has safe clearance.")
+    keep_right_toggle = BigParamControl("keep right without lines", "HelioraKeepRight",
+                                        description="On roads without lane markings, move over to the right-hand side.\n" +
+                                                    "Up to 60 km/h, with room for the road edge and parked cars.")
     long_safety_toggle = BigParamControl("longitudinal safety", "HelioraLongitudinalSafety",
                                          description="Brake earlier for cut-ins, crossing pedestrians, and stationary leads.\n" +
                                                      "Uses the full Tesla allowed decel range in emergencies.")
     detector_toggle = BigParamControl("road object detector", "HelioraObjectDetector",
-                                      description="Detect pedestrians, cyclists, vehicles, animals and debris on the road and wide cameras.\n" +
+                                      description="Detect pedestrians, cyclists, vehicles, animals, debris and cones on the road and wide cameras.\n" +
                                                   "Falls back to stock lead vehicles if the detector is unavailable.")
     stop_signs_toggle = BigParamControl("stop at stop signs", "HelioraStopSigns",
                                         description="Stop at stop signs the road camera sees, until you tap the accelerator.\n" +
@@ -52,6 +55,7 @@ class DrivingLayoutMici(NavScroller):
       always_on_dm_toggle,
       ldw_toggle,
       lateral_buffer_toggle,
+      keep_right_toggle,
       long_safety_toggle,
       detector_toggle,
       stop_signs_toggle,
@@ -63,6 +67,7 @@ class DrivingLayoutMici(NavScroller):
     self._refresh_toggles = (
       ("IsLdwEnabled", ldw_toggle),
       ("HelioraLateralBuffer", lateral_buffer_toggle),
+      ("HelioraKeepRight", keep_right_toggle),
       ("HelioraLongitudinalSafety", long_safety_toggle),
       ("HelioraObjectDetector", detector_toggle),
       ("HelioraStopSigns", stop_signs_toggle),

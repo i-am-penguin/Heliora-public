@@ -2662,7 +2662,7 @@ struct Event {
     helioraMultiCamState @107 :Custom.HelioraMultiCamState;
     helioraObjectTracks @108 :Custom.HelioraObjectTracks;
     helioraSpeedBumps @109 :Custom.HelioraSpeedBumps;
-    customReserved3 @110 :Custom.CustomReserved3;
+    helioraRoadEdges @110 :Custom.HelioraRoadEdges;
     customReserved4 @111 :Custom.CustomReserved4;
     customReserved5 @112 :Custom.CustomReserved5;
     customReserved6 @113 :Custom.CustomReserved6;

@@ -14,6 +14,7 @@ from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.faded_lines import FadedLines
+from openpilot.selfdrive.controls.lib.keep_right import KeepRight, MAX_SCAN_AGE
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
@@ -46,13 +47,14 @@ class Controls:
     self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
                                    'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'navInstruction',
-                                   'helioraMultiCamState'], poll='selfdriveState')
+                                   'helioraMultiCamState', 'helioraRoadEdges'], poll='selfdriveState')
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
     self.faded_lines = FadedLines(DT_CTRL)
+    self.keep_right = KeepRight(DT_CTRL)
     self.since_shift = SHIFT_SETTLE_TIME
 
     self.pose_calibrator = PoseCalibrator()
@@ -89,6 +91,16 @@ class Controls:
     maneuver_near = self.sm.alive['navInstruction'] and self.sm.valid['navInstruction'] and \
                     self.sm['navInstruction'].maneuverDistance < max(MANEUVER_DISTANCE, MANEUVER_TIME * CS.vEgo)
     return self.since_shift >= SHIFT_SETTLE_TIME and not maneuver_near
+
+  def update_keep_right(self, CS, model_v2, curvature: float, allowed: bool) -> float:
+    """Heliora: on a road without lines, move to the right-hand side"""
+    edges = self.sm['helioraRoadEdges']
+    if self.sm.updated['helioraRoadEdges'] and edges.available:
+      age = (self.sm.logMonoTime['helioraRoadEdges'] - edges.timestampSof) * 1e-9
+      if 0.0 <= age < MAX_SCAN_AGE:
+        self.keep_right.add_scan(edges.distances, edges.left, edges.right, age, CS.vEgo, self.curvature)
+    return self.keep_right.update(model_v2, self.sm.updated['modelV2'], curvature, self.curvature, CS.vEgo,
+                                  allowed and not CS.rightBlindspot)
 
   def state_control(self):
     CS = self.sm['carState']
@@ -148,6 +160,8 @@ class Controls:
                      not (CS.leftBlinker or CS.rightBlinker) and model_v2.meta.laneChangeState == LaneChangeState.off
       # Heliora: keep a steady position from the road edge or the car ahead where the lines are faded
       faded_allowed = self.faded_lines_allowed(CS) and faded_allowed
+      new_desired_curvature = self.update_keep_right(CS, model_v2, new_desired_curvature, faded_allowed)
+      faded_allowed = faded_allowed and not self.keep_right.active  # it would hold the old position
       new_desired_curvature = self.faded_lines.update(model_v2, self.sm.updated['modelV2'], new_desired_curvature,
                                                       self.curvature, CS.vEgo, faded_allowed)
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)

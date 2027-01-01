@@ -66,7 +66,7 @@ LINE_CROSSED_M = 2.0  # closer than this while rolling, the car is already over 
 LINE_CROSSED_V = 1.5
 LINE_REACHED_M = 0.8  # the same, once it is braking for this line
 CRAWL_V = 3.0
-STOCK_HANDLED = frozenset(("follow_gap", "stationary_lead", "model_should_stop"))  # the stock planner already does these
+STOCK_HANDLED = frozenset(("follow_gap", "stationary_lead", "model_should_stop", "debris"))  # the stock planner already does these
 LIGHT_HOLD_S = 1.4
 STOP_SIGN_DWELL_S = 0.65
 TRAFFIC_DETECT_M = 95.0
@@ -290,6 +290,7 @@ class FSDInputs:
   cone_in_path: bool = False
   debris_in_path: bool = False
   pothole: bool = False
+  roadworks: bool = False
   emergency_vehicle: bool = False
   siren: bool = False  # heard, from any direction
   hazards_ahead: bool = False
@@ -699,6 +700,8 @@ class FSDPlanner:
           out.proposed_lane_change = "left"
         elif self.enable_auto_lc and inp.lane_to_right and not inp.right_blindspot and not inp.no_lane_change_zone:
           out.proposed_lane_change = "right"
+      elif inp.roadworks:
+        out.advisory = out.advisory or "Roadworks"
       if inp.pothole:
         out.v_cap_ms = min(out.v_cap_ms, POTHOLE_SLOW_KPH * KPH_TO_MS)
         out.advisory = out.advisory or "Road defect"

@@ -29,13 +29,19 @@ DESCRIPTIONS = {
     "Gently shift laterally (0.3 m, up to 0.5 m if it drifts close) away from a vehicle beside the car " +
     "above 15 km/h, staying inside lane lines and smoothly returning to center when clear."
   ),
+  "HelioraKeepRight": tr_noop(
+    "On roads without lane markings, move over to the right-hand side at up to 60 km/h, with room for the road edge " +
+    "and parked cars. Does nothing at junctions and in open areas, and keeps to the middle of roads too narrow for two cars. " +
+    "With alpha longitudinal it also slows for tight gaps and gives way where there is no room for two."
+  ),
   "HelioraLongitudinalSafety": tr_noop(
     "Brake earlier for cutting-in vehicles, crossing pedestrians, and stationary leads, " +
     "using the full Tesla allowed deceleration range in emergencies. Does not change panda safety limits."
   ),
   "HelioraObjectDetector": tr_noop(
     "Run the Apache-2.0 YOLOX-Nano detector on the road and wide cameras for pedestrians, " +
-    "cyclists, vehicles, animals and debris. The car then also brakes for people and animals in its path or about to step into it, but not for debris. " +
+    "cyclists, vehicles, animals and debris, and LibreYOLO26 for traffic cones. The car then also brakes for people and animals in its path or " +
+    "about to step into it, and for cones and debris in its path. " +
     "Falls back to stock lead vehicles if the detector is unavailable."
   ),
   "HelioraStopSigns": tr_noop(
@@ -82,6 +88,12 @@ class TogglesLayout(Widget):
       "HelioraLateralBuffer": (
         lambda: tr("Adjacent-Vehicle Lateral Buffer"),
         DESCRIPTIONS["HelioraLateralBuffer"],
+        "warning.png",
+        False,
+      ),
+      "HelioraKeepRight": (
+        lambda: tr("Keep Right Without Lane Lines"),
+        DESCRIPTIONS["HelioraKeepRight"],
         "warning.png",
         False,
       ),

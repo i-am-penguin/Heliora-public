@@ -112,6 +112,7 @@ class FSDRuntime:
     self._green_light = GreenLightAlert()
     self._fusion = None
     self._fleet = None
+    self.road_obstacles = None  # set by the planner
     self._fused = None
     self._fusion_t = 0.0
     self._fusion_busy = False
@@ -336,6 +337,13 @@ class FSDRuntime:
         inp.pedestrian_in_path = True
     except Exception:
       pass
+
+    if (road := self.road_obstacles) is not None and road.sure:
+      kinds = {o.cls for o in road.in_way}
+      inp.cone_in_path, inp.debris_in_path = "cone" in kinds, "debris" in kinds
+      inp.roadworks = road.in_zone
+      inp.lane_to_left = inp.lane_to_left and road.side_free(1.0)
+      inp.lane_to_right = inp.lane_to_right and road.side_free(-1.0)
 
     try:
       inp.v_cruise = float(cs.vCruise) * KPH_TO_MS
