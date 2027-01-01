@@ -17,8 +17,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from openpilot.selfdrive.heliora.bumpd import FRAMES_PER_RUN
-from openpilot.selfdrive.heliora.speed_bump_vision import BumpNet, crop_road
+from openpilot.selfdrive.heliora.speed_bump_vision import FRAMES_PER_RUN, BumpNet, crop_road
 from openpilot.selfdrive.heliora.speed_bumps import MAX_ROAD_SPEED
 from tools.heliora_bump_det.check_drive import camera_of, frames, horizon_of, read_log
 

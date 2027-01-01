@@ -138,6 +138,9 @@ def beside(ego, actors: Sequence[Actor], side: int) -> bool:
   return False
 
 
+PARAMS_SET = ("HelioraFSD", "HelioraUAEFusedLimitKph", "HelioraFSDAutoLaneChangeDir", "HelioraFSDDesire")
+
+
 class MergingCar(road_car.Car):
   """road_test's car with an indicator, lane lines on both sides and lane changes."""
 
@@ -147,7 +150,7 @@ class MergingCar(road_car.Car):
     self.params = Params()
     self.params.put_bool("HelioraFSD", True, block=True)
     self.params.put("HelioraUAEFusedLimitKph", int(merge.limit_kph), block=True)
-    for key in ("HelioraFSDAutoLaneChangeDir", "HelioraFSDDesire"):
+    for key in PARAMS_SET[2:]:
       self.params.put(key, "none", block=True)
     self.params = self.planner.fsd.params = ParamsNow(self.params)
     self.merge, self.helper, self.tesla = merge, DesireHelper(), TeslaStatus(merge)
@@ -376,7 +379,13 @@ def run_one(job: tuple[str, str]) -> Outcome:
     road_car.use_private_params()
     _stack = load_branch_stack()
   name, mode = job
-  return drive(next(sc for sc in SCENARIOS if sc.name == name), _stack, mode)
+  try:
+    return drive(next(sc for sc in SCENARIOS if sc.name == name), _stack, mode)
+  finally:
+    # Other scenarios in this process must not drive with this speed limit.
+    from openpilot.common.params import Params
+    for key in PARAMS_SET:
+      Params().remove(key)
 
 
 def run_all(mode: str = "shipped", only: str = "") -> list[Outcome]:

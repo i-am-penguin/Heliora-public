@@ -21,8 +21,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from openpilot.common.transformations.camera import CameraConfig, _ar_ox_config, _neo_config, _os_config, get_view_frame_from_calib_frame, vp_from_ke
-from openpilot.selfdrive.heliora.bumpd import FRAMES_PER_RUN
-from openpilot.selfdrive.heliora.speed_bump_vision import BumpNet, crop_road, locate
+from openpilot.selfdrive.heliora.speed_bump_vision import FRAMES_PER_RUN, BumpNet, crop_road, locate
 from openpilot.selfdrive.heliora.speed_bumps import MAX_ROAD_SPEED, SpeedBumpPlanner
 from openpilot.tools.lib.logreader import LogReader
 

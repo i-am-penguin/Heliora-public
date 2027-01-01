@@ -15,6 +15,8 @@ from openpilot.selfdrive.controls.lib.heliora_detector.yolox import INPUT_SIZE, 
 
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "heliora_speed_bumps.onnx"
 SCORE = 0.5
+CAMERA_HZ = 20.0
+FRAMES_PER_RUN = 5
 REFERENCE_FOCAL_PX = 1141.5  # comma four road camera
 ROWS_ABOVE_HORIZON = 100
 MIN_RANGE_M = 3.0
@@ -35,7 +37,7 @@ class SeenBump:
 class BumpNet(YoloxNano):
   """YOLOX decoding with a one-class model."""
 
-  hz = 4.0
+  hz = CAMERA_HZ / FRAMES_PER_RUN
 
   def __init__(self, model_path: str | Path = MODEL_PATH, score_thr: float = SCORE):
     super().__init__(model_path, score_thr)

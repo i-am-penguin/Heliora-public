@@ -26,3 +26,9 @@ def test_hard_ones_end_without_a_crash(name):
 
 def test_joins_at_the_speed_of_the_road():
   assert run_one(("join_empty_100", "detector")).v_at_merge_kph > 95.0
+
+
+def test_leaves_no_speed_limit_behind():
+  from openpilot.common.params import Params
+  run_one(("join_empty_100", "detector"))
+  assert not Params().get("HelioraUAEFusedLimitKph")
