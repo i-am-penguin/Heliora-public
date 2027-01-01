@@ -23,7 +23,7 @@ from enum import IntEnum
 from typing import Any
 
 from openpilot.selfdrive.heliora.nav_lane_change import SETTLE_S, Lane, NavLaneChangePlanner, NavLaneInputs, Steady
-from openpilot.selfdrive.heliora.siren import SIREN_BRAKE, SirenSlowdown
+from openpilot.selfdrive.heliora.siren import SirenSlowdown
 
 OVERTAKE_LANE_CONFIRM_S = 1.0  # the lane to the left must be seen this long without a break
 TESLA_ACCEL_MIN = -3.48
@@ -81,6 +81,7 @@ SCHOOL_BUS_CAP_KPH = 30.0
 EMERGENCY_SLOW_KPH = 40.0
 CAP_BRAKE = 2.0  # for an exit or a turn
 LIMIT_BRAKE = 1.2  # for a lower speed limit, rain or fog: nothing ahead needs more
+GENTLE_BRAKE = 0.8  # for a siren: nobody behind should be surprised
 MRM_DECEL = -1.2
 MRM_RELEASE_S = 2.0  # attentive for this long ends the slowdown
 CONE_SLOW_KPH = 50.0
@@ -388,6 +389,7 @@ class FSDPlanner:
   _attentive_s: float = 0.0
   _prev_proposal: str = "none"
   _a_prev: float = 0.0
+  _capped: bool = False
   _held_light: int = TL_NONE
   _light_age_s: float = 0.0
   _held_stop_m: float = float("inf")
@@ -454,6 +456,7 @@ class FSDPlanner:
       or inp.das_fcw
     )
     cap_accel_min = TESLA_ACCEL_MIN if hazard else -CAP_BRAKE
+    gentle_cap = float("inf")
 
     weather_cap = 0.0
     if self.enable_weather:
@@ -669,10 +672,8 @@ class FSDPlanner:
       else:
         a_candidates.append((clip_accel(-1.0, TESLA_ACCEL_MIN, 0.0), "emergency_yield"))
     siren_cap = self._siren.update(self.enable_emergency and inp.siren, v, inp.gas_pressed, self._t)
-    if siren_cap < out.v_cap_ms:
-      out.v_cap_ms = siren_cap
-      if not hazard:
-        cap_accel_min = -SIREN_BRAKE
+    gentle_cap = min(gentle_cap, siren_cap)
+    out.v_cap_ms = min(out.v_cap_ms, siren_cap)
     if self.enable_emergency and inp.siren:
       out.advisory = out.advisory or "Siren heard: make way when safe"
     if self.enable_hazards and inp.hazards_ahead:
@@ -874,6 +875,9 @@ class FSDPlanner:
         out.lateral_offset_m = -0.25
 
     # Speed cap tracking. Map-only caps stay comfort-bounded; vision/DAS may still brake harder.
+    gentle = not hazard and out.v_cap_ms >= gentle_cap  # no other reason asks for a lower speed
+    if gentle:
+      cap_accel_min = -GENTLE_BRAKE
     if math.isfinite(out.v_cap_ms) and v > out.v_cap_ms + 0.3:
       limit_only = auto_max > 0.0 and out.v_cap_ms >= auto_max * KPH_TO_MS - 1e-3
       a_cap = clip_accel((out.v_cap_ms - v) * 0.5, -LIMIT_BRAKE if limit_only else cap_accel_min, 0.0)
@@ -922,6 +926,8 @@ class FSDPlanner:
       if trafficish or emergency or (reason in ("speed_cap", "auto_max_speed") and not hazard):
         # Closing the last meters of a stop needs a firmer ramp than the cruise jerk.
         closing = v < 3.0 and out.a_target < -0.4
+        if gentle and reason == "speed_cap" and not trafficish and not emergency and not self._capped:
+          self._a_prev = max(self._a_prev, inp.a_ego)  # ease off first when the car was speeding up
         jerk = EMERGENCY_JERK if emergency or closing else (RELEASE_JERK if out.a_target > self._a_prev else COMFORT_JERK)
         out.a_target = clip_accel(jerk_limit(out.a_target, self._a_prev, PLANNER_DT_S, jerk))
       self._a_prev = out.a_target if math.isfinite(out.a_target) else self._a_prev
@@ -931,6 +937,7 @@ class FSDPlanner:
         self._a_prev = min(0.0, self._a_prev + RELEASE_JERK * PLANNER_DT_S)
       else:
         self._a_prev = 0.0
+    self._capped = math.isfinite(out.a_target)
     return out
 
 

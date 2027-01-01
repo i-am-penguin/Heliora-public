@@ -32,7 +32,6 @@ GONE_S = 6.0  # sirens pause, and get drowned by other sounds
 
 SLOW_DOWN = 20 * CV.KPH_TO_MS
 MIN_SPEED = 30 * CV.KPH_TO_MS
-SIREN_BRAKE = 0.8  # m/s^2
 MAX_SLOW_S = 30.0  # music with a siren in it must not hold the car back for long
 
 

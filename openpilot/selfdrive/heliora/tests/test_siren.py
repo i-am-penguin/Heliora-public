@@ -12,8 +12,9 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.heliora import sirend, vision_runtime
+from openpilot.selfdrive.heliora.fsd_parity import CAP_BRAKE, GENTLE_BRAKE, FSDInputs, FSDPlanner
 from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime
-from openpilot.selfdrive.heliora.siren import GONE_S, LOOK_HZ, MAX_SLOW_S, SAMPLE_RATE, SAMPLES, SIREN_BRAKE, SirenTracker, log_mel
+from openpilot.selfdrive.heliora.siren import GONE_S, LOOK_HZ, MAX_SLOW_S, SAMPLE_RATE, SAMPLES, SirenTracker, log_mel
 from openpilot.selfdrive.heliora.sirend import Listener
 from openpilot.selfdrive.test.driving_chain import KPH, Drive, FakeSM
 
@@ -154,9 +155,25 @@ def drive(v_kph, heard, seconds, **car_state):
 def test_slows_down_gently_and_picks_up_again(v_kph):
   d = drive(v_kph, lambda t: 2.0 < t < 20.0, 60.0)
   assert min(d.speeds) / KPH == pytest.approx(max(30, v_kph - 20), abs=2.5)
-  assert d.hardest >= -SIREN_BRAKE - 0.01
+  assert d.hardest >= -GENTLE_BRAKE - 0.01
   assert max(abs(np.diff(d.accels[5:]))) / DT_MDL < 2.5
   assert d.speeds[-1] / KPH > v_kph - 5
+
+
+def test_eases_off_first_when_speeding_up():
+  d = Drive(70, 120)
+  d.planner.fsd._siren_heard = lambda sm: d.t >= 4.0
+  d.run(16.0)
+  assert max(d.accels) > 1.5 and d.hardest >= -GENTLE_BRAKE - 0.01
+  assert min(np.diff(d.accels)) / DT_MDL > -2.5
+
+
+def test_a_merge_still_gets_its_own_braking():
+  """Only the siren's own slowdown is that gentle"""
+  def brakes(siren):
+    planner = FSDPlanner()
+    return [planner.update(FSDInputs(v_ego=25.0, siren=siren, merge=True)).a_target for _ in range(60)][-1]
+  assert brakes(True) == pytest.approx(brakes(False)) == pytest.approx(-CAP_BRAKE)
 
 
 def test_never_stops_for_a_siren():
