@@ -229,8 +229,9 @@ def run_daemon(monkeypatch, frames, params, available=True, camera="ok"):
     def due(self):
       return True
 
-    def infer(self, _):
-      return [see(40.0 - 10.0 * (clock[0] - 100.0), view=current[0])[0]]
+    def look(self, _):
+      sign = Detection("stop_sign", 0.8, (300.0, 100.0, 320.0, 120.0), 11)
+      return [see(40.0 - 10.0 * (clock[0] - 100.0), view=current[0])[0]], [sign]
 
   def cut(buf, view, *args):
     current[0] = view
@@ -264,6 +265,13 @@ def test_daemon_tracks_a_lead(monkeypatch, switch):
   assert sorted(str(t.sourceCamera) for t in last.tracks) == ["road", "road", "wideRoad"]  # far, near and wide
   assert [t.vLead for t in last.tracks] == pytest.approx([10.0] * 3, abs=0.3)
   assert min(t.dRel for t in last.tracks) == pytest.approx(29.0, abs=0.3)
+
+
+def test_daemon_reports_only_signs_for_the_stop_sign_option(monkeypatch):
+  sent = run_daemon(monkeypatch, 12, {"HelioraStopSigns"})
+  assert all(m.available and len(m.tracks) == 0 and len(m.stopSigns) == 1 for m in sent)
+  assert sent[0].stopSigns[0].aspect == pytest.approx(1.0)
+  assert sent[0].stopSigns[0].distance > 5.0
 
 
 @pytest.mark.parametrize("kw, reason", [
