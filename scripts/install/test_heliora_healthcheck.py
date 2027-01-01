@@ -26,11 +26,12 @@ def device(monkeypatch):
   monkeypatch.setenv("OPENPILOT_PREFIX", f"health{os.getpid()}")
   Path("/dev/shm", f"msgq_health{os.getpid()}").mkdir(exist_ok=True)
   monkeypatch.setattr(healthcheck, "_pgrep_running", lambda name: True)
-  state = {"dead": (), "started": False, "ignition": False, "safety": "noOutput", "silent": (), "blank": (), "faults": (), "interrupts": 0}
+  state = {"dead": (), "started": False, "ignition": False, "safety": "noOutput", "silent": (), "blank": (), "faults": (), "interrupts": 0,
+           "detector": None, "dropped": 0.}
   done = threading.Event()
 
   def publish():
-    pm = messaging.PubMaster(["managerState", "pandaStates", "deviceState", *healthcheck.ONROAD_FEEDS])
+    pm = messaging.PubMaster(["managerState", "pandaStates", "deviceState", *healthcheck.ONROAD_FEEDS, *healthcheck.DETECTORS])
     vipc = VisionIpcServer("camerad")
     for _, stream in healthcheck.ONROAD_FEEDS.values():
       if stream is not None:
@@ -47,9 +48,15 @@ def device(monkeypatch):
             continue
           msg = messaging.new_message(service)
           getattr(msg, service).frameId = i
+          if service == "modelV2":
+            msg.modelV2.frameDropPerc = state["dropped"]
           pm.send(service, msg)
           if stream is not None:
             vipc.send(stream, bytes(len(image)) if service in state["blank"] else image, i, 0, 0)
+        if state["detector"] is not None:
+          msg = messaging.new_message("helioraObjectTracks")
+          msg.helioraObjectTracks.available, msg.helioraObjectTracks.fallbackReason = state["detector"]
+          pm.send("helioraObjectTracks", msg)
       if i % 2 == 0:
         msg = messaging.new_message("pandaStates", 1)
         msg.pandaStates[0].safetyModel = "tesla" if state["started"] else state["safety"]
@@ -141,6 +148,32 @@ def test_past_interrupts_fail_the_parked_check_but_undo_nothing(device, capsys):
   out = capsys.readouterr().out
   assert "FAIL  panda: panda[0] faultStatus=faultTemp; panda[0] faults=['interruptRateCan2']" in out
   assert "INFO  CAN bus 1: 1500 and 0 interrupts per second" in out
+
+
+@pytest.mark.parametrize("detector, result", [
+  ((True, ""), "PASS  detector for people and objects\n"),
+  ((False, "not calibrated"), "PASS  detector for people and objects\n"),
+  ((False, "missing model"), "FAIL  detector for people and objects: not loaded: missing model"),
+  (None, "FAIL  detector for people and objects: it sends nothing"),
+])
+def test_parked_check_says_if_a_detector_that_is_on_has_loaded(device, capsys, detector, result):
+  Params().put_bool("HelioraObjectDetector", True, block=True)
+  device.update(ignition=True, started=True, detector=detector)
+  assert healthcheck.check_parked(10, 3, 1) == result.startswith("PASS")
+  out = capsys.readouterr().out
+  assert result in out and "INFO  detector for speed bumps: off" in out
+
+
+@pytest.mark.parametrize("dropped, detector, result", [
+  (0.2, None, "PASS  driving model keeps up: 0.2% of the camera frames skipped, with no detector running"),
+  (0.2, (True, ""), "PASS  driving model keeps up: 0.2% of the camera frames skipped, with the detector for people and objects running"),
+  (30., (True, ""), "FAIL  driving model keeps up: 30.0% of the camera frames skipped, with the detector for people and objects running"),
+])
+def test_parked_check_says_if_the_driving_model_skips_frames(device, capsys, dropped, detector, result):
+  Params().put_bool("HelioraObjectDetector", detector is not None, block=True)
+  device.update(ignition=True, started=True, detector=detector, dropped=dropped)
+  assert healthcheck.check_parked(10, 3, 1, 1) == result.startswith("PASS")
+  assert result in capsys.readouterr().out
 
 
 def test_other_faults_and_a_busy_bus_still_fail(device):

@@ -250,6 +250,61 @@ assert_eq "$(agnos_version_for 19.1-sunnypilot.1)" "20.8" "19.1-sunnypilot.1 is 
 # shellcheck disable=SC2016
 assert_eq "$(cd "${DATA_ROOT}/openpilot" && env -u AGNOS_VERSION bash -c 'source ./launch_env.sh; echo "$AGNOS_VERSION"')" "20.8-sunnypilot.1" "the fallback branch does not reflash a rebuilt AGNOS"
 
+echo "=== update downloads only what changed ==="
+git -C "${WORKDIR}/src" checkout -q release-candidate
+head -c 3000000 /dev/urandom > "${WORKDIR}/src/model.safetensors"
+printf '%s\n' "1111111111111111111111111111111111111111" > "${WORKDIR}/src/git_src_commit"
+git -C "${WORKDIR}/src" add -A
+git -C "${WORKDIR}/src" -c user.email=test@heliora.local -c user.name=HelioraTest commit -q -m "v1"
+git -C "${WORKDIR}/src" push -q "${FAKE_REMOTE}" release-candidate
+update() {
+  bash "${INSTALL_DIR}/heliora_install.sh" --no-wait --no-reboot --repo "file://${FAKE_REMOTE}" --branch release-candidate 2>&1
+}
+update > "${WORKDIR}/v1.log" || fail "first install failed"
+old_size="$(du -s "${DATA_ROOT}/openpilot/.git" | cut -f1)"
+printf '%s\n' "2222222222222222222222222222222222222222" > "${WORKDIR}/src/git_src_commit"
+printf 'export AGNOS_VERSION="21"\n' > "${WORKDIR}/src/launch_env.sh"
+git -C "${WORKDIR}/src" add -A
+git -C "${WORKDIR}/src" -c user.email=test@heliora.local -c user.name=HelioraTest commit -q -m "v2"
+git -C "${WORKDIR}/src" push -q "${FAKE_REMOTE}" release-candidate
+printf 'healthy\n' > "${DATA_ROOT}/heliora_deploy/state"  # so that this version becomes the backup
+mkdir -p "${DATA_ROOT}/openpilot/openpilot/common/hardware/comma"
+printf 'updater' > "${DATA_ROOT}/openpilot/openpilot/common/hardware/comma/updater"
+chmod +x "${DATA_ROOT}/openpilot/openpilot/common/hardware/comma/updater"
+printf '20.8' > "${WORKDIR}/VERSION"
+if HELIORA_AGNOS_VERSION_FILE="${WORKDIR}/VERSION" update > "${WORKDIR}/v2.log"; then
+  pass "update exited 0"
+else
+  fail "update failed: $(cat "${WORKDIR}/v2.log")"
+fi
+if grep -q "reusing the files" "${WORKDIR}/v2.log" && ! grep -q "downloading everything" "${WORKDIR}/v2.log"; then
+  pass "update reused the installed files"
+else
+  fail "update downloaded everything"
+fi
+assert_eq "$(cat "${DATA_ROOT}/openpilot/git_src_commit")" "2222222222222222222222222222222222222222" "updated to the new version"
+assert_eq "$(git -C "${DATA_ROOT}/openpilot" rev-parse HEAD)" "$(git -C "${WORKDIR}/src" rev-parse HEAD)" "updated to the branch's commit"
+if git -C "${DATA_ROOT}/openpilot" fsck --connectivity-only >/dev/null 2>&1 && git -C "${DATA_ROOT}/openpilot.heliora.bak" fsck >/dev/null 2>&1; then
+  pass "both trees are complete"
+else
+  fail "a tree misses git objects"
+fi
+new_size="$(du -s "${DATA_ROOT}/openpilot/.git" | cut -f1)"
+if (( new_size < old_size + 500 )); then
+  pass "the update did not keep the old version"
+else
+  fail "the git folder grew from ${old_size} to ${new_size} KiB"
+fi
+assert_file "${DATA_ROOT}/openpilot/openpilot/common/hardware/comma/updater"
+
+echo "=== a damaged installation is downloaded again ==="
+find "${DATA_ROOT}/openpilot/.git/objects" -name '*.pack' -delete
+if update > "${WORKDIR}/v3.log" && git -C "${DATA_ROOT}/openpilot" fsck >/dev/null 2>&1; then
+  pass "recovered from a damaged git folder"
+else
+  fail "did not recover: $(tail -5 "${WORKDIR}/v3.log")"
+fi
+
 echo
 echo "Results: ${PASS} passed, ${FAIL} failed"
 if (( FAIL > 0 )); then
