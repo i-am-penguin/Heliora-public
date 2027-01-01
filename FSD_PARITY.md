@@ -19,44 +19,58 @@ Panda Tesla TX remains `0x488`, `0x2b9`, `0x27D`. Accel stays inside **-3.48 .. 
 
 Heliora is L2. The driver must supervise.
 
-## Gap matrix
+## What works on the real car
 
-Status key: **done** = implemented on this branch or already on the base; **partial** = closest legal/safe behaviour; **other branch** = implemented elsewhere, reused; **impossible** = blocked by comma + panda + Tesla CAN TX.
+Checked against the code and six minutes of public recorded drives: an HW4 Model 3 (2025) and a Model Y, both with the same comma harness. No public drive of a 2026 Model Y exists, so confirm with `heliora_healthcheck.sh --parked`, which lists what does not work on the car it runs on.
 
-| FSD capability | Status | Heliora behaviour |
+**Speed control is the biggest switch.** Heliora can change the car's speed only when `alpha longitudinal` is on, in the comma's developer settings. It is off after an install, because openpilot warns that it may disable automatic emergency braking (see below). While it is off, Tesla's cruise control sets the speed, and every row marked *speed control* does nothing. The home screen then says "speed control off: only steers".
+
+Status key: **works** = acts with speed control off too. **speed control** = works once that is on. **model** = the driving model does it, Heliora adds nothing. **not working** = the code exists, but nothing on this car feeds it. **impossible** = blocked by the panda or the car.
+
+| FSD capability | Status | What happens on the car |
 |---|---|---|
-| Traffic light stop-and-go | done | `DAS_road.DAS_trafficLightColor` + `DAS_stopLineDist` plus model `shouldStop`. Red/yellow stop, creep toward the line, hold. |
-| Green-light chime | done | Tesla's light turning green, or the driving model wanting to go while the driver waits first in line, sets `HelioraFSDGreenChimeNow`; `soundd` plays the prompt chime. |
-| Creeping | done | Below ~1.2 m/s, creep until the 3.5 m hold point. |
-| Stop signs | done | UAE STOP class / advisory plus stop-line distance. |
-| Yield / give way | done | GIVE_WAY advisory; slow and stop if the conflict stays close. |
-| Automatic lane changes (speed, route, exits, merges) | partial | Heliora proposes the change, HUD + chime announce it, and steering starts only after the driver indicator / stalk is on. BSM still blocks. UAE keep-right: pass on the left. |
-| Blind-spot checks | done | BSM blocks LC left/right. |
-| Navigate-on-route, highway interchanges, exits, city turns | done | Tesla screen nav when `0x238` is seen, else Mapbox / comma nav, else the offline UAE OSM graph. Map fusion can also pick a lane. Indicator still required before LC. |
-| Unprotected left/right | partial | Creep and yield using DAS cross-traffic (`DAS_longCollisionWarning`), side collision, side-camera threat, and leads. |
-| U-turns | partial | Nav U-turn slows to 12 km/h and requests `turnLeft`. Tight U-turn success still depends on the driving model. |
-| Roundabouts, UAE left-priority | done | Existing UAE OSM + Art. 6 yield; overlay yields when left BSM/lead indicates circulating traffic. |
-| Pedestrians / cyclists / scooters / animals | partial | Overlay stops on VRU flags, model `shouldStop` without a vehicle lead, and sim actors. Dedicated detector lives on `feature/longitudinal-safety`. |
-| Emergency vehicles yield and pull over | partial | DAS side collision plus a fast-closing second lead proposes a right pull-over. Indicator required. No siren classifier. |
-| Cones and construction | partial | Cone/debris flags slow and pass around if a lane is free. Relies on model road edges / future detector. |
-| Potholes and debris | partial | Debris stop; pothole 40 km/h cap. Map incidents can also slow. Dedicated bump detection is `feature/speed-bumps`. |
-| School zones and buses | done | UAE school-zone map/signs plus school-bus stop overlay. |
-| Double-parked pass-around | done | LC into the free adjacent lane after the indicator, else in-lane nudge. |
-| Narrow roads with oncoming traffic | done | Slow, keep right, respect road edges. |
-| Speed profiles Chill / Standard / Hurry | done | Follow 1.80 / 1.45 / 1.25 s; accel max 1.2 / 1.6 / 2.0. |
-| Auto max speed | done | Posted / fused map limit (never above) plus weather cap; Chill subtracts 5 km/h above 40. |
-| Rain / fog / sand / night | partial | Wipers (`UI_warning.wiperSettings`), fog/sand caps, night factor. Camera weather classification is not a stock model output. |
-| MRM when driver unresponsive | partial | Stock DM `noResponseForceDecel` already slows; overlay continues to a stop and nudges right. Hazard TX is impossible. |
-| Driver monitoring etiquette | done | Stock DM timeouts unchanged. Overlay never weakens DM. |
-| Follow distance settings | done | `HelioraFSDFollowSeconds` or profile default. |
-| Hazard light response | partial | Slow for hazards-ahead flag. Cannot read vehicle-bus hazard lamps on the stock party harness. |
-| HOV / express lanes | partial | UAE has limited HOV; overlay follows nav lane desire. No dedicated HOV sign TX. |
-| Toll gates (Salik gantry-free) | done | OSM Salik/Darb proximity: hold lane, do not stop. |
-| Lane selection for upcoming turns | done | Nav / fusion desire + proposed LC into the turn lane when BSM is clear; indicator required. |
-| Merge / zipper | done | Slow and wait if gap < 1.6 s. |
-| Start from park / drive-to-destination | impossible | See below. Closest: once the driver selects Drive and engages, nav + stop-and-go run to the destination curb. |
-| Autopark | impossible | See below. Closest: RX `DAS_autoparkReady`; driver uses stock Autopark. |
-| Summon / Actually Smart Summon | impossible | See below. Closest: display `DAS_summonAvailable`; no actuation. |
+| Traffic lights | speed control | The driving model stops by itself. `DAS_road` also gives Tesla's own light color and stop line distance from 100 to 250 m away. Heliora adds braking only when a comfortable stop needs it (1 m/s²), so on the recorded drives it matches the model. |
+| Green-light chime | works | Tesla's light turning green, or the driving model wanting to go while the driver waits first in line. |
+| Creeping | speed control | Below about 1.2 m/s, creeps to 3.5 m before the line. |
+| Stop signs | not working | Tesla never reports stop signs here: `DAS_longCollisionWarning` always reads 15, "not available". The camera detector needs onnxruntime, which the comma does not have. |
+| Yield / give way | not working | Same detector as stop signs. Yielding at mapped roundabouts is below. |
+| Lane changes | works | The indicator starts one after a second, without a nudge (from sunnypilot). It waits for a clear blind spot, does not cross the edge of the road, and one indicator gives one change. Heliora also proposes changes for a slow car ahead or the route. The driver must use the indicator. |
+| Blind-spot checks | works | Tesla's blind spot warnings block and abort lane changes. |
+| Turning at junctions | works | Below 32 km/h the indicator asks the driving model to turn (from sunnypilot), unless there is another lane on that side. On the recorded drives this covered every turn. |
+| Navigate-on-route, exits | works | Needs a destination set in comma connect. The route on Tesla's screen is not visible to the comma: `0x238` is absent from every drive checked. |
+| Unprotected left/right | not working | Yielding to crossing traffic waited for a Tesla warning that never comes. The driver must judge the gap. |
+| U-turns | speed control | The route slows to 12 km/h and requests a left turn. Tight ones depend on the driving model. |
+| Roundabouts, left priority | speed control | From the map: slows on approach, yields to a car in the left blind spot. |
+| Pedestrians, cyclists, animals | speed control | The driving model brakes by itself. `HelioraObjectDetector` (off by default) adds earlier braking, see `tools/heliora_object_det/README.md`. |
+| Emergency vehicles | not working | It needs Tesla's side collision warning, which always reads 0. No siren detection. |
+| Cones, construction, debris, potholes | not working | The object detector sees debris but does not brake for it. Nothing detects cones or potholes. Map incidents can slow the car. |
+| Double-parked cars, narrow roads with oncoming traffic | not working | Nothing detects them. The driving model steers around some of them. |
+| Merge / zipper | not working | Nothing measures the gap. |
+| School zones | speed control | From the map. School buses are not detected. |
+| Speed profiles, follow distance | speed control | openpilot's driving personality sets the distance. |
+| Auto max speed | speed control | Never above Tesla's fused limit or the map limit. It brakes gently down to a lower limit. |
+| Rain | speed control | Caps at 80 km/h when the wipers keep moving for 10 s (`DAS_bodyControls`). v6 used `UI_warning.wiperSettings`, which reads the same in dry weather, so it saw rain on every drive. |
+| Fog, sand, night | not working | Fog signs need the camera sign detector. Nothing detects sand or darkness. |
+| Driver unresponsive | speed control | openpilot slows down, Heliora continues to a stop. It cannot switch on the hazard lights. |
+| Driver monitoring | works | openpilot's timing, unchanged. |
+| Toll gates | speed control | From the map: no stop, no lane change. |
+| Start from park, Autopark, Summon | impossible | See below. |
+
+### Automatic emergency braking with speed control on
+
+What the code guarantees, in `opendbc/safety/modes/tesla.h`:
+
+- The panda watches Tesla's own `DAS_control`. While Tesla signals emergency braking (`DAS_aebEvent` = 1), the panda passes Tesla's braking to the car and blocks openpilot's.
+- openpilot can never send an emergency braking event itself.
+
+What is not known: whether Tesla's computer still triggers it while openpilot controls the speed. None of the recorded drives contains an emergency braking event, so nobody has confirmed it for this car. Tesla's other uses of that message, such as pedal misapplication, are not passed on. Treat automatic emergency braking as possibly unavailable while speed control is on.
+
+### What this hardware cannot close
+
+- **Indicators.** Tesla's indicator request (`0x3E9`) does cross the comma's harness, but the panda refuses to send it, and Heliora does not weaken the panda. The driver uses the stalk.
+- **Hazard lights, gear, parking, Summon.** Same reason.
+- **Seeing to the sides and back.** The comma four has two road cameras facing forward. Tesla's blind spot warning is the only view to the side, and it does not reach far enough to judge crossing traffic or fast cars from behind.
+- **The size of the driving model.** FSD runs on Tesla's far stronger computer. The only stock way to a bigger openpilot model is comma's external GPU, chestnut.
 
 ## Impossible through comma — exact reasons
 
@@ -66,8 +80,8 @@ Panda `tesla_init` TX list is only DAS_steeringControl, DAS_control, and APS_eac
 2. **Autopark** — `DI_autoparkState` is readable; panda latches `tesla_autopark` and blocks openpilot TX. Closest: stay silent; driver uses stock Autopark.
 3. **Summon** — `DAS_summonAvailable` is readable. Summon needs gear/park/body commands and Tesla phone-key auth. Closest: display availability.
 4. **Actually Smart Summon** — parking-lot FSD with occupancy nets and gear control. Closest: supervised low-speed stop-and-go after the driver has already selected Drive on a mapped road.
-5. **Command hazards** — `DAS_hazardLightRequest` is on `tesla_model3_vehicle.dbc`, not the party harness, and is not TX-whitelisted. Closest MRM: slow to a stop.
-6. **Command blinkers** — stalk and `UI_warning` blinkers are RX-only. Heliora announces the lane change; the driver taps the stalk.
+5. **Command hazards** — `DAS_hazardLightRequest` (`0x3E9`) is visible on the autopilot bus, but is not TX-whitelisted. Closest MRM: slow to a stop.
+6. **Command blinkers** — `DAS_turnIndicatorRequest` (`0x3E9`) is visible on the autopilot bus, but is not TX-whitelisted. Heliora announces the lane change; the driver taps the stalk.
 7. **Unsupervised drive-to-destination including park-in** — L2 hardware cannot take gear/park. Closest: navigate-on-route while supervised; stop when the route ends.
 
 ## Lane-change indicator rule
@@ -86,8 +100,8 @@ Searched `tesla_can.dbc`, `tesla_model3_party.dbc`, `tesla_model3_vehicle.dbc`, 
 | Signal | ID | Bus in public DBC | Harness | Can Heliora command it? |
 |---|---|---|---|---|
 | `DAS_autoLaneChangeState` | `0x39B` / party `0x39B` | Autopilot / party RX | Visible as DAS status | RX only. Reports ALC state; it is not a request Heliora can send. |
-| `DAS_turnIndicatorRequest` + `Reason` | `0x3E9` (1001) `DAS_bodyControls` | `tesla_model3_vehicle.dbc` transmitter `VEH`; `tesla_can.dbc` sender `XXX` | Stock comma Tesla harness taps party (bus 0) and autopilot-party (bus 2). Vehicle CAN needs the A-pillar tap. | No. Panda TX whitelist is only `0x488`, `0x2b9`, `0x27D`. Forwarding or modifying `0x3E9` would require weakening safety, which this branch does not do. |
-| `DAS_hazardLightRequest` | `0x3E9` | Vehicle | Same as above | No. |
+| `DAS_turnIndicatorRequest` + `Reason` | `0x3E9` (1001) `DAS_bodyControls` | `tesla_model3_vehicle.dbc` transmitter `VEH`; `tesla_can.dbc` sender `XXX` | Seen on the autopilot-party bus (bus 2) at 2 Hz on recorded drives of the HW4 Model 3 and the Model Y. | No. Panda TX whitelist is only `0x488`, `0x2b9`, `0x27D`. Forwarding or modifying `0x3E9` would require weakening safety, which this branch does not do. |
+| `DAS_hazardLightRequest` | `0x3E9` | Same message | Same as above | No. |
 
 Stock Tesla DAS will auto-lane-change when Autopilot / FSD is engaged and the driver (or DAS) has requested it. With comma intercepting the autopilot bus, Heliora is the lateral controller. The car body still needs a blinker request on the vehicle/body path. Heliora therefore waits for the stalk.
 
@@ -225,11 +239,11 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | `HelioraFSD` | 1 | Master |
 | `HelioraFSDTrafficControl` | 1 | Lights, stop lines, stop signs, creep, green chime. Default ON after the 47-scene non-holdout traffic suite (`scripts/holdout_gate.sh traffic`) |
 | `HelioraFSDYield` | 1 | Stop / yield / roundabout |
-| `HelioraFSDAutoLaneChange` | 1 | Propose LC; execute after indicator |
+| `HelioraFSDAutoLaneChange` | 1 | Propose LC; the indicator alone starts a lane change, or a turn below 32 km/h |
 | `HelioraFSDNav` | 1 | Nav desires + offline router; also starts `navd` |
 | `HelioraFSDVRU` | 1 | Ped / cyclist / animal stop |
 | `HelioraFSDConstruction` | 1 | Cones, debris, pothole cap |
-| `HelioraFSDWeather` | 1 | Wiper / fog / sand / night caps |
+| `HelioraFSDWeather` | 1 | Wiper / fog caps |
 | `HelioraFSDMRM` | 1 | Unresponsive slow-to-stop |
 | `HelioraFSDSpeedProfileEnable` | 1 | Chill / Standard / Hurry |
 | `HelioraFSDSpeedProfile` | 1 | 0 Chill, 1 Standard, 2 Hurry |
@@ -256,6 +270,8 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | `HelioraHereKey` | "" | HERE API key |
 | `HelioraTomTomKey` | "" | TomTom API key |
 
+Default 1 means switched on, not that it can act: see "What works on the real car".
+
 Runtime RX params written by `card`: `HelioraDASTrafficLight`, `HelioraDASStopLineM`, `HelioraWipersActive`, DAS side/cross/FCW/stalk flags, Tesla nav fields.
 
 Alpha longitudinal (`openpilotLongitudinalControl`) is required for the overlay to change speed. Lateral desires still apply with stock ACC.
@@ -274,15 +290,18 @@ Command:
 PYTHONPATH=. python3 tools/heliora_sim/fsd_scenarios.py
 ```
 
-Result: **52/52 PASS** (closed-loop FSD + Tesla nav + map fusion + Fleet RouteLine / route change / expired token / one fetch per route / budget hard-stop + offline Marina route).
+Result: **53/53 PASS** (closed-loop FSD + Tesla nav + map fusion + Fleet RouteLine / route change / expired token / one fetch per route / budget hard-stop + offline Marina route).
 
 Unit tests: `pytest openpilot/selfdrive/heliora/test_fsd_parity.py openpilot/selfdrive/heliora/test_tesla_nav.py openpilot/selfdrive/heliora/test_tesla_fleet_nav.py openpilot/selfdrive/heliora/mapfusion/test_mapfusion.py` plus existing UAE tests. **121 passed**.
 
+Recorded drives: `tools/heliora_sim/replay_can.py` runs a Tesla log through the car port and the whole speed planner, with the overlay on and off, and prints every second in which the overlay brakes harder.
+
+These scenarios give the overlay its signals directly, so they show the logic works, not that the car sends the signals. That is why v6 passed all of them and still drove like openpilot.
+
 ## Tests still required on device
 
-- Confirm `DAS_road` is present on the 2026 Model Y HW4 autopilot party bus in the car.
-- Confirm whether `UI_driverAssistMapData` (`0x238`) is visible on the installed harness; then set `HelioraTeslaNav`.
-- Confirm wiperSettings polarity.
-- Supervised road test of stop-and-go, indicator-gated LC, and nav desires.
+- Run the parked check and read its `NOT WORKING` lines.
+- Supervised road test of stop-and-go, lane changes with the indicator, turns with the indicator, and route directions.
+- Whether Tesla's emergency braking still triggers with speed control on. Do not try this on the road.
 - Optional: paste Google / Waze / HERE / TomTom credentials and confirm hotspot fallback when the phone drops.
 - Configure Tesla Fleet OAuth on device and confirm `drive_state.active_route_*` while a screen route is active. Confirm `RouteLine` only if a telemetry relay is running.

@@ -13,6 +13,7 @@ from openpilot.selfdrive.heliora.fsd_parity import (
   FSDPlanner,
   KPH_TO_MS,
   PLANNER_DT_S,
+  STOCK_HANDLED,
   TL_NONE,
   TL_RED,
   desire_to_nav,
@@ -199,7 +200,7 @@ class FSDRuntime:
 
   def build_inputs(self, sm) -> FSDInputs:
     cs = sm["carState"]
-    inp = FSDInputs()
+    inp = FSDInputs(stock_plan=True)
     inp.v_ego = float(cs.vEgo)
     inp.a_ego = float(getattr(cs, "aEgo", 0.0))
     inp.standstill = bool(cs.standstill)
@@ -516,8 +517,10 @@ class FSDRuntime:
         if self.last_outputs.lane_change_chime:
           self.params.put_bool("HelioraFSDLaneChangeChimeNow", True)
         self.params.put("HelioraFSDDesire", self.last_outputs.desire)
-        # Proposal is announced; desire_helper still requires the indicator before steering.
-        self.params.put("HelioraFSDAutoLaneChangeDir", self.last_outputs.proposed_lane_change)
+        # Proposal is announced; desire_helper still requires the indicator before steering. "hold": the indicator is not for a lane change.
+        proposal = self.last_outputs.proposed_lane_change
+        hold = proposal == "none" and self.last_outputs.indicator_is_for_route
+        self.params.put("HelioraFSDAutoLaneChangeDir", "hold" if hold else proposal)
         self.params.put("HelioraFSDLaneChangeProposal", self.last_outputs.proposed_lane_change)
       except Exception:
         pass
@@ -531,8 +534,7 @@ def apply_longitudinal(a_stock: float, should_stop_stock: bool, out: FSDOutputs)
   # Stock MPC already follows leads. FSD follow-gap alone must not rewrite that plan.
   reasons = set(out.reasons or [])
   # Stock longitudinal MPC already handles lead follow, stationary leads, and model stops.
-  stock_handled = {"follow_gap", "stationary_lead", "model_should_stop"}
-  comfort_only = (not reasons) or reasons <= stock_handled
+  comfort_only = reasons <= STOCK_HANDLED
   if comfort_only:
     return float(a), bool(stop)
   if math.isfinite(out.a_target) and out.a_target < a:

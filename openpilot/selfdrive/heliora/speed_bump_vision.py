@@ -33,27 +33,12 @@ class SeenBump:
 
 
 class BumpNet(YoloxNano):
-  """YOLOX decoding with a one-class model, on the CPU like the other detectors."""
+  """YOLOX decoding with a one-class model."""
+
+  hz = 4.0
 
   def __init__(self, model_path: str | Path = MODEL_PATH, score_thr: float = SCORE):
     super().__init__(model_path, score_thr)
-
-  def _load(self) -> None:
-    try:
-      if self.model_path.exists():
-        import importlib
-        ort = importlib.import_module("onnxruntime")
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 1
-        self.session = ort.InferenceSession(str(self.model_path), sess_options=options, providers=["CPUExecutionProvider"])
-        self.input_name = self.session.get_inputs()[0].name
-      else:
-        # Do not fall back to the parent's COCO model, which knows no bumps.
-        self.fallback_reason = "no trained speed bump model"
-        return
-      self.available = True
-    except Exception as exc:
-      self.fallback_reason = f"speed bump model failed to load: {exc}"
 
   def decode(self, raw: np.ndarray, scale: float, pad_x: int, pad_y: int, image_w: int, image_h: int) -> list[Detection]:
     # Exported as 1 x 6 x boxes, see train_bumps.py

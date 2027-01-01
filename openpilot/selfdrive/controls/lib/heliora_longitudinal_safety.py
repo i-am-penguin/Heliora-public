@@ -17,7 +17,8 @@ is not modified.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -41,8 +42,11 @@ COMFORT_DECEL_LIMIT = 2.5
 COMFORT_JERK_LIMIT = 2.0
 EMERGENCY_JERK_LIMIT = 5.0
 PLANNER_DT_S = 0.05
-TTC_EMERGENCY_S = 2.6
 TTC_EARLY_S = 4.0
+TTC_ONCOMING_S = 2.6
+ONCOMING_V = 3.0  # m/s towards us
+ONCOMING_FIT_S = 1.0
+ONCOMING_JUMP_M = 6.0  # another lead
 CUTIN_MAX_RANGE_M = 85.0
 PED_MAX_RANGE_M = 95.0
 IN_PATH_HALF_WIDTH_M = 1.6
@@ -50,6 +54,8 @@ PED_CORRIDOR_M = 4.2
 CUTIN_CORRIDOR_M = 4.1
 STATIONARY_LEAD_V = 0.8
 VEHICLE_IN_WAY_M = 2.0  # half our width plus half of the other car's, and a bit of room
+NEAREST_STOP_M = 2.0  # stopping this far behind a lead is still fine
+STOPPED_LEAD_NOISE_V = 1.0
 STOCK_PLAN_DECEL = 2.0  # m/s^2: the stock plan handles a lead that needs less than this
 LEAD_BRAKES_DECEL = 2.0  # m/s^2 needed behind a lead that brakes, to brake for its stop right away
 CAMERA_TO_BUMPER_M = 1.52  # detector distances start at the camera, radarState's at the bumper
@@ -334,9 +340,35 @@ def same_vehicle(detected: LeadCandidate, lead: LeadCandidate) -> bool:
 
 
 def needs_more_than_stock(v_ego: float, lead: LeadCandidate) -> bool:
-  """The stock plan follows and stops behind ordinary leads by itself. Taking those over upsets its following distance."""
-  return (-decel_to_hold_gap(v_ego, lead.v_lead, lead.d_rel) >= STOCK_PLAN_DECEL
-          or time_to_collision(lead.d_rel, v_ego, lead.v_lead) < TTC_EMERGENCY_S)
+  """The stock plan follows and stops behind ordinary leads by itself. Taking those over upsets its following distance.
+
+  Except for something that comes towards us, time to collision says nothing here: every normal stop behind a queue ends with less than 2.6 s of it, and on a
+  recorded drive that turned a stop at 2 m/s^2 into one at the limit. So does a stopped car that reads as reversing slowly.
+  """
+  if lead.v_lead <= -STOPPED_LEAD_NOISE_V and time_to_collision(lead.d_rel, v_ego, lead.v_lead) < TTC_ONCOMING_S:
+    return True
+  v_lead = 0.0 if -STOPPED_LEAD_NOISE_V < lead.v_lead < 0.0 else lead.v_lead
+  return -decel_to_hold_gap(v_ego, v_lead, lead.d_rel, margin_m=NEAREST_STOP_M) >= STOCK_PLAN_DECEL
+
+
+class OncomingLead:
+  """Spots a lead that comes towards us. Its speed reads as 0 then, as for a stopped car, but the distance shrinks faster than we drive."""
+
+  def __init__(self) -> None:
+    self._gaps: deque[tuple[float, float]] = deque(maxlen=round(ONCOMING_FIT_S / PLANNER_DT_S))  # distance, and how far we drove
+
+  def update(self, v_ego: float, lead: LeadCandidate | None) -> LeadCandidate | None:
+    if lead is None or lead.v_lead > STOPPED_LEAD_NOISE_V or (self._gaps and abs(lead.d_rel - self._gaps[-1][0]) > ONCOMING_JUMP_M):
+      self._gaps.clear()
+    if lead is None:
+      return None
+    driven = self._gaps[-1][1] + v_ego * PLANNER_DT_S if self._gaps else 0.0
+    self._gaps.append((lead.d_rel, driven))
+    if len(self._gaps) < (self._gaps.maxlen or 0):
+      return lead
+    where = np.array([gap + drove for gap, drove in self._gaps])
+    v_lead = float(np.polyfit(PLANNER_DT_S * np.arange(len(where)), where, 1)[0])
+    return replace(lead, v_lead=v_lead) if v_lead < -ONCOMING_V else lead
 
 
 def lead_brakes_accel(v_ego: float, leads: Any) -> float:
@@ -438,6 +470,7 @@ class HelioraLongitudinalSafety:
     self.a_max = float(a_max)
     self.enabled = False
     self._prev_lead_two_y: float | None = None
+    self._oncoming = OncomingLead()
     self.last_decision = SafetyDecision(a_target=0.0, fcw=False, emergency=False, lead=None)
     self._param_counter = 0
     self._stationary_hits = 0
@@ -467,6 +500,7 @@ class HelioraLongitudinalSafety:
 
   def reset(self) -> None:
     self._prev_lead_two_y = None
+    self._oncoming = OncomingLead()
     self._stationary_hits = 0
     self._a_cmd = 0.0
     self._have_cmd = False
@@ -547,6 +581,7 @@ class HelioraLongitudinalSafety:
     too_close = [lead_one]
     if lead_two_is_cut_in(lead_two, self._prev_lead_two_y, v_ego):
       too_close.append(lead_two)
+    lead_one = self._oncoming.update(v_ego, lead_one)
     urgent = [lead if lead is not None and needs_more_than_stock(v_ego, lead) else None for lead in (lead_one, lead_two)]
     lead = select_controlling_lead(
       *urgent, extra=extra, prev_lead_two_y=self._prev_lead_two_y, v_ego=v_ego,

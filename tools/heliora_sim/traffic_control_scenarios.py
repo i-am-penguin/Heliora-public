@@ -296,7 +296,10 @@ def run_scene(scene: TrafficScene) -> dict:
         stop_sign_runs = 1
 
     if step % int(round(DT_MODEL / DT_SIM)) == 0:
+      # As in the car: the stock plan follows leads and the driving model. For a light that Tesla reports, the model gets no
+      # credit, so the overlay has to make the stop by itself.
       inp = FSDInputs(
+        stock_plan=True,
         v_ego=float(ego.v),
         a_ego=float(ego.a),
         standstill=ego.v < 0.15,
@@ -307,7 +310,7 @@ def run_scene(scene: TrafficScene) -> dict:
         stop_line_m=max(0.0, remain) if remain < 120.0 else float("inf"),
         stop_sign=st.stop_sign,
         give_way=st.give_way,
-        model_should_stop=st.model_should_stop or (st.light == TL_RED),
+        model_should_stop=st.model_should_stop and ego.v < 0.5,
         model_desired_accel=st.model_desired_accel if st.model_should_stop else 0.0,
         nav_desire=st.nav_desire,
         nav_maneuver_m=st.nav_maneuver_m,
@@ -323,7 +326,6 @@ def run_scene(scene: TrafficScene) -> dict:
       # Night / occlusion: delay the first DAS colour slightly.
       if night_delay and t < night_delay and st.light == TL_RED:
         inp.traffic_light = TL_NONE
-        inp.model_should_stop = True
       out = planner.update(inp)
       fsd_a = out.a_target
       should_stop = bool(out.should_stop)
@@ -332,6 +334,8 @@ def run_scene(scene: TrafficScene) -> dict:
         gap = st.lead.s - ego.s - 5.0
         if gap < 8.0 + 1.45 * ego.v:
           a_cmd_target = min(a_cmd_target, -max(0.0, ego.v - st.lead.v) * 0.55 - max(0.0, 8.0 - gap) * 0.2)
+      if st.model_should_stop:
+        a_cmd_target = min(a_cmd_target, st.model_desired_accel)
       if math.isfinite(fsd_a):
         a_cmd_target = min(a_cmd_target, fsd_a)
       if should_stop:
