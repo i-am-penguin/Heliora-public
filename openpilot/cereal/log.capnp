@@ -135,6 +135,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     roadUnclearTakeOver @108;
     cameraUnstable @109;
     sirenHeard @110;
+    poorVisibility @111;
 
     lowBatteryDEPRECATED @40;
     soundsUnavailableDEPRECATED @47;
@@ -2667,7 +2668,7 @@ struct Event {
     customReserved6 @113 :Custom.CustomReserved6;
     customReserved7 @114 :Custom.CustomReserved7;
     helioraSiren @115 :Custom.HelioraSiren;
-    customReserved9 @116 :Custom.CustomReserved9;
+    helioraVisibility @116 :Custom.HelioraVisibility;
     customReserved10 @136 :Custom.CustomReserved10;
     customReserved11 @137 :Custom.CustomReserved11;
     customReserved12 @138 :Custom.CustomReserved12;
