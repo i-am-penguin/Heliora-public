@@ -35,6 +35,7 @@ class DrivingLayoutMici(NavScroller):
                                                   "Falls back to stock lead vehicles if the detector is unavailable.")
     stop_signs_toggle = BigParamControl("stop at stop signs", "HelioraStopSigns",
                                         description="Stop at stop signs the road camera sees, until you tap the accelerator.\n" +
+                                                    "Slows for give way signs, and stops for a school bus with its stop sign out.\n" +
                                                     "Works only when openpilot controls the speed.")
     fsd_toggle = BigParamControl("FSD parity overlays", "HelioraFSD",
                                  description="The indicator alone starts a lane change, or a turn below 32 km/h.\n" +

@@ -33,7 +33,7 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Green-light chime | works | Tesla's light turning green, or the driving model wanting to go while the driver waits first in line. |
 | Creeping | speed control | Below about 1.2 m/s, creeps to 3.5 m before the line. |
 | Stop signs | speed control | The object detector finds the sign, `heliora/stop_signs.py` stops the car and holds it until the driver taps the accelerator (`HelioraStopSigns`). In simulation it stops in time up to 40 km/h by day and 30 km/h at night. Tesla never reports stop signs here: `DAS_longCollisionWarning` always reads 15, "not available". |
-| Yield / give way | not working | Nothing detects the sign on the comma yet. Yielding at mapped roundabouts is below. |
+| Yield / give way | speed control | Slows to 25 km/h for a give way sign that the camera sees or the map has (284 in the UAE). The detector was not made for these signs and misses most of them, so the map matters more. It does not stop for the other traffic by itself. Yielding at mapped roundabouts is below. |
 | Lane changes | works | The indicator starts one after a second, without a nudge (from sunnypilot). It waits for a clear blind spot, does not cross the edge of the road, and one indicator gives one change. Heliora also proposes changes for a slow car ahead or the route. The driver must use the indicator. |
 | Blind-spot checks | works | Tesla's blind spot warnings block and abort lane changes. |
 | Turning at junctions | works | Below 32 km/h the indicator asks the driving model to turn (from sunnypilot), unless there is another lane on that side. On the recorded drives this covered every turn. |
@@ -46,7 +46,8 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Cones, construction, debris, potholes | not working | The object detector sees debris but does not brake for it. Nothing detects cones or potholes. Map incidents can slow the car. |
 | Double-parked cars, narrow roads with oncoming traffic | not working | Nothing detects them. The driving model steers around some of them. |
 | Merge / zipper | not working | Nothing measures the gap. |
-| School zones | speed control | From the map. School buses are not detected. |
+| School zones | speed control | From the map. |
+| School buses | speed control | The stop sign on the side of a yellow bus stops the car 14 m before it, until the driver taps the accelerator. The sign is small, so it is seen late: in simulation the car stops 1 to 5 m before it at 30 km/h, and only slows at 40 and 50. On public photos yellow school buses are told apart from other buses, but no recorded drive had a stop arm. |
 | Speed profiles, follow distance | speed control | openpilot's driving personality sets the distance. |
 | Auto max speed | speed control | Never above Tesla's fused limit or the map limit. It brakes gently down to a lower limit. |
 | Rain | speed control | Caps at 80 km/h when the wipers keep moving for 10 s (`DAS_bodyControls`). v6 used `UI_warning.wiperSettings`, which reads the same in dry weather, so it saw rain on every drive. |

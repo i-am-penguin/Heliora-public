@@ -25,7 +25,7 @@ def new_signs(sm) -> tuple[list[SeenSign] | None, float]:
     return None, 0.0
   msg = sm['helioraObjectTracks']
   age = max(0.0, (sm.logMonoTime['modelV2'] - sm.logMonoTime['helioraObjectTracks']) * 1e-9) + msg.frameAgeMs * 1e-3
-  return [SeenSign(s.distance, s.right, s.aspect, s.prob, s.red, s.corners) for s in msg.stopSigns], age
+  return [SeenSign(s.distance, s.right, s.aspect, s.prob, s.red, s.corners, str(s.kind)) for s in msg.stopSigns], age
 
 
 def main():

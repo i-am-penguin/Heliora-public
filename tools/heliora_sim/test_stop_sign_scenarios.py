@@ -26,6 +26,12 @@ class TestStopSignScenarios(unittest.TestCase):
       with self.subTest(name):
         self.assertLess(run_scene(self.scenes[name], self.stack)["lost_kph"], 1.0)
 
+  def test_stops_for_a_school_bus_and_slows_for_give_way(self):
+    self.assertGreater(run_scene(self.scenes["bus_oncoming_30"], self.stack)["stopped_before_sign_m"], 1.0)
+    row = run_scene(self.scenes["give_way_40"], self.stack)
+    self.assertIsNone(row["stopped_before_sign_m"])
+    self.assertGreater(row["lost_kph"], 5.0)
+
   def test_stops_again_behind_a_queue(self):
     row = run_scene(self.scenes["traffic_queue_40"], self.stack)
     self.assertGreater(row["min_gap_m"], 2.0)

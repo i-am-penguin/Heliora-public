@@ -39,7 +39,7 @@ LIGHT = {"day": (45.0, 0.2), "night": (35.0, 0.35)}
 @dataclass
 class SignScene:
   name: str
-  kind: str  # "stop", "drive on" or "traffic"
+  kind: str  # "stop", "slow", "drive on" or "traffic"
   kph: float
   light: str = "day"
   right: float = 3.5
@@ -49,6 +49,7 @@ class SignScene:
   aspect: float = 1.0
   noise: Callable[[np.random.Generator], list[SeenSign]] = lambda _rng: []
   real: bool = True
+  sign: str = "stop"
   actors: Callable[[], list[TrafficActor]] = list
   duration_s: float = 40.0
 
@@ -69,6 +70,12 @@ def build_scenes() -> list[SignScene]:
     SignScene("stop_small_40", "stop", 40, width=0.8),
     SignScene("stop_large_40", "stop", 40, width=1.2),
     SignScene("stop_left_side_40", "stop", 40, right=-4.0),
+    SignScene("bus_same_way_40", "stop", 40, right=-1.5, sign="stopArm"),
+    SignScene("bus_oncoming_30", "stop", 30, right=-5.0, sign="stopArm"),
+    SignScene("bus_oncoming_40", "stop", 40, right=-5.0, sign="stopArm"),
+    SignScene("bus_oncoming_50", "stop", 50, right=-5.0, sign="stopArm"),
+    SignScene("give_way_40", "slow", 40, sign="giveWay"),
+    SignScene("give_way_60", "slow", 60, sign="giveWay"),
     SignScene("on_other_road_40", "drive on", 40, right=9.5),
     SignScene("on_seen_from_side_40", "drive on", 40, aspect=0.5),
     SignScene("on_roadworks_60", "drive on", 60, corners=0.72),
@@ -92,11 +99,13 @@ class SignCamera:
     if cycle % LOOK_EVERY == 0:
       scene, rng = self.scene, self.rng
       reach, miss = LIGHT[scene.light]
+      if scene.sign != "stop":  # a stop arm is small, and the detector was not made for give way signs
+        reach, miss = {"stopArm": (28.0, miss), "giveWay": (35.0, 0.6)}[scene.sign]
       taken, ahead = scene.noise(rng), AT_M - s
       if scene.real and 5.0 < ahead < reach * scene.width and rng.random() > miss:
         size = rng.normal(1.0, 0.06) / scene.width
         taken.append(SeenSign(ahead * size, scene.right * size, scene.aspect * rng.normal(1.0, 0.06), float(rng.uniform(0.4, 0.9)),
-                              scene.red + rng.normal(0.0, 0.05), scene.corners + rng.normal(0.0, 0.1)))
+                              scene.red + rng.normal(0.0, 0.05), scene.corners + rng.normal(0.0, 0.1), scene.sign))
     self.frames.append(taken)
     return self.frames.popleft(), LATENCY_FRAMES * 0.05
 
