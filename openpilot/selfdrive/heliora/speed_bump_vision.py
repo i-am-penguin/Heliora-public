@@ -46,12 +46,12 @@ class BumpNet(YoloxNano):
 
 
 def crop_road(buf, horizon: tuple[float, float], focal: float, size: tuple[int, int] = (INPUT_SIZE, INPUT_SIZE),
-              rows_above: int = ROWS_ABOVE_HORIZON) -> tuple[np.ndarray, tuple[float, float], float]:
+              rows_above: int = ROWS_ABOVE_HORIZON, crop_focal: float = REFERENCE_FOCAL_PX) -> tuple[np.ndarray, tuple[float, float], float]:
   """Cut the model input out of an NV12 frame.
 
   Returns the BGR crop, the frame pixel of its top left corner and the frame pixels per crop pixel.
   """
-  step = focal / REFERENCE_FOCAL_PX
+  step = focal / crop_focal
   left = horizon[0] - step * size[0] / 2
   top = horizon[1] - step * rows_above
   cols = np.round(left + step * np.arange(size[0])).astype(int)
