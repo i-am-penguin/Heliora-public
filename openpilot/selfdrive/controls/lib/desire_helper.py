@@ -29,11 +29,13 @@ class DesireHelper:
 
   def update(self, carstate, lateral_active, lane_change_prob, left_multicam_blocked=False, right_multicam_blocked=False,
              auto_lane_change_dir="none", nav_desire="none", follow_indicator=False,
-             left_edge=False, right_edge=False, left_lane=False, right_lane=False):
+             left_edge=False, right_edge=False, left_lane=False, right_lane=False,
+             left_known=True, right_known=True):
     """
     follow_indicator: the indicator alone starts a lane change after a second, and a turn below 20 mph (from sunnypilot).
     auto_lane_change_dir "hold" suspends that, because the indicator is for an exit, a turn of the route or a roundabout.
     left_edge, right_edge: the road ends on that side. left_lane, right_lane: there is another lane on that side.
+    left_known, right_known: the car's blind spot warning for that side is arriving. Without it only a nudge starts a change.
     """
     follow_indicator = follow_indicator and auto_lane_change_dir != "hold"
     v_ego = carstate.vEgo
@@ -75,6 +77,9 @@ class DesireHelper:
 
         edge_detected = ((left_edge and self.lane_change_direction == LaneChangeDirection.left) or
                          (right_edge and self.lane_change_direction == LaneChangeDirection.right))
+        side_known = left_known if self.lane_change_direction == LaneChangeDirection.left else right_known
+        if not side_known:
+          self.alc.restart_timer()
         self.alc.update_lane_change(blindspot_detected, edge_detected, carstate.brakePressed, torque_applied)
 
         # One stalk tap executes a Heliora-proposed change at once. Any other needs a nudge, or a second with follow_indicator.
@@ -82,11 +87,12 @@ class DesireHelper:
           (auto_lane_change_dir == "left" and self.lane_change_direction == LaneChangeDirection.left) or
           (auto_lane_change_dir == "right" and self.lane_change_direction == LaneChangeDirection.right)
         )
+        by_itself = proposed_match or (follow_indicator and self.alc.auto_lane_change_allowed)
         if not one_blinker or below_lane_change_speed:
           self.lane_change_state = LaneChangeState.off
           self.lane_change_direction = LaneChangeDirection.none
           self.lane_change_timer = 0.0
-        elif (torque_applied or proposed_match or (follow_indicator and self.alc.auto_lane_change_allowed)) and not self.alc.lane_change_blocked:
+        elif (torque_applied or (side_known and by_itself)) and not self.alc.lane_change_blocked:
           self.lane_change_state = LaneChangeState.laneChangeStarting
           self.lane_change_timer = 0.0
 

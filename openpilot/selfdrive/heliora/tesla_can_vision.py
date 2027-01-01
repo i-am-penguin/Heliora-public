@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import math
+import time
 from typing import Any
 
 from openpilot.selfdrive.heliora.uae import resolve_uae_speed_limit_kph, sign_caution_from_das
@@ -304,15 +305,20 @@ class TeslaCanVisionParser:
     ], bus)
     self.last_vision = TeslaCanVision()
     self.last_update_nanos = 0
+    self.last_counter = -1.0
+    self.last_heard = time.monotonic()
 
   def update(self, can_list) -> TeslaCanVision:
     updated = self.cp.update(can_list)
     now = int(can_list[-1][0]) if can_list else self.last_update_nanos
-    if DAS_STATUS_ADDR in updated:
-      self.last_update_nanos = now
+    counter = self.cp.vl["DAS_status"]["DAS_statusCounter"]
+    # The same counter again is a frozen message. The parser lets the first few of those through.
+    fresh = DAS_STATUS_ADDR in updated and counter != self.last_counter
+    if fresh:
+      self.last_counter, self.last_update_nanos = counter, now
     elif now - self.last_update_nanos > CAN_VISION_MAX_AGE_S * 1e9:
       self.last_vision = TeslaCanVision()
-    if DAS_STATUS_ADDR in updated or self.last_vision.valid:
+    if fresh or self.last_vision.valid:
       status2 = dict(self.cp.vl["DAS_status2"]) if "DAS_status2" in self.cp.vl else None
       road = dict(self.cp.vl["DAS_road"]) if "DAS_road" in self.cp.vl else None
       settings = dict(self.cp.vl["DAS_settings"]) if "DAS_settings" in self.cp.vl else None
@@ -320,8 +326,12 @@ class TeslaCanVisionParser:
     return self.last_vision
 
   def update_from_capnp_bytes(self, can_strs) -> TeslaCanVision:
+    now = time.monotonic()
     if not can_strs:
+      if now - self.last_heard > CAN_VISION_MAX_AGE_S:
+        self.last_vision = TeslaCanVision()  # the whole bus is silent
       return self.last_vision
+    self.last_heard = now
     from openpilot.selfdrive.pandad import can_capnp_to_list
     return self.update(can_capnp_to_list(can_strs))
 
