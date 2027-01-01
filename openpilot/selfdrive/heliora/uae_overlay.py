@@ -107,9 +107,8 @@ class UAEOverlay:
 
     fsd_hint = ""
     try:
-      if self.params.get_bool("HelioraFSD"):
-        raw = self.params.get("HelioraFSDAdvisory", return_default=True)
-        fsd_hint = raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+      raw = self.params.get("HelioraFSDAdvisory", return_default=True)
+      fsd_hint = raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw or "")
     except Exception:
       fsd_hint = ""
     if fsd_hint:
