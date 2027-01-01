@@ -39,6 +39,10 @@ DESCRIPTIONS = {
     "about to step into it, and for cones and debris in its path. " +
     "Falls back to stock lead vehicles if the detector is unavailable."
   ),
+  "HelioraStopSigns": tr_noop(
+    "Stop at stop signs that the road camera sees. The car stays stopped until you tap the accelerator. " +
+    "Works only when openpilot controls the speed. The accelerator always overrides."
+  ),
   "HelioraFSD": tr_noop(
     "The indicator alone starts a lane change, or a turn below 32 km/h. Stopping for lights, speed limits and other speed " +
     "changes also need alpha longitudinal, in the developer settings. Driver supervision is required."
@@ -90,6 +94,12 @@ class TogglesLayout(Widget):
       "HelioraObjectDetector": (
         lambda: tr("Road Object Detector"),
         DESCRIPTIONS["HelioraObjectDetector"],
+        "warning.png",
+        False,
+      ),
+      "HelioraStopSigns": (
+        lambda: tr("Stop at Stop Signs"),
+        DESCRIPTIONS["HelioraStopSigns"],
         "warning.png",
         False,
       ),

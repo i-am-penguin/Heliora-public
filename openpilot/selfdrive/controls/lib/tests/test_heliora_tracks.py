@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import openpilot.cereal.messaging as messaging
+from openpilot.selfdrive.controls.plannerd import new_signs
 from openpilot.selfdrive.controls.lib.crossing_users import CrossingUsers
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.controls.lib.heliora_detector import detectord
@@ -229,8 +230,9 @@ def run_daemon(monkeypatch, frames, params, available=True, camera="ok", cones=F
     def due(self):
       return not cones or round((clock[0] - 100.0) / DT) % 2 == 0
 
-    def infer(self, _):
-      return [see(40.0 - 10.0 * (clock[0] - 100.0), view=current[0])[0]]
+    def look(self, _):
+      sign = Detection("stop_sign", 0.8, (300.0, 100.0, 320.0, 120.0), 11)
+      return [see(40.0 - 10.0 * (clock[0] - 100.0), view=current[0])[0]], [sign]
 
   class Cones:
     available = cones
@@ -286,8 +288,19 @@ def test_daemon_looks_for_cones_in_between(monkeypatch):
   assert seen == [0, 1] * 6
   found = [t for m in sent for t in m.tracks if str(getattr(t, "class")) == "cone"]
   assert len({t.trackId for t in found}) == 6
+  # a look for cones must not count as one that found no stop sign
+  signs = [new_signs(MagicMock(updated={"helioraObjectTracks": True}, logMonoTime={"modelV2": 0, "helioraObjectTracks": 0},
+                               __getitem__=lambda _self, _key, m=m: m))[0] for m in sent[:2]]
+  assert len(signs[0]) == 1 and signs[1] is None
   assert all(t.vLead == 0.0 and t.prob >= 0.55 for t in found)
   assert leads_from_object_tracks(sent[1]) == leads_from_object_tracks(sent[0])
+
+
+def test_daemon_reports_only_signs_for_the_stop_sign_option(monkeypatch):
+  sent = run_daemon(monkeypatch, 12, {"HelioraStopSigns"})
+  assert all(m.available and len(m.tracks) == 0 and len(m.stopSigns) == 1 for m in sent)
+  assert sent[0].stopSigns[0].aspect == pytest.approx(1.0)
+  assert sent[0].stopSigns[0].distance > 5.0
 
 
 @pytest.mark.parametrize("kw, reason", [

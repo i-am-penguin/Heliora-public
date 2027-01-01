@@ -11,17 +11,20 @@ radarState / modelV2 vehicle leads only.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
+from dataclasses import asdict
 
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper, config_realtime_process, Priority
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
-from openpilot.selfdrive.controls.lib.heliora_detector.cones import ConeNet
+from openpilot.selfdrive.controls.lib.heliora_detector.cones import CONE_MODEL_NAME, ConeNet
 from openpilot.selfdrive.controls.lib.heliora_detector.geometry import Position, RoadCamera
 from openpilot.selfdrive.controls.lib.heliora_detector.tracker import ObjectTracker, Track
-from openpilot.selfdrive.controls.lib.heliora_detector.views import WIDE, cut_off, cut_view, view_for_turn
+from openpilot.selfdrive.controls.lib.heliora_detector.views import FAR, NEAR, WIDE, cut_off, cut_view, view_for_turn
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import Detection, ObjectNet
+from openpilot.selfdrive.heliora.stop_signs import SeenSign, locate_signs
 
 CLASS_TO_CAPNP = {"pedestrian": "pedestrian", "cyclist": "cyclist", "vehicle": "vehicle", "animal": "animal", "debris": "debris", "cone": "cone"}
 MODEL_NAME = "heliora-objects-yolox-nano"
@@ -38,6 +41,13 @@ def _try_vision_client():
     return None, None
 
 
+def _is_on(params, key: str) -> bool:
+  try:
+    return params.get_bool(key)
+  except Exception:  # prebuilt params library from before this option
+    return False
+
+
 def mounted_camera(sm, wide: bool) -> RoadCamera | None:
   """The camera with its real lens and mounting, once the calibration is known."""
   if not (sm.seen["extrinsicsCalibration"] and sm.seen["deviceState"] and sm.seen["narrowRoadCameraState"]):
@@ -52,11 +62,12 @@ def mounted_camera(sm, wide: bool) -> RoadCamera | None:
   return RoadCamera(cameras.wide_road, tuple(calib.rpyCalib), calib.height[0], from_device)
 
 
-def _publish(pm, available: bool, reason: str, inference_ms: float, tracks, frame_age_ms: float = 0.0) -> None:
+def _publish(pm, available: bool, reason: str, inference_ms: float, tracks, frame_age_ms: float = 0.0,
+             stop_signs: Sequence[SeenSign] = (), model_name: str = MODEL_NAME) -> None:
   msg = messaging.new_message("helioraObjectTracks")
   out = msg.helioraObjectTracks
   out.available = bool(available)
-  out.modelName = MODEL_NAME
+  out.modelName = model_name
   out.modelLicense = "Apache-2.0"
   out.inferenceMs = float(inference_ms)
   out.fallbackReason = reason
@@ -75,6 +86,7 @@ def _publish(pm, available: bool, reason: str, inference_ms: float, tracks, fram
     t.prob = float(tr.prob)
     t.sourceCamera = WIDE.camera if tr.view == WIDE.name else "road"
     t.occluded = False
+  out.stopSigns = [asdict(s) for s in stop_signs]
   pm.send("helioraObjectTracks", msg)
 
 
@@ -98,7 +110,6 @@ def main() -> None:
   model: ObjectNet | None = None
   tracker = ObjectTracker()
   cones: ConeNet | None = None
-  cone_looks: list[Track] = []  # from the last look
   next_cone = CONE_IDS
   VisionIpcClient, VisionStreamType = _try_vision_client()
   clients = {}
@@ -116,26 +127,22 @@ def main() -> None:
 
   while True:
     sm.update(0)
-    enabled = False
-    try:
-      enabled = params.get_bool("HelioraObjectDetector") or params.get_bool("HelioraLongitudinalSafety")
-    except Exception:
-      enabled = False
-
-    if not enabled:
-      _publish(pm, False, "HelioraObjectDetector/HelioraLongitudinalSafety off", 0.0, [])
+    objects = _is_on(params, "HelioraObjectDetector") or _is_on(params, "HelioraLongitudinalSafety")
+    if not objects and not _is_on(params, "HelioraStopSigns"):
+      _publish(pm, False, "HelioraObjectDetector/HelioraLongitudinalSafety/HelioraStopSigns off", 0.0, [])
       rk.keep_time()
       continue
 
     if model is None:  # only now, so that it takes no memory while the option is off
       model = ObjectNet()
+    if objects and cones is None:
       cones = ConeNet()
     if not model.available:
       _publish(pm, False, model.fallback_reason or "detector unavailable", 0.0, [])
       rk.keep_time()
       continue
 
-    look_for_cones = not model.due() and cones is not None and cones.available and cones_can_look(cones, tracker.tracks)
+    look_for_cones = objects and not model.due() and cones is not None and cones.available and cones_can_look(cones, tracker.tracks)
     if not look_for_cones and not model.due():
       if model.paused_for:
         _publish(pm, False, f"paused: {model.paused_for}", 0.0, [])
@@ -146,7 +153,8 @@ def main() -> None:
     if look_for_cones:
       view = cones.next_view(v_ego)
     else:
-      view = view_for_turn(frame_count, v_ego)
+      # Stop signs are far away, where the wide camera can't read them
+      view = view_for_turn(frame_count, v_ego) if objects else (FAR, NEAR)[frame_count % 2]
       frame_count += 1
     camera = mounted_camera(sm, view is WIDE)
     if camera is None:
@@ -173,18 +181,24 @@ def main() -> None:
 
     t0 = time.monotonic()
     cut = cut_view(buf, view, camera.horizon, camera.config.focal_length)
-    boxes = cones.find(cut.image, view) if look_for_cones else model.infer(cut.image)
-    found = [(det, camera.locate(det, cut.to_frame(det.box))) for det in boxes if not cut_off(view, det.box)]
-    now = time.monotonic()
     if look_for_cones:
-      cone_looks = cone_tracks(found, view.name, next_cone)
+      found = [(det, camera.locate(det, cut.to_frame(det.box))) for det in cones.find(cut.image, view) if not cut_off(view, det.box)]
+      now = time.monotonic()
+      tracks = tracker.tracks + cone_tracks(found, view.name, next_cone)
       next_cone = CONE_IDS + (next_cone - CONE_IDS + len(found)) % CONE_IDS
-      tracks = tracker.tracks
-    else:
-      cone_looks = []
-      tracks = tracker.update(found, max(0.05, now - last_t), v_ego, view.name)
-      last_t = now
-    _publish(pm, True, "", (now - t0) * 1000.0, tracks + cone_looks, now * 1000.0 - frame_ms)
+      _publish(pm, True, "", (now - t0) * 1000.0, tracks, now * 1000.0 - frame_ms, model_name=CONE_MODEL_NAME)
+      rk.keep_time()
+      continue
+
+    seen, signs = model.look(cut.image)
+    stop_signs = locate_signs(camera, cut, signs)
+    # Only the options for people and vehicles may make the planner act on tracks
+    found = [(det, camera.locate(det, cut.to_frame(det.box))) for det in seen if not cut_off(view, det.box)] if objects else []
+    now = time.monotonic()
+    dt = max(0.05, now - last_t)
+    last_t = now
+    tracks = tracker.update(found, dt, v_ego, view.name)
+    _publish(pm, True, "", (now - t0) * 1000.0, tracks, now * 1000.0 - frame_ms, stop_signs)
     rk.keep_time()
 
 

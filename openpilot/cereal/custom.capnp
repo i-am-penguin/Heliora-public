@@ -70,6 +70,7 @@ struct HelioraObjectTracks @0xaedffd8f31e7b55d {
   fallbackReason @4 :Text;
   frameAgeMs @5 :Float32;
   tracks @6 :List(Track);
+  stopSigns @7 :List(StopSign);  # seen in this one frame, whether or not they are meant for us
 
   enum Class {
     unknown @0;
@@ -104,6 +105,15 @@ struct HelioraObjectTracks @0xaedffd8f31e7b55d {
     prob @8 :Float32;
     sourceCamera @9 :Camera;
     occluded @10 :Bool;
+  }
+
+  struct StopSign {
+    distance @0 :Float32;   # m ahead of the camera, for a sign 0.75 m wide
+    right @1 :Float32;      # m, positive to the right, like modelV2.position.y
+    aspect @2 :Float32;     # width / height, narrow when it faces another road
+    prob @3 :Float32;
+    red @4 :Float32;        # of the sign's face
+    corners @5 :Float32;    # 0 when they are part of the sign, 1 when they are background
   }
 }
 

@@ -14,6 +14,7 @@ from openpilot.selfdrive.controls.lib.heliora_detector.views import FAR, NEAR, V
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import PLANNER_PROB, VIEW_H, VIEW_W, Detection, YoloxNano, _nms
 
 MODEL = Path(__file__).resolve().parents[3] / "heliora" / "models" / "heliora_cones.onnx"
+CONE_MODEL_NAME = "heliora-cones-libreyolo26n"  # in the messages that come from a look for cones
 CONE_CLASSES = [48, 66]  # "Barrel/bucket" and "Traffic cone"
 # The score from which a box counts, per view: below it, boxes on nothing get more common than 2 in 1,000 looks.
 SURE_SCORE = {FAR.name: 0.10, NEAR.name: 0.20}

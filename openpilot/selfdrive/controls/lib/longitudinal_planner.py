@@ -20,12 +20,13 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDX
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
-from openpilot.common.params import Params
+from openpilot.common.params import Params, UnknownKeyName
 from openpilot.selfdrive.heliora.uae import apply_speed_limit_cap
 from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime, apply_longitudinal
 from openpilot.selfdrive.heliora.fsd_parity import clip_accel
 from openpilot.selfdrive.heliora.speed_bump_vision import SeenBump
 from openpilot.selfdrive.heliora.speed_bumps import SpeedBumpPlanner
+from openpilot.selfdrive.heliora.stop_signs import SeenSign, StopSignMap, StopSignPlanner
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -99,6 +100,11 @@ class LongitudinalPlanner:
     self.speed_bumps = SpeedBumpPlanner(dt)
     self.seen_bumps: list[SeenBump] | None = None  # set by plannerd when a new camera result arrives
     self.seen_bumps_age = 0.0
+    self.stop_signs_enabled = False
+    self.stop_signs = StopSignPlanner(dt)
+    self.stop_sign_map = StopSignMap()
+    self.seen_signs: list[SeenSign] | None = None  # set by plannerd when a new camera result arrives
+    self.seen_signs_age = 0.0
 
   def update_uae_params(self):
     try:
@@ -122,6 +128,25 @@ class LongitudinalPlanner:
       cloudlog.exception("Heliora UAE: failed to read params")
       self.uae_sl_control = False
       self.uae_curve_slowdown = False
+
+    try:
+      self.stop_signs_enabled = self.params.get_bool("HelioraStopSigns") and self.CP.openpilotLongitudinalControl
+    except UnknownKeyName:  # prebuilt params library from before this option
+      self.stop_signs_enabled = False
+
+  def update_stop_signs(self, sm, v_ego, a_prev, path, engaged, fsd_out):
+    """Upper limit on acceleration, and whether to stay stopped."""
+    if not self.stop_signs_enabled:
+      self.fsd.notice = ""
+      return float('inf'), False
+    if getattr(sm, "updated", {}).get('gpsLocation', False):
+      gps = sm['gpsLocation']
+      if v_ego > 2.0 and gps.horizontalAccuracy < 15.0:  # a standing car has no heading
+        self.stop_signs.tracker.set_mapped(self.stop_sign_map.next(gps.latitude, gps.longitude, gps.bearingDeg))
+    light_m = fsd_out.light_stop_line_m if fsd_out is not None and self.fsd.enabled else float('inf')
+    out = self.stop_signs.update(v_ego, a_prev, self.seen_signs, self.seen_signs_age, path, sm['carState'].gasPressed, engaged, light_m)
+    self.fsd.notice = self.stop_signs.advisory
+    return out
 
   def update(self, sm):
     # refresh UAE params/limit about twice per second
@@ -256,9 +281,11 @@ class LongitudinalPlanner:
 
     # Only lowers the acceleration, so every stronger reason to brake still wins
     path = sm['modelV2'].position
-    a_bump = self.speed_bumps.update(v_ego, a_prev, self.seen_bumps, self.seen_bumps_age,
-                                     (np.array(path.x), np.array(path.y)), sm['carState'].gasPressed)
+    path_xy = (np.array(path.x), np.array(path.y))
+    a_bump = self.speed_bumps.update(v_ego, a_prev, self.seen_bumps, self.seen_bumps_age, path_xy, sm['carState'].gasPressed)
     candidates.append((a_bump, LongitudinalPlanSource.cruise, False))
+    a_stop_sign, hold_at_sign = self.update_stop_signs(sm, v_ego, a_prev, path_xy, not reset_state, fsd_out)
+    candidates.append((a_stop_sign, LongitudinalPlanSource.cruise, hold_at_sign))
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     if rear_cross_decel < 0.0:

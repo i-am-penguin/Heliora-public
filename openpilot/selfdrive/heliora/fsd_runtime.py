@@ -92,6 +92,7 @@ class FSDRuntime:
     self._nav_lanes: tuple[Lane, ...] = ()
     self._last_advisory: str | None = None
     self.last_outputs = FSDOutputs()
+    self.notice = ""  # from the planner, shown before our own advisory
     self.enabled = False
     self.map_fusion_enabled = False
     self._das_freeze = StopLineFreeze()
@@ -517,9 +518,10 @@ class FSDRuntime:
     if self.params is not None:
       try:
         # Clear it as well, or the last message stays on screen for the rest of the drive.
-        if self.last_outputs.advisory != self._last_advisory:
-          self._last_advisory = self.last_outputs.advisory
-          self.params.put("HelioraFSDAdvisory", self.last_outputs.advisory)
+        advisory = self.notice or self.last_outputs.advisory
+        if advisory != self._last_advisory:
+          self._last_advisory = advisory
+          self.params.put("HelioraFSDAdvisory", advisory)
         if self.last_outputs.green_chime:
           self.params.put_bool("HelioraFSDGreenChimeNow", True)
         if self.last_outputs.lane_change_chime:
