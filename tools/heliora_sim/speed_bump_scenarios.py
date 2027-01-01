@@ -31,8 +31,8 @@ from tools.heliora_sim.physics import DT_SIM, MODEL_Y_LENGTH_M, TeslaModelYPlant
 KPH = 1.0 / 3.6
 SEEDS = (1, 2, 3)
 CAMERA_HEIGHT_M = 1.22
-FRAME_S = 0.1
-LATENCY_FRAMES = 4  # planner cycles, 0.2 s from exposure to planner
+FRAME_S = 0.25  # bumpd looks at every fifth camera frame
+LATENCY_FRAMES = 5  # planner cycles, 0.25 s from exposure to planner
 # Assumed, not measured: how far away a bump is found, and the share of frames that miss it. Only "painted" has paint.
 LIGHT = {"painted": (55.0, 0.10), "day": (38.0, 0.15), "dusk": (30.0, 0.30), "night": (22.0, 0.45)}
 

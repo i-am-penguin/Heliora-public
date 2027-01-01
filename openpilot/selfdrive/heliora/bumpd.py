@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Looks for speed bumps in the road camera at 10 Hz and publishes helioraSpeedBumps.
+"""Looks for speed bumps in the road camera 4 times a second and publishes helioraSpeedBumps.
 
 Without a trained model it stays alive and reports available=false, and the planner drives as before.
 """
@@ -15,7 +15,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, get_view_frame_from_calib_frame, vp_from_ke
 from openpilot.selfdrive.heliora.speed_bump_vision import BumpNet, SeenBump, crop_road, locate
 
-FRAMES_PER_RUN = 2  # the camera runs at 20 Hz
+FRAMES_PER_RUN = 5  # the camera runs at 20 Hz, and the CPU is shared with the other detectors
 
 
 def make_message(bumps: list[SeenBump] | None, reason: str = "", sof: int = 0, inference_ms: float = 0.0):

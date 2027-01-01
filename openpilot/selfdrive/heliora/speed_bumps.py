@@ -26,7 +26,7 @@ COAST_M = 2.5                # let go of the brakes from here, so the nose is no
 CAR_BEHIND_CAMERA_M = 4.0    # the rear wheels are off a short bump this far after the camera passes it
 
 MIN_PROB = 0.5
-MIN_HITS = 5
+MIN_HITS = 3                 # the camera is looked at 4 times a second, see bumpd.py
 MIN_SEEN_S = 0.4
 MIN_TRAVEL_M = 3.0
 MIN_HIT_RATIO = 0.6

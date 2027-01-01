@@ -7,7 +7,7 @@ import numpy as np
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import INPUT_SIZE, Detection
 from openpilot.selfdrive.controls.plannerd import new_bumps
-from openpilot.selfdrive.heliora.bumpd import make_message
+from openpilot.selfdrive.heliora.bumpd import FRAMES_PER_RUN, make_message
 from openpilot.selfdrive.heliora.speed_bump_vision import MODEL_PATH, REFERENCE_FOCAL_PX, ROWS_ABOVE_HORIZON, BumpNet, SeenBump, crop_road, locate
 from openpilot.selfdrive.heliora.speed_bumps import BUMP_SPEED, FALSE_ALARM_PAUSE_M, SURE_DECEL, SpeedBumpPlanner
 from openpilot.selfdrive.test.driving_chain import KPH, Drive, FakeSM
@@ -17,14 +17,19 @@ def bump(distance, y=0.0, prob=0.8):
   return SeenBump(distance, y - 2.0, y + 2.0, prob)
 
 
+DELAY = 5  # model runs of 50 ms between a camera frame and its result
+
+
 def approach(see, kph=40, seconds=12.0, gas=lambda t: False):
-  """Drive with only the bump planner. ``see(t, s)`` returns the detections of one camera frame."""
+  """Drive with only the bump planner. ``see(t, s)`` returns the detections of one camera frame, which arrive late."""
   planner = SpeedBumpPlanner(DT_MDL)
   s, v, a = 0.0, kph * KPH, 0.0
-  log = []
+  log, frames = [], []
   for i in range(round(seconds / DT_MDL)):
     t = i * DT_MDL
-    limit = planner.update(v, a, see(t, s) if i % 2 == 0 else None, gas_pressed=gas(t))
+    frames.append(see(t, s) if i % FRAMES_PER_RUN == 0 else None)
+    seen = frames[i - DELAY] if i >= DELAY else None
+    limit = planner.update(v, a, seen, age=DELAY * DT_MDL, gas_pressed=gas(t))
     a_new = min(limit, float(np.clip(kph * KPH - v, -0.5, 1.0)))
     log.append(SimpleNamespace(t=t, s=s, v=v, a=a_new, jerk=(a_new - a) / DT_MDL))
     a = a_new
@@ -84,9 +89,9 @@ class TestSpeedBumps(unittest.TestCase):
     self.assertGreater(longest_rest, FALSE_ALARM_PAUSE_M - 60.0)
 
   def test_accelerator_overrides(self):
-    log = approach(real_bump(80.0), kph=40, seconds=8.0, gas=lambda t: 5.0 < t < 5.5)
-    self.assertLess(min(p.a for p in log if p.t < 5.0), -0.5)
-    self.assertGreaterEqual(min(p.a for p in log if p.t > 5.1), -1e-6)
+    log = approach(real_bump(80.0), kph=40, seconds=8.0, gas=lambda t: 5.3 < t < 5.8)
+    self.assertLess(min(p.a for p in log if p.t < 5.3), -0.5)
+    self.assertGreaterEqual(min(p.a for p in log if p.t > 5.4), -1e-6)
 
   def test_follows_the_curve(self):
     x = np.linspace(0.0, 100.0, 33)
