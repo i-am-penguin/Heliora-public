@@ -33,7 +33,7 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Green-light chime | works | Tesla's light turning green, or the driving model wanting to go while the driver waits first in line. |
 | Creeping | speed control | Below about 1.2 m/s, creeps to 3.5 m before the line. |
 | Stop signs | speed control | The object detector finds the sign, `heliora/stop_signs.py` stops the car and holds it until the driver taps the accelerator (`HelioraStopSigns`). In simulation it stops in time up to 40 km/h by day and 30 km/h at night. Tesla never reports stop signs here: `DAS_longCollisionWarning` always reads 15, "not available". |
-| Yield / give way | not working | Nothing detects the sign on the comma yet. Yielding at mapped roundabouts is below. |
+| Yield / give way | speed control | Slows to 25 km/h for a give way sign that the camera sees or the map has (284 in the UAE). The detector was not made for these signs and misses most of them, so the map matters more. It stops at the sign when the object detector (off by default) sees somebody about to cross, and then waits for the driver's tap. A fast car from the side is mostly seen too late, so the driver must look. Yielding at mapped roundabouts is below. |
 | Lane changes | works | The indicator starts one after a second, without a nudge (from sunnypilot). It waits for a clear blind spot, does not cross the edge of the road, and one indicator gives one change. While Tesla's blind spot warning is missing or frozen, only a nudge starts a change. With speed control and the object detector on, the car also matches the speed of the cars ahead in that lane, and lets a car beside it pass. Heliora also proposes changes for a slow car ahead or the route. The driver must use the indicator. |
 | Blind-spot checks | works | Tesla's blind spot warnings block and abort lane changes. Tesla's "free lane" signal can only stop an offer to overtake, because it has contradicted those warnings on recorded drives. |
 | Turning at junctions | works | Below 32 km/h the indicator asks the driving model to turn (from sunnypilot), unless there is another lane on that side. On the recorded drives this covered every turn. |
@@ -42,11 +42,13 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | U-turns | speed control | The route slows to 12 km/h and requests a left turn. Tight ones depend on the driving model. |
 | Roundabouts, left priority | speed control | From the map: slows on approach, yields to a car in the left blind spot. |
 | Pedestrians, cyclists, animals | speed control | The driving model brakes by itself. `HelioraObjectDetector` (off by default) adds earlier braking, see `tools/heliora_object_det/README.md`. |
+| Cones, construction, debris | partly, off by default, simulation only | With the object detector on, the car brakes for cones and debris in its way, slows down in roadworks and, with the lateral buffer on, moves over inside the lane. It sees cones from about 45 m and debris from about 25 m, which is too late to stop above 40 km/h. Barriers and delineator posts are not seen. |
+| Potholes | not working | Nothing detects them. Map incidents can slow the car. |
 | Emergency vehicles | works | Google's YAMNet listens for sirens on the comma's microphone and the driver gets an alert. With speed control on, the car also slows by 20 km/h, at 0.8 m/s² at most and for half a minute at most. One microphone can't tell where the siren is, so Heliora never stops or changes lanes for it. Quiet sirens under loud driving noise are missed. |
-| Cones, construction, debris, potholes | not working | The object detector sees debris but does not brake for it. Nothing detects cones or potholes. Map incidents can slow the car. |
 | Double-parked cars, narrow roads with oncoming traffic | not working | Nothing detects them. The driving model steers around some of them. |
 | Merge / zipper | speed control | Simulation only. Joins at the speed limit with the object detector on, and 10 km/h below it otherwise, because then nothing measures the cars ahead in the other lane. Eases off when the lane lines ahead run together and there is no gap. The comma can't see behind: a fast car from behind is known only once Tesla's blind spot warning reports it. |
-| School zones | speed control | From the map. School buses are not detected. |
+| School zones | speed control | From the map. |
+| School buses | speed control | The stop sign on the side of a yellow bus stops the car 14 m before it, until the driver taps the accelerator. The sign is small, so it is seen late: in simulation the car stops 1 to 5 m before it at 30 km/h, and only slows at 40 and 50. On public photos yellow school buses are told apart from other buses, but no recorded drive had a stop arm. |
 | Speed profiles, follow distance | speed control | openpilot's driving personality sets the distance. |
 | Auto max speed | speed control | Never above Tesla's fused limit or the map limit. It brakes gently down to a lower limit. |
 | Rain | speed control | Caps at 80 km/h when the wipers keep moving for 10 s (`DAS_bodyControls`). v6 used `UI_warning.wiperSettings`, which reads the same in dry weather, so it saw rain on every drive. |
@@ -242,7 +244,7 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | `HelioraFSDAutoLaneChange` | 1 | Propose LC; the indicator alone starts a lane change, or a turn below 32 km/h |
 | `HelioraFSDNav` | 1 | Nav desires + offline router; also starts `navd` |
 | `HelioraFSDVRU` | 1 | Ped / cyclist / animal stop |
-| `HelioraFSDConstruction` | 1 | Cones, debris, pothole cap |
+| `HelioraFSDConstruction` | 1 | Cones, debris, roadworks, pothole cap |
 | `HelioraFSDWeather` | 1 | Wiper, fog and poor visibility caps, and the visibility alert |
 | `HelioraFSDMRM` | 1 | Unresponsive slow-to-stop |
 | `HelioraFSDSpeedProfileEnable` | 1 | Chill / Standard / Hurry |

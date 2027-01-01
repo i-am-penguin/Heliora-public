@@ -29,11 +29,11 @@ class TestAsShipped(unittest.TestCase):
 
 
 class TestWithDetector(unittest.TestCase):
-  """People, with only the object detector on."""
+  """People and roadworks, with only the object detector on."""
 
 
 class TestWithOptions(unittest.TestCase):
-  """People, side traffic and public tests, with the detector, the longitudinal safety option and the lateral buffer on."""
+  """People, side traffic, public tests and roadworks, with the detector, the longitudinal safety option and the lateral buffer on."""
 
 
 def _add_tests() -> None:

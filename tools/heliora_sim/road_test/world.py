@@ -61,6 +61,7 @@ DIMENSIONS = {  # length, width in the direction of the road
   "pedestrian": (0.6, 0.6),
   "animal": (2.4, 1.0),
   "debris": (1.0, 1.0),
+  "cone": (0.4, 0.4),
 }
 VEHICLES = ("car", "van", "truck", "bus", "motorcycle")
 TALL = ("truck", "bus")
