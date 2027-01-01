@@ -94,6 +94,7 @@ class FSDRuntime:
     self._last_advisory: str | None = None
     self.last_outputs = FSDOutputs()
     self.notice = ""  # from the planner, shown before our own advisory
+    self._route_turn = ""
     self.enabled = False
     self.map_fusion_enabled = False
     self._das_freeze = StopLineFreeze()
@@ -500,16 +501,32 @@ class FSDRuntime:
     self._route_thread = threading.Thread(target=work, daemon=True)
     self._route_thread.start()
 
+  def _show(self, advisory: str) -> None:
+    """Clears it as well, or the last message stays on screen for the rest of the drive."""
+    if self.params is not None and advisory != self._last_advisory and (advisory or self._last_advisory is not None):
+      self._last_advisory = advisory
+      self.params.put("HelioraFSDAdvisory", advisory)
+
+  def junction(self, sm) -> tuple[str, bool]:
+    """Which way we turn, from the indicator or else the route, and whether Tesla sees a traffic light with a color."""
+    CS = sm["carState"]
+    turn = self._route_turn if CS.leftBlinker == CS.rightBlinker else "left" if CS.leftBlinker else "right"
+    return turn, _pint(self.params, "HelioraDASTrafficLight", TL_NONE) != TL_NONE or _pbool(self.params, "HelioraDASTrafficLightAhead")
+
   def update(self, sm) -> FSDOutputs:
     self.refresh_params()
     if not self.enabled:
+      self._route_turn = ""
       self.last_outputs = FSDOutputs()
+      self._show(self.notice)
       return self.last_outputs
     engaged = self._is_engaged(sm)
     if self._engaged and not engaged:
       self.planner.on_disengage()
     self._engaged = engaged
-    self.last_outputs = self.planner.update(self.build_inputs(sm))
+    inp = self.build_inputs(sm)
+    self._route_turn = {"turnLeft": "left", "turnRight": "right"}.get(inp.nav_desire, "") if inp.unprotected_turn else ""
+    self.last_outputs = self.planner.update(inp)
     try:
       if self._green_light.update(sm) and self.planner.enable_traffic:
         self.last_outputs.green_chime = True
@@ -520,11 +537,7 @@ class FSDRuntime:
       cloudlog.exception("Heliora green light alert failed")
     if self.params is not None:
       try:
-        # Clear it as well, or the last message stays on screen for the rest of the drive.
-        advisory = self.notice or self.last_outputs.advisory
-        if advisory != self._last_advisory:
-          self._last_advisory = advisory
-          self.params.put("HelioraFSDAdvisory", advisory)
+        self._show(self.notice or self.last_outputs.advisory)
         if self.last_outputs.green_chime:
           self.params.put_bool("HelioraFSDGreenChimeNow", True)
         if self.last_outputs.lane_change_chime:

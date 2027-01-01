@@ -38,7 +38,7 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Blind-spot checks | works | Tesla's blind spot warnings block and abort lane changes. |
 | Turning at junctions | works | Below 32 km/h the indicator asks the driving model to turn (from sunnypilot), unless there is another lane on that side. On the recorded drives this covered every turn. |
 | Navigate-on-route, exits | works | Needs a destination set in comma connect. The route on Tesla's screen is not visible to the comma: `0x238` is absent from every drive checked. |
-| Unprotected left/right | not working | Yielding to crossing traffic waited for a Tesla warning that never comes. The driver must judge the gap. |
+| Unprotected left/right | partly, speed control | Needs the object detector, which is off by default. Before a left turn, the car stops for oncoming vehicles that the cameras see. Without a traffic light it then stays there until the driver taps the accelerator, and so it does whenever it stands at a turn. In simulation it avoids 30 of 36 oncoming cars at 40 to 60 km/h. It may also wait for parked cars on the other side. **Vehicles from the side at speed are out of sight of the cameras until too late, so when joining another road the driver must judge the gap.** |
 | U-turns | speed control | The route slows to 12 km/h and requests a left turn. Tight ones depend on the driving model. |
 | Roundabouts, left priority | speed control | From the map: slows on approach, yields to a car in the left blind spot. |
 | Pedestrians, cyclists, animals | speed control | The driving model brakes by itself. `HelioraObjectDetector` (off by default) adds earlier braking, see `tools/heliora_object_det/README.md`. |
