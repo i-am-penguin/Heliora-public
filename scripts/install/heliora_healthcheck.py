@@ -143,6 +143,18 @@ def _report_detectors(sm, report) -> None:
       report(f"detector for {name}", _detector_problem(sm, service))
     else:
       print(f"INFO  detector for {name}: off")
+  for line in _detector_times():
+    print(f"INFO  {line}")
+
+
+def _detector_times() -> list[str]:
+  """How long each network takes on this comma, from vision_runtime.py"""
+  try:
+    from openpilot.selfdrive.heliora.vision_runtime import status
+    return [f"{s['net']}: {s['ms']:.0f} ms per look ({s['worst_ms']:.0f} at worst), {s['hz']:.1f} of {s['wanted_hz']:.1f} looks a second, {s['pauses']} pauses"
+            for s in status()]
+  except Exception:
+    return []
 
 
 def _report_onroad(sm) -> None:
@@ -283,6 +295,34 @@ def _measure_feeds(sm, seconds: float) -> dict[str, float]:
   return rates
 
 
+def _missing_features(messaging, seconds: float = 5.) -> list[str]:
+  """What the car or the settings keep from working. It doesn't fail the check, but the driver must know before driving."""
+  try:
+    from opendbc.car.structs import car
+    from openpilot.common.params import Params, UnknownKeyName
+    from openpilot.selfdrive.heliora.feature_status import missing_features
+
+    params = Params()
+    def enabled(key: str) -> bool:
+      try:
+        return params.get_bool(key)
+      except UnknownKeyName:
+        return False
+
+    sock = messaging.sub_sock("can", timeout=100)
+    frames = []
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+      frames += [(c.address, c.dat, c.src) for m in messaging.drain_sock(sock, wait_for_one=True) for c in m.can]
+    cp_bytes = params.get("CarParams")
+    if cp_bytes is None:
+      return ["unknown: the comma has not recognized the car yet"]
+    with car.CarParams.from_bytes(cp_bytes) as CP:
+      return missing_features(CP.openpilotLongitudinalControl, frames, enabled)
+  except Exception as e:
+    return [f"unknown ({e})"]
+
+
 def check_parked(timeout_s: float, start_timeout_s: float = 60., measure_s: float = 10., drop_timeout_s: float = 45.) -> bool:
   messaging = _try_messaging()
   if messaging is None:
@@ -353,6 +393,8 @@ def check_parked(timeout_s: float, start_timeout_s: float = 60., measure_s: floa
   _report_detectors(sm, report)
   report("processes", "; ".join(_check_processes(sm)) or None)
   report("still onroad", None if sm["deviceState"].started else f"went offroad because of: {_blockers()}")
+  for line in _missing_features(messaging):
+    print(f"NOT WORKING  {line}")
   alert = " ".join(t for t in (sm["selfdriveState"].alertText1, sm["selfdriveState"].alertText2) if t)
   if alert:
     print(f"INFO  alert on the screen: {alert}")

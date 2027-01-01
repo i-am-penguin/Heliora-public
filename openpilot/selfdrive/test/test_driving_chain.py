@@ -6,6 +6,7 @@ import numpy as np
 from opendbc.can import CANPacker
 from opendbc.car import Bus
 from opendbc.car.structs import car
+from opendbc.car.tesla.carstate import CarState
 from opendbc.car.tesla.interface import CarInterface
 from openpilot.cereal import log
 from openpilot.common.parameterized import parameterized
@@ -138,7 +139,7 @@ class TestTeslaInput(OpenpilotTestCase):
     CI = CarInterface(CP)
     card = Car(CI, CarInterface.RadarInterface(CP))
     packer = CANPacker("tesla_model3_party")
-    frames = [packer.make_can_msg("DAS_road", 2, {"DAS_trafficLightColor": TL_RED, "DAS_stopLineDist": 42.5}),
+    frames = [packer.make_can_msg("DAS_road", 2, {"DAS_trafficLightColor": TL_RED, "DAS_stopLineDist": 42}),
               packer.make_can_msg("DAS_status", 2, {"DAS_forwardCollisionWarning": 1, "DAS_blindSpotRearLeft": 1}),
               packer.make_can_msg("DAS_control", 2, {"DAS_aebEvent": 1})]
     for i in range(3):
@@ -147,5 +148,19 @@ class TestTeslaInput(OpenpilotTestCase):
     assert Bus.party in CI.can_parsers
     assert CS.leftBlindspot and not CS.rightBlindspot and CS.stockAeb
     assert wait_for_param("HelioraDASTrafficLight", TL_RED) == TL_RED
-    assert wait_for_param("HelioraDASStopLineM", 42.5) == 42.5
+    assert wait_for_param("HelioraDASStopLineM", 42.0) == 42.0
     assert wait_for_param("HelioraDASFcw", True) is True
+
+  @parameterized.expand([("dry", 0, 177, False), ("one_wipe", 0, 65, False), ("rain", 8, 177, True), ("unavailable", 15, 177, False)])
+  def test_only_moving_wipers_mean_rain(self, _, speed, setting, rain):
+    """UI_warning.wiperSettings reads 177 in dry weather on the real car, which used to cap the speed at 80 km/h on every drive."""
+    CI = CarInterface(car_params())
+    assert isinstance(CI.CS, CarState)
+    packer = CANPacker("tesla_model3_party")
+    frames = [packer.make_can_msg("DAS_bodyControls", 2, {"DAS_wiperSpeed": speed}),
+              packer.make_can_msg("UI_warning", 0, {"wiperSettings": setting})]
+    for i in range(1100):
+      CI.update([(int(i * 1e7), frames)])
+      if i == 500:
+        assert not CI.CS.wipers_active, "one short wipe is not rain"
+    assert CI.CS.wipers_active == rain

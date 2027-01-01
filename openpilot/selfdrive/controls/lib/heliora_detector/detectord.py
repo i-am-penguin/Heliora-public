@@ -92,7 +92,7 @@ def main() -> None:
       cloudlog.warning(f"heliora detectord VisionIPC unavailable: {exc}")
       clients = {}
 
-  rk = Ratekeeper(10.0, print_delay_threshold=None)
+  rk = Ratekeeper(20.0, print_delay_threshold=None)
   last_t = time.monotonic()
   frame_count = 0
 
@@ -113,6 +113,12 @@ def main() -> None:
       model = ObjectNet()
     if not model.available:
       _publish(pm, False, model.fallback_reason or "detector unavailable", 0.0, [])
+      rk.keep_time()
+      continue
+
+    if not model.due():
+      if model.paused_for:
+        _publish(pm, False, f"paused: {model.paused_for}", 0.0, [])
       rk.keep_time()
       continue
 

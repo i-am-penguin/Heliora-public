@@ -144,9 +144,11 @@ class Drive:
 
       was = helper.lane_change_state
       cs = SimpleNamespace(vEgo=self.v, leftBlinker=sc.hazards or self.indicator == "left", rightBlinker=sc.hazards or self.indicator == "right",
-                           steeringPressed=False, steeringTorque=0.0, leftBlindspot=side_blocked, rightBlindspot=side_blocked)
+                           steeringPressed=False, steeringTorque=0.0, brakePressed=False, leftBlindspot=side_blocked, rightBlindspot=side_blocked)
       lc_prob = 0.0 if crossing == "none" else 1.0 - progress / CROSS_S
-      helper.update(cs, True, lc_prob, auto_lane_change_dir=out.proposed_lane_change, nav_desire=out.desire)
+      hold = out.proposed_lane_change == "none" and out.indicator_is_for_route
+      helper.update(cs, True, lc_prob, auto_lane_change_dir="hold" if hold else out.proposed_lane_change, nav_desire=out.desire, follow_indicator=True,
+                    left_edge=lane == 0, right_edge=lane == sc.lanes - 1, left_lane=lane > 0, right_lane=lane < sc.lanes - 1)
 
       # Plant
       if helper.lane_change_state == starting and was != starting:

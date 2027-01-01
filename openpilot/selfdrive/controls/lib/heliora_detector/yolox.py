@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 
+from openpilot.selfdrive.heliora import vision_runtime
+
 INPUT_SIZE = 416
 VIEW_W, VIEW_H = 640, 256
 COCO_PERSON = 0
@@ -79,6 +81,7 @@ def _nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float = 0.45) -> list[i
 
 class YoloxNano:
   input_h = input_w = INPUT_SIZE
+  hz = 5.0  # looks a second, see vision_runtime.py
 
   def __init__(self, model_path: str | Path | None = None, score_thr: float = 0.35):
     self.model_path = Path(model_path) if model_path else DEFAULT_MODEL
@@ -92,17 +95,19 @@ class YoloxNano:
   def _load(self) -> None:
     # Only ever on the CPU: the driving models leave about 5 ms of each 50 ms frame on the comma's GPU, and this needs more
     try:
-      if self.model_path.exists():
-        import importlib
-        ort = importlib.import_module("onnxruntime")
-        self.session = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
-        self.input_name = self.session.get_inputs()[0].name
-      else:
-        self.fallback_reason = f"missing model {self.model_path.name}"
-        return
+      self.session = vision_runtime.load(self.model_path, self.hz)
+      self.input_name = self.session.input_name
       self.available = True
     except Exception as exc:
       self.fallback_reason = f"object detector failed to load: {exc}"
+
+  def due(self) -> bool:
+    """Whether to take a look now. False while there is no time for it next to the driving software."""
+    return self.available and self.session.due()
+
+  @property
+  def paused_for(self) -> str:
+    return self.session.paused_for if self.available else ""
 
   def infer(self, image_bgr: np.ndarray) -> list[Detection]:
     if not self.available or self.session is None:

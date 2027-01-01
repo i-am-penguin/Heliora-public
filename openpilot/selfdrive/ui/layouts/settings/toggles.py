@@ -43,8 +43,8 @@ DESCRIPTIONS = {
     "Falls back to stock lead vehicles if the detector is unavailable."
   ),
   "HelioraFSD": tr_noop(
-    "Master switch for Heliora FSD-parity overlays (traffic lights, navigate-on-route, auto lane change). " +
-    "Each behavior also has its own param. Tesla panda accel limits are unchanged. Driver supervision is required."
+    "The indicator alone starts a lane change, or a turn below 32 km/h. Stopping for lights, speed limits and other speed " +
+    "changes also need alpha longitudinal, in the developer settings. Driver supervision is required."
   ),
   "AlwaysOnDM": tr_noop("Enable driver monitoring even when openpilot is not engaged."),
   'RecordFront': tr_noop("Upload data from the cabin camera and help improve the driver monitoring algorithm."),
