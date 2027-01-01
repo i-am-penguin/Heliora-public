@@ -42,6 +42,17 @@ class TestFindEdges(unittest.TestCase):
     edges = find_edges(draw(-3.0, 2.5), np.full(len(DISTANCES), 4.0), CAMERA_HEIGHT)
     self.assertTrue(np.isnan(edges.left).all() and np.isnan(edges.right).all())
 
+  def test_tells_what_ends_the_road(self):
+    for beside in (TERRAIN, CAR):
+      scores = draw(-3.0, 2.5, beside)
+      row = int((HORIZON_ROW + FOCAL * CAMERA_HEIGHT / 15.0) / STRIDE)
+      scores[ROAD, :row] = -3.0
+      scores[beside, :row] = 0.1
+      edges = find_edges(scores, np.zeros(len(DISTANCES)), CAMERA_HEIGHT)
+      self.assertTrue(8.0 <= edges.clear_to <= 18.0)
+      self.assertEqual(edges.blocked_by_object, beside == CAR)
+    self.assertEqual(find_edges(draw(-3.0, 2.5), np.zeros(len(DISTANCES)), CAMERA_HEIGHT).clear_to, DISTANCES[-1])
+
   def test_the_model_runs(self):
     net = RoadNet(MODEL_PATH)
     if not net.available:

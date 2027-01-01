@@ -131,6 +131,8 @@ struct HelioraRoadEdges @0xda96579883444c35 {
   distances @4 :List(Float32);  # m ahead of the camera
   left @5 :List(Float32);       # m, positive to the right, like modelV2.position.y. NaN where no edge is in view
   right @6 :List(Float32);
+  clearTo @7 :Float32;          # m, the driven path is free road up to here, at most the last of distances. 0 if not even the first
+  blockedByObject @8 :Bool;     # a vehicle or person stands at clearTo, rather than a kerb, sand or a shadow
 }
 
 struct CustomReserved4 @0x80ae746ee2596b11 {

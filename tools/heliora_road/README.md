@@ -24,7 +24,7 @@ It adds at most 0.3 m/s² sideways, and 1.0 m/s² to make room for a parked car.
 
 ## The model
 
-PIDNet-S, trained on Cityscapes, MIT licence (`models/LICENSE.PIDNet`). `export.py` turns the ONNX file that Qualcomm
+PIDNet-S, trained on Cityscapes, MIT license (`models/LICENSE.PIDNet`). `export.py` turns the ONNX file that Qualcomm
 publishes into a 384x128 picture that starts just above the horizon: 1.15 billion multiplications per look. A 640x256
 picture finds a kerb at 20 m more often (48% within 0.5 m, against 33%), but costs 3.8 billion.
 

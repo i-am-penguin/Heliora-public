@@ -32,6 +32,8 @@ def make_message(edges: RoadEdges | None, reason: str = "", sof: int = 0, infere
     out.distances = DISTANCES.tolist()
     out.left = edges.left.tolist()
     out.right = edges.right.tolist()
+    out.clearTo = edges.clear_to
+    out.blockedByObject = edges.blocked_by_object
   return msg
 
 

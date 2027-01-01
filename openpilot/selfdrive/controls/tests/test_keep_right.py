@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 
@@ -86,7 +87,7 @@ if __name__ == "__main__":
 
 
 class FakeSubMaster(dict):
-  def __init__(self, edges, path):
+  def __init__(self, edges):
     super().__init__(helioraRoadEdges=edges)
     self.updated = {'helioraRoadEdges': True, 'modelV2': True}
     self.logMonoTime = {'helioraRoadEdges': int(100.2e9)}
@@ -102,7 +103,8 @@ def test_controlsd_uses_the_road_edges():
     controls.keep_right, controls.curvature = KeepRight(DT), 0.0
     edges = RoadEdges(np.full(len(DISTANCES), right - 8.0), np.full(len(DISTANCES), right))
     message = make_message(edges, sof=int((100.2 - age) * 1e9)).helioraRoadEdges
-    controls.sm = FakeSubMaster(message, None)
+    sm: Any = FakeSubMaster(message)
+    controls.sm = sm
     car = SimpleNamespace(vEgo=8.0, rightBlindspot=blind_spot)
     for _ in range(300):
       curvature = controls.update_keep_right(car, model(), 0.0, True)

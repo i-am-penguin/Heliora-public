@@ -1,7 +1,7 @@
 """Finds how far the free road goes to the left and right, up to a kerb, a sand or grass edge, or a parked car.
 
 The driving model's own road edges are trained for marked roads. On recorded unmarked streets they miss a parked car by
-1.4 m and a kerb by 0.4 m (median). This uses PIDNet-S (MIT licence, trained on Cityscapes) instead, which labels every pixel.
+1.4 m and a kerb by 0.4 m (median). This uses PIDNet-S (MIT license, trained on Cityscapes) instead, which labels every pixel.
 """
 from dataclasses import dataclass
 from pathlib import Path

@@ -206,7 +206,7 @@ class KeepRight:
     self.undoing = self.since_move < UNDO_TIME and self.narrowest_left is not None and self.narrowest is not None and \
                    self.narrowest < MIN_EDGE_DISTANCE and self.narrowest_left > self.narrowest + NARROW_ALLOWANCE
     self.undoing_for = self.undoing_for + dt if self.undoing else 0.0
-    if self.undoing:
+    if self.undoing and self.narrowest is not None:
       self.moving, self.wanted_for = False, 0.0
       if self.undoing_for >= MIN_UNDO_TIME:
         self.since_undo = 0.0
