@@ -83,7 +83,7 @@ class SelfdriveD:
     # TODO: de-couple selfdrived with card/conflate on carState without introducing controls mismatches
     self.car_state_sock = messaging.sub_sock('carState', timeout=20)
 
-    ignore = self.sensor_packets + self.gps_packets + ['alertDebug', 'lateralManeuverPlan']
+    ignore = self.sensor_packets + self.gps_packets + ['alertDebug', 'lateralManeuverPlan', 'helioraSiren']
     if SIMULATION:
       ignore += ['cabinCameraState', 'managerState']
     if REPLAY:
@@ -93,7 +93,7 @@ class SelfdriveD:
                 'carOutput', 'driverMonitoringState', 'longitudinalPlan', 'deviceMotion', 'lateralDelay',
                 'managerState', 'vehicleParameters', 'radarState', 'lateralTorqueParameters',
                 'controlsState', 'carControl', 'driverAssistance', 'alertDebug', 'userBookmark',
-                'lateralManeuverPlan'] + \
+                'lateralManeuverPlan', 'helioraSiren'] + \
                 self.camera_packets + self.sensor_packets + self.gps_packets
     try:
       from openpilot.cereal.services import SERVICE_LIST
@@ -475,6 +475,9 @@ class SelfdriveD:
           self.events.add(EventName.cameraUnstable)
         elif self.driving_confidence.road == RoadView.unsure:
           self.events.add(EventName.roadUnclear)
+
+    if self.sm.alive['helioraSiren'] and self.sm['helioraSiren'].heard:
+      self.events.add(EventName.sirenHeard)
 
     # Check for FCW
     stock_long_is_braking = self.enabled and not self.CP.openpilotLongitudinalControl and CS.aEgo < -1.25

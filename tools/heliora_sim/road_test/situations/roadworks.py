@@ -7,9 +7,9 @@ from tools.heliora_sim.road_test.situations.build import Situation, user
 from tools.heliora_sim.road_test.world import KPH
 
 
-def lies_there(v: float, d: float = 0.0, kind: str = "debris", weather: str = "day", no_brake: bool = False) -> dict[str, Any]:
+def lies_there(v: float, d: float = 0.0, kind: str = "debris", weather: str = "day", no_brake: bool = False, mild: bool = False) -> dict[str, Any]:
   actors = [user(kind, max(90.0, v * KPH * 7), 0, d, kind=kind, hazard=not no_brake)]
-  return {"v_kph": v, "actors": actors, "weather": weather, "duration": 24, "no_brake": no_brake}
+  return {"v_kph": v, "actors": actors, "weather": weather, "duration": 24, "no_brake": no_brake, "mild": mild}
 
 
 def taper(v: float, weather: str = "day") -> dict[str, Any]:
@@ -19,12 +19,12 @@ def taper(v: float, weather: str = "day") -> dict[str, Any]:
 
 def row(v: float, d: float, no_brake: bool = False) -> dict[str, Any]:
   actors = [user(f"cone{i}", 90 + 12 * i, 0, d, kind="cone", hazard=False) for i in range(12)]
-  return {"v_kph": v, "actors": actors, "duration": 24, "no_brake": no_brake, "must_go": True}
+  return {"v_kph": v, "actors": actors, "duration": 24, "no_brake": no_brake, "mild": not no_brake, "must_go": True}
 
 
 def both_sides(v: float, room: float) -> dict[str, Any]:
   actors = [user(f"cone{side}{i}", 90 + 10 * i, 0, side * room, kind="cone", hazard=False) for i in range(8) for side in (-1, 1)]
-  return {"v_kph": v, "actors": actors, "duration": 24, "must_go": True}
+  return {"v_kph": v, "actors": actors, "duration": 24, "mild": True, "must_go": True}
 
 
 def luggage(v: float, gap: float, d: float) -> dict[str, Any]:
@@ -36,11 +36,11 @@ SITUATIONS = [
   Situation("debris_in_lane", "Something lies in the middle of our lane.", lies_there, {
     "30": {"v": 30}, "40": {"v": 40}, "50": {"v": 50}, "60": {"v": 60}, "80": {"v": 80}, "50_night": {"v": 50, "weather": "night"}}),
   Situation("debris_at_edge", "Something lies at the edge of our lane, with just enough room to pass inside it.", lies_there, {
-    "40_right": {"v": 40, "d": -1.55}, "60_right": {"v": 60, "d": -1.6}, "50_left": {"v": 50, "d": 1.55}}),
+    "40_right": {"v": 40, "d": -1.55, "mild": True}, "60_right": {"v": 60, "d": -1.6, "mild": True}, "50_left": {"v": 50, "d": 1.55, "mild": True}}),
   Situation("debris_beside_road", "Something lies in the next lane: no reason to brake.", lies_there, {
     "50": {"v": 50, "d": -3.2, "no_brake": True}, "100": {"v": 100, "d": 3.4, "no_brake": True}}),
   Situation("cone_in_lane", "One cone stands in our lane.", lies_there, {
-    "40": {"v": 40, "kind": "cone"}, "60": {"v": 60, "kind": "cone"}, "50_edge": {"v": 50, "kind": "cone", "d": -1.2}}),
+    "40": {"v": 40, "kind": "cone"}, "60": {"v": 60, "kind": "cone"}, "50_edge": {"v": 50, "kind": "cone", "d": -1.2, "mild": True}}),
   Situation("lane_closed", "Cones close our lane step by step.", taper, {
     "40": {"v": 40}, "60": {"v": 60}, "80": {"v": 80}, "50_night": {"v": 50, "weather": "night"}}),
   Situation("cones_along_lane", "A row of cones along our lane, which stays open.", row, {

@@ -42,9 +42,9 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | U-turns | speed control | The route slows to 12 km/h and requests a left turn. Tight ones depend on the driving model. |
 | Roundabouts, left priority | speed control | From the map: slows on approach, yields to a car in the left blind spot. |
 | Pedestrians, cyclists, animals | speed control | The driving model brakes by itself. `HelioraObjectDetector` (off by default) adds earlier braking, see `tools/heliora_object_det/README.md`. |
-| Emergency vehicles | not working | It needs Tesla's side collision warning, which always reads 0. No siren detection. |
 | Cones, construction, debris | partly, off by default, simulation only | With the object detector on, the car brakes for cones and debris in its way, slows down in roadworks and, with the lateral buffer on, moves over inside the lane. It sees cones from about 45 m and debris from about 25 m, which is too late to stop above 40 km/h. Barriers and delineator posts are not seen. |
 | Potholes | not working | Nothing detects them. Map incidents can slow the car. |
+| Emergency vehicles | works | Google's YAMNet listens for sirens on the comma's microphone and the driver gets an alert. With speed control on, the car also slows by 20 km/h, at 0.8 m/s² at most and for half a minute at most. One microphone can't tell where the siren is, so Heliora never stops or changes lanes for it. Quiet sirens under loud driving noise are missed. |
 | Double-parked cars, narrow roads with oncoming traffic | not working | Nothing detects them. The driving model steers around some of them. |
 | Merge / zipper | not working | Nothing measures the gap. |
 | School zones | speed control | From the map. School buses are not detected. |
@@ -253,7 +253,7 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | `HelioraFSDMerge` | 1 | Zipper |
 | `HelioraFSDNarrow` | 1 | Narrow / oncoming |
 | `HelioraFSDPassAround` | 1 | Double-parked |
-| `HelioraFSDEmergency` | 1 | Emergency yield |
+| `HelioraFSDEmergency` | 1 | Listens for sirens, alerts and slows down |
 | `HelioraFSDToll` | 1 | Salik/Darb hold lane |
 | `HelioraFSDHazards` | 1 | Hazard-ahead slow |
 | `HelioraTeslaNav` | 0 | ON after on-device `0x238` confirmation |
