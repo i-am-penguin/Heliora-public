@@ -24,6 +24,7 @@ from typing import Any
 
 from openpilot.selfdrive.heliora.nav_lane_change import SETTLE_S, Lane, NavLaneChangePlanner, NavLaneInputs, Steady
 from openpilot.selfdrive.heliora.siren import SirenSlowdown
+from openpilot.selfdrive.heliora.visibility import CAP_KPH, View
 
 OVERTAKE_LANE_CONFIRM_S = 1.0  # the lane to the left must be seen this long without a break
 TESLA_ACCEL_MIN = -3.48
@@ -81,7 +82,7 @@ SCHOOL_BUS_CAP_KPH = 30.0
 EMERGENCY_SLOW_KPH = 40.0
 CAP_BRAKE = 2.0  # for an exit or a turn
 LIMIT_BRAKE = 1.2  # for a lower speed limit, rain or fog: nothing ahead needs more
-GENTLE_BRAKE = 0.8  # for a siren: nobody behind should be surprised
+GENTLE_BRAKE = 0.8  # for a siren or a poor view: nobody behind should be surprised
 MRM_DECEL = -1.2
 MRM_RELEASE_S = 2.0  # attentive for this long ends the slowdown
 CONE_SLOW_KPH = 50.0
@@ -268,6 +269,7 @@ class FSDInputs:
   posted_limit_kph: float = 0.0
   wipers_active: bool = False
   fog: bool = False
+  view: View = View.good  # how well the road camera sees
   sand: bool = False
   night: bool = False
   school_zone: bool = False
@@ -473,6 +475,12 @@ class FSDPlanner:
         if inp.map_v_cap_kph > 0.0 and not (inp.model_should_stop or inp.lead_present or inp.das_fcw):
           a_auto = max(a_auto, -0.8)
         a_candidates.append((a_auto, "auto_max_speed"))
+
+    if self.enable_weather and inp.view != View.good:
+      view_cap = CAP_KPH[inp.view] * KPH_TO_MS
+      gentle_cap = min(gentle_cap, view_cap)
+      out.v_cap_ms = min(out.v_cap_ms, view_cap)
+      out.advisory = out.advisory or "Poor visibility"
 
     # Map fusion may lower set speed. Comfort-only: never hard-brake from map data.
     map_only = False

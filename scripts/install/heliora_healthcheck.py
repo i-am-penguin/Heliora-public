@@ -60,6 +60,7 @@ MAX_FRAME_DROP = 1.  # percent of the camera frames, as in selfdrived, which war
 DETECTORS = {
   "helioraObjectTracks": ("people and objects", ("HelioraObjectDetector", "HelioraLongitudinalSafety", "HelioraStopSigns")),
   "helioraSpeedBumps": ("speed bumps", ("HelioraSpeedBumps",)),
+  "helioraVisibility": ("poor visibility", ("HelioraFSDWeather",)),
   "helioraSiren": ("sirens", ("HelioraFSDEmergency",)),
 }
 
