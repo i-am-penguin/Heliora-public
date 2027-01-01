@@ -109,21 +109,21 @@ cp ~/objdet/new.onnx openpilot/selfdrive/heliora/models/heliora_objects.onnx
 ```
 
 `--size tiny` with `yolox_tiny.pth`, or `--size s` with `yolox_s.pth`, sees further but needs about six or ten times the computing
-of nano. Measure `inferenceMs` in `helioraObjectTracks` on the comma before using one.
+of nano. Measure `inferenceMs` in `helioraObjectTracks` on the comma before using one: all detectors share one processor core.
 
 A new model reports other scores for the same certainty. `SURE_SCORE` in `yolox.py` has the score of each kind from which the planner
 acts. Set it again from the boxes on nothing that `evaluate.py` prints.
 
 ## On the comma
 
-The detector only runs on the CPU. The driving models leave about 5 ms of each 50 ms frame on the comma's GPU, and this model is as large
-as the driving model. AGNOS has no onnxruntime, so until a release brings one the detector reports that it is unavailable, whatever the
-setting. `heliora_healthcheck.sh --parked` shows if it has loaded, and if the driving model still keeps up.
+The detector runs on the processor, not on the GPU, through `openpilot/selfdrive/heliora/vision_runtime.py`: the driving model and
+driver monitoring already fill the GPU. It takes up to 5 looks a second, fewer when all detectors together need too much, and none
+while the driving model drops frames. The three views share these looks. Nothing has to be compiled.
+`custom.capnp` has a new object class, so the native programs need a rebuild.
 
-`custom.capnp` has a new object class, so the native programs need a rebuild as well.
-
-Before relying on it, check that the driving model drops no frames, then record a few drives
-with the option on and `HelioraLongitudinalSafety` off, and look at what it reported.
+Before relying on it, look at `/dev/shm/heliora_vision/heliora_objects.json` on the comma after a drive: `ms` is the time of one look,
+`hz` the looks a second and `pauses` how often it had to stop. Neither has been measured on a comma yet. Then record a few drives with
+the option on and `HelioraLongitudinalSafety` off, and see what it reported.
 
 The planner does nothing with debris so far.
 

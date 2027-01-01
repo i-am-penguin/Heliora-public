@@ -7,8 +7,11 @@ import numpy as np
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.heliora_detector.yolox import INPUT_SIZE, Detection
 from openpilot.selfdrive.controls.plannerd import new_bumps
-from openpilot.selfdrive.heliora.bumpd import FRAMES_PER_RUN, make_message
-from openpilot.selfdrive.heliora.speed_bump_vision import MODEL_PATH, REFERENCE_FOCAL_PX, ROWS_ABOVE_HORIZON, BumpNet, SeenBump, crop_road, locate
+from openpilot.selfdrive.heliora.bumpd import make_message
+from openpilot.selfdrive.heliora.speed_bump_vision import (
+  FRAMES_PER_RUN, MODEL_PATH, REFERENCE_FOCAL_PX, ROWS_ABOVE_HORIZON, BumpNet,
+  SeenBump, crop_road, locate,
+)
 from openpilot.selfdrive.heliora.speed_bumps import BUMP_SPEED, FALSE_ALARM_PAUSE_M, SURE_DECEL, SpeedBumpPlanner
 from openpilot.selfdrive.test.driving_chain import KPH, Drive, FakeSM
 

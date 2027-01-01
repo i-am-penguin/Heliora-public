@@ -5,6 +5,10 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.tesla.values import DBC, CANBUS, GEAR_MAP, STEER_THRESHOLD, TeslaFlags
 
+WIPER_RAIN_SPEED = 4  # of 14
+WIPER_RAIN_FRAMES = 1000  # 10 s
+
+
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
@@ -20,10 +24,11 @@ class CarState(CarStateBase):
 
     # Heliora UAE: Tesla speed limit decoded from DAS_status (km/h, 0 = unknown). Read by card.
     self.speed_limit_kph = 0.0
-    # Heliora FSD: DAS_road vision + UI_warning wipers (RX only; published by card).
+    # Heliora FSD: DAS_road vision + DAS_bodyControls wipers (RX only; published by card).
     self.traffic_light = 0
     self.stop_line_m = 0.0
     self.wipers_active = False
+    self.rain_frames = 0
     self.das_alc_state = 0
     self.summon_available = False
     self.autopark_ready = False
@@ -189,11 +194,16 @@ class CarState(CarStateBase):
     except (KeyError, TypeError, ValueError):
       self.traffic_light = 0
       self.stop_line_m = 0.0
+    # Tesla's own request for the wipers in Auto, 0 = off and 15 = invalid. UI_warning.wiperSettings is not usable: it reads
+    # 177 in dry weather on every HW4 log we have. Drizzle and single wipes stay below WIPER_RAIN_SPEED.
     try:
-      wiper = int(cp_party.vl["UI_warning"]["wiperSettings"])
-      self.wipers_active = wiper not in (0, 255)
+      self._optional_can(cp_ap_party, "DAS_bodyControls")
+      raining = WIPER_RAIN_SPEED <= int(cp_ap_party.vl["DAS_bodyControls"]["DAS_wiperSpeed"]) < 15
+      self.rain_frames = min(WIPER_RAIN_FRAMES, self.rain_frames + 1) if raining else max(0, self.rain_frames - 1)
     except (KeyError, TypeError, ValueError):
-      self.wipers_active = False
+      self.rain_frames = 0
+    if self.rain_frames in (0, WIPER_RAIN_FRAMES):
+      self.wipers_active = self.rain_frames > 0
     # Laneless cues: LDW, path-planner offset, DAS_road (0x25D) stop line / lights.
     try:
       self.das_lane_departure = int(cp_ap_party.vl["DAS_status"]["DAS_laneDepartureWarning"])

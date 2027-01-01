@@ -10,7 +10,7 @@ and APS_eacMonitor.
 Inputs already on the car:
   * DAS_road (0x25D): DAS_trafficLightColor, DAS_stopLineDist
   * DAS_status (0x39B): blind spots, speed limit, side collision, ALC state
-  * DAS_status2 / DAS_settings, turn stalk / UI_warning blinkers and wipers
+  * DAS_status2 / DAS_settings, turn stalk / UI_warning blinkers, DAS_bodyControls wipers
   * modelV2 leads, shouldStop, lane lines, road edges
   * openpilot driverMonitoringState.noResponseForceDecel (already slows to stop)
   * UAE rule engine / OSM index (school, roundabout, toll, tunnel)
@@ -22,12 +22,17 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any
 
+from openpilot.selfdrive.heliora.gap_choice import FrontCar, GapChooser, GapInputs
 from openpilot.selfdrive.heliora.nav_lane_change import SETTLE_S, Lane, NavLaneChangePlanner, NavLaneInputs, Steady
+from openpilot.selfdrive.heliora.siren import SirenSlowdown
+from openpilot.selfdrive.heliora.visibility import CAP_KPH, View
 
 OVERTAKE_LANE_CONFIRM_S = 1.0  # the lane to the left must be seen this long without a break
 TESLA_ACCEL_MIN = -3.48
 TESLA_ACCEL_MAX = 2.0
 KPH_TO_MS = 1.0 / 3.6
+MERGE_BELOW_LIMIT_KPH = 10.0
+CAP_FADE_JERK = 1.0
 ROUNDABOUT_APPROACH_CAP_KPH = 25.0  # v5 approach cap for mapped roundabouts
 ROUNDABOUT_DECEL_FLOOR = -1.5      # gentle: map-based roundabout braking never goes harder than this
 
@@ -41,7 +46,7 @@ TL_YELLOW = 3
 SCW_NONE = 0
 SCA_NONE = 0
 
-STOP_LINE_INVALID_M = 127.0
+STOP_LINE_INVALID_M = 254.0
 STOP_LINE_HOLD_M = 3.5
 CREEP_SPEED_MS = 1.2
 CREEP_START_M = 12.0
@@ -55,6 +60,13 @@ COMFORT_JERK = 2.2
 RELEASE_JERK = 1.8
 EMERGENCY_JERK = 3.4
 TRAFFIC_MIN_BRAKE = 1.55
+LIGHT_BRAKE_START = 1.0  # m/s^2 needed to stop at the line before the overlay joins in. Until then the driving model leads.
+LIGHT_BRAKE_END = 0.3
+LINE_CROSSED_M = 2.0  # closer than this while rolling, the car is already over the line
+LINE_CROSSED_V = 1.5
+LINE_REACHED_M = 0.8  # the same, once it is braking for this line
+CRAWL_V = 3.0
+STOCK_HANDLED = frozenset(("follow_gap", "stationary_lead", "model_should_stop"))  # the stock planner already does these
 LIGHT_HOLD_S = 1.4
 STOP_SIGN_DWELL_S = 0.65
 TRAFFIC_DETECT_M = 95.0
@@ -62,7 +74,6 @@ JUNCTION_SLOW_M = 120.0
 PED_CORRIDOR_M = 4.0
 NARROW_ROAD_EDGE_M = 2.4
 DOUBLE_PARK_OFFSET_M = 0.35
-MERGE_GAP_S = 1.6
 FOLLOW_CHILL_S = 1.80
 FOLLOW_STANDARD_S = 1.45
 FOLLOW_HURRY_S = 1.25
@@ -71,7 +82,9 @@ WEATHER_FOG_CAP_KPH = 60.0
 WEATHER_NIGHT_FACTOR = 0.92
 SCHOOL_BUS_CAP_KPH = 30.0
 EMERGENCY_SLOW_KPH = 40.0
-CAP_BRAKE = 2.0  # for a speed limit, an exit or a turn
+CAP_BRAKE = 2.0  # for an exit or a turn
+LIMIT_BRAKE = 1.2  # for a lower speed limit, rain or fog: nothing ahead needs more
+GENTLE_BRAKE = 0.8  # for a siren or a poor view: nobody behind should be surprised
 MRM_DECEL = -1.2
 MRM_RELEASE_S = 2.0  # attentive for this long ends the slowdown
 CONE_SLOW_KPH = 50.0
@@ -120,6 +133,25 @@ def required_stop_decel(v_ego: float, distance_m: float, stop_gap_m: float = STO
   if remain <= 0.2:
     return 99.0 if v_ego > 0.4 else 0.0
   return (v_ego * v_ego) / (2.0 * remain)
+
+
+def light_stop_accel(v_ego: float, stop_m: float, braking: bool) -> float | None:
+  """Braking for a red light, or None while there is time or once the car is over the line.
+
+  On recorded Tesla drives the driving model starts for a red 60 to 100 m out at 0.5 to 1.5 m/s^2 and stops well. A fixed
+  minimum on top of that braked harder and stopped short, so this asks only for what the distance needs. It lets go again
+  when the car has slowed too much too early, or it would crawl the rest of the way behind a queue that moves up.
+  """
+  if v_ego > LINE_CROSSED_V and stop_m < (LINE_REACHED_M if braking else LINE_CROSSED_M):
+    return None
+  to_line = v_ego * v_ego / (2.0 * max(stop_m - 0.5, 0.5))
+  if stop_m - STOP_LINE_HOLD_M <= 0.2:
+    return clip_accel(-max(0.9, to_line), -HARD_BRAKE, 0.0) if v_ego > 0.25 else 0.0
+  if required_stop_decel(v_ego, stop_m) < (LIGHT_BRAKE_END if braking else LIGHT_BRAKE_START):
+    return None
+  a = stopping_accel(v_ego, stop_m, comfort=COMFORT_BRAKE)
+  # Rolling up slowly, the hold point is only a comfort target: no hard braking for it while the line is still ahead.
+  return max(a, -max(COMFORT_BRAKE, to_line)) if v_ego < CRAWL_V else a
 
 
 def yellow_should_stop(v_ego: float, stop_m: float) -> bool:
@@ -215,6 +247,7 @@ def auto_max_speed_kph(posted_kph: float, profile: int, weather_cap_kph: float) 
 
 @dataclass
 class FSDInputs:
+  stock_plan: bool = False  # the stock planner runs too and follows leads itself
   v_ego: float = 0.0
   a_ego: float = 0.0
   standstill: bool = False
@@ -238,6 +271,7 @@ class FSDInputs:
   posted_limit_kph: float = 0.0
   wipers_active: bool = False
   fog: bool = False
+  view: View = View.good  # how well the road camera sees
   sand: bool = False
   night: bool = False
   school_zone: bool = False
@@ -257,6 +291,7 @@ class FSDInputs:
   debris_in_path: bool = False
   pothole: bool = False
   emergency_vehicle: bool = False
+  siren: bool = False  # heard, from any direction
   hazards_ahead: bool = False
   das_fcw: bool = False
   das_side_left: bool = False
@@ -276,7 +311,13 @@ class FSDInputs:
   left_road_edge_m: float = float("inf")
   right_road_edge_m: float = float("inf")
   merge: bool = False
-  merge_gap_s: float = float("inf")
+  left_known: bool = True  # Tesla's blind spot warning is arriving
+  right_known: bool = True
+  tesla_lane_left: bool = True  # Tesla sees a lane there that it could use
+  front_left: FrontCar | None = None  # the next car ahead in the lane to the left
+  front_right: FrontCar | None = None
+  front_measured: bool = False  # the object detector is running
+  lane_end_m: float = float("inf")  # our lane ends in this distance
   toll_gantry: bool = False
   no_lane_change_zone: bool = False
   nav_desire: str = "none"  # none, turnLeft, turnRight, keepLeft, keepRight, laneChangeLeft, laneChangeRight
@@ -315,15 +356,18 @@ class FSDOutputs:
   allow_lane_change_right: bool = True
   auto_lane_change: str = "none"  # executed LC only when indicator is on
   proposed_lane_change: str = "none"  # announced, waiting for stalk
+  indicator_is_for_route: bool = False  # an indicator now means an exit, a turn or a roundabout, so it must not start a change by itself
   lane_change_chime: bool = False
   lateral_offset_m: float = 0.0
   green_chime: bool = False
   creep: bool = False
   mrm_active: bool = False
   advisory: str = ""
+  light_stop_line_m: float = float("inf")  # of a traffic light that shows a color
   follow_s: float = FOLLOW_STANDARD_S
   accel_max: float = TESLA_ACCEL_MAX
   nav_phase: str = "idle"
+  hold_indicator: bool = False  # no gap, or nobody knows: the indicator alone must not start a change
   reasons: list[str] = field(default_factory=list)
 
 
@@ -351,11 +395,13 @@ class FSDPlanner:
   enable_hazards: bool = True
   _prev_light: int = TL_NONE
   _held_stop: bool = False
+  _light_braking: bool = False
   _green_chime_armed: bool = False
   _mrm_latched: bool = False
   _attentive_s: float = 0.0
   _prev_proposal: str = "none"
   _a_prev: float = 0.0
+  _capped: bool = False
   _held_light: int = TL_NONE
   _light_age_s: float = 0.0
   _held_stop_m: float = float("inf")
@@ -365,10 +411,14 @@ class FSDPlanner:
   _t: float = 0.0
   _overtake_lane: Steady = field(default_factory=lambda: Steady(OVERTAKE_LANE_CONFIRM_S, 0.0))
   _overtake_after: float = -math.inf
+  _gap: GapChooser = field(default_factory=GapChooser)
+  _siren: SirenSlowdown = field(default_factory=SirenSlowdown)
 
   def reset(self) -> None:
+    self._siren = SirenSlowdown()
     self._prev_light = TL_NONE
     self._held_stop = False
+    self._light_braking = False
     self._green_chime_armed = False
     self._mrm_latched = False
     self._prev_proposal = "none"
@@ -381,6 +431,7 @@ class FSDPlanner:
     self._nav_lanes.reset()
     self._overtake_lane = Steady(OVERTAKE_LANE_CONFIRM_S, 0.0)
     self._overtake_after = -math.inf
+    self._gap.reset()
 
   def _plan_nav_lanes(self, inp: FSDInputs, v: float):
     return self._nav_lanes.update(NavLaneInputs(
@@ -397,6 +448,32 @@ class FSDPlanner:
       driver_steer=inp.driver_steer, lane_change_active=inp.lane_change_active,
     ))
 
+  def _choose_gap(self, inp: FSDInputs, out: FSDOutputs, v: float, nav_proposed: bool, a_candidates: list[tuple[float, str]]) -> None:
+    left, right = bool(inp.left_blinker or inp.stalk_left), bool(inp.right_blinker or inp.stalk_right)
+    side = "left" if left and not right else "right" if right and not left else "none"
+    for_exit = out.proposed_lane_change == "none" and (out.nav_phase != "idle" or out.desire != "none" or inp.roundabout)
+    there = (inp.lane_to_left and inp.nav_lane_left_ok) if side == "left" else (inp.lane_to_right and inp.nav_lane_right_ok)
+    if for_exit or not (there or inp.lane_change_active):
+      side = "none"  # the indicator is for a turn, an exit or the edge of the road
+    on_left = side == "left"
+    plan = self._gap.update(GapInputs(
+      dt=PLANNER_DT_S, v_ego=v, a_ego=inp.a_ego, v_want=min(inp.v_cruise or v, out.v_cap_ms), indicator=side,
+      occupied=(inp.left_blindspot or inp.side_cam_left_threat) if on_left else (inp.right_blindspot or inp.side_cam_right_threat),
+      known=inp.left_known if on_left else inp.right_known,
+      front=inp.front_left if on_left else inp.front_right, front_measured=inp.front_measured,
+      speed_limit=inp.posted_limit_kph * KPH_TO_MS, lane_end_m=inp.lane_end_m if self.enable_merge else math.inf,
+      must_move=nav_proposed or (self.enable_merge and inp.merge), changing=inp.lane_change_active,
+    ))
+    if plan.hold:
+      out.hold_indicator = True
+      out.proposed_lane_change = out.auto_lane_change = "none"
+      if out.desire in ("laneChangeLeft", "laneChangeRight"):
+        out.desire = "none"
+      out.lane_change_chime = False
+      out.advisory = plan.advisory
+    if math.isfinite(plan.a_max):
+      a_candidates.append((clip_accel(plan.a_max), "match_gap"))
+
   def on_disengage(self) -> None:
     """The driver has taken over. A stop that was under way must not come back when they engage again."""
     self._mrm_latched = False
@@ -412,13 +489,14 @@ class FSDPlanner:
     out.follow_s = follow_s
     out.accel_max = profile_accel_max(self.profile) if self.enable_speed_profile else TESLA_ACCEL_MAX
 
-    # Limits and turns are known in advance, so slowing for them stays gentle. A hazard may need more.
+    # Limits, weather and turns are known in advance, so slowing for them stays gentle. A hazard may need more.
     hazard = bool(
-      inp.fog or inp.sand or inp.wipers_active or inp.school_bus or inp.cone_in_path or inp.debris_in_path or inp.pothole
+      inp.school_bus or inp.cone_in_path or inp.debris_in_path or inp.pothole
       or inp.emergency_vehicle or inp.hazards_ahead or inp.double_parked or inp.oncoming_narrow or inp.roundabout_left_occupied
       or inp.das_fcw
     )
     cap_accel_min = TESLA_ACCEL_MIN if hazard else -CAP_BRAKE
+    gentle_cap = float("inf")
 
     weather_cap = 0.0
     if self.enable_weather:
@@ -430,10 +508,16 @@ class FSDPlanner:
     if auto_max > 0.0:
       out.v_cap_ms = min(out.v_cap_ms, auto_max * KPH_TO_MS)
       if v > auto_max * KPH_TO_MS + 0.4:
-        a_auto = clip_accel((auto_max * KPH_TO_MS - v) * 0.4, cap_accel_min, 0.0)
+        a_auto = clip_accel((auto_max * KPH_TO_MS - v) * 0.4, -LIMIT_BRAKE, 0.0)
         if inp.map_v_cap_kph > 0.0 and not (inp.model_should_stop or inp.lead_present or inp.das_fcw):
           a_auto = max(a_auto, -0.8)
         a_candidates.append((a_auto, "auto_max_speed"))
+
+    if self.enable_weather and inp.view != View.good:
+      view_cap = CAP_KPH[inp.view] * KPH_TO_MS
+      gentle_cap = min(gentle_cap, view_cap)
+      out.v_cap_ms = min(out.v_cap_ms, view_cap)
+      out.advisory = out.advisory or "Poor visibility"
 
     # Map fusion may lower set speed. Comfort-only: never hard-brake from map data.
     map_only = False
@@ -475,28 +559,31 @@ class FSDPlanner:
       self._held_stop_m = max(0.0, self._held_stop_m - v * PLANNER_DT_S)
       stop_m = self._held_stop_m
 
+    if light != TL_NONE:
+      out.light_stop_line_m = stop_m
+
     green_chime = False
     if self.enable_traffic:
       must_stop_light = False
+      if light not in (TL_RED, TL_YELLOW):
+        self._light_braking = False
       if light == TL_RED and math.isfinite(stop_m) and stop_m < TRAFFIC_DETECT_M:
         must_stop_light = True
       elif light == TL_YELLOW and math.isfinite(stop_m) and stop_m < TRAFFIC_DETECT_M:
         must_stop_light = yellow_should_stop(v, stop_m)
       if must_stop_light:
-        a_stop = stopping_accel(v, stop_m, comfort=COMFORT_BRAKE)
-        if v > 2.0 and stop_m < TRAFFIC_DETECT_M:
-          a_stop = min(a_stop, -TRAFFIC_MIN_BRAKE)
-        elif v > 0.25 and stop_m < 32.0:
-          a_stop = min(a_stop, -1.05)
-        a_candidates.append((a_stop, "traffic_light_stop"))
+        a_stop = light_stop_accel(v, stop_m, self._light_braking)
+        self._light_braking = a_stop is not None
+        if a_stop is not None:
+          a_candidates.append((a_stop, "traffic_light_stop"))
         self._held_stop = True
         self._green_chime_armed = True
         if STOP_LINE_HOLD_M + 2.0 < stop_m < CREEP_START_M and v < CREEP_SPEED_MS + 0.4 and v > 0.15:
           out.creep = True
           a_candidates.append((clip_accel(0.35, 0.0, 0.5), "traffic_creep"))
-        if stop_m <= STOP_LINE_HOLD_M + 2.5:
+        if stop_m <= STOP_LINE_HOLD_M + 2.5 and not (a_stop is None and stop_m < LINE_CROSSED_M and v > LINE_CROSSED_V):
           out.creep = False
-          a_candidates.append((0.0 if v < 0.25 else -1.1, "traffic_light_stop"))
+          a_candidates.append((0.0 if v < 0.25 else -0.9, "traffic_light_stop"))
           if v < 0.45:
             out.should_stop = True
         out.advisory = out.advisory or ("Yellow light: stopping" if light == TL_YELLOW else "Red light")
@@ -633,6 +720,11 @@ class FSDPlanner:
         out.lateral_offset_m = 0.3
       else:
         a_candidates.append((clip_accel(-1.0, TESLA_ACCEL_MIN, 0.0), "emergency_yield"))
+    siren_cap = self._siren.update(self.enable_emergency and inp.siren, v, inp.gas_pressed, self._t)
+    gentle_cap = min(gentle_cap, siren_cap)
+    out.v_cap_ms = min(out.v_cap_ms, siren_cap)
+    if self.enable_emergency and inp.siren:
+      out.advisory = out.advisory or "Siren heard: make way when safe"
     if self.enable_hazards and inp.hazards_ahead:
       out.v_cap_ms = min(out.v_cap_ms, max(20.0, (v / KPH_TO_MS) - 15.0) * KPH_TO_MS)
       a_candidates.append((clip_accel(-0.8, TESLA_ACCEL_MIN, 0.0), "hazards_ahead"))
@@ -666,12 +758,14 @@ class FSDPlanner:
 
     # --- Merge / zipper ---
     if self.enable_merge and inp.merge:
-      out.v_cap_ms = min(out.v_cap_ms, max(30.0, (inp.posted_limit_kph or 80.0) - 20.0) * KPH_TO_MS)
-      if inp.merge_gap_s < MERGE_GAP_S:
-        a_candidates.append((clip_accel(-1.1, TESLA_ACCEL_MIN, 0.0), "zipper_wait"))
-        out.advisory = "Merge: wait for gap"
-      else:
-        out.advisory = out.advisory or "Merge"
+      # Joining slower than the traffic is dangerous, but so is speeding up towards a car ahead that nothing measures.
+      if not inp.front_measured:
+        out.v_cap_ms = min(out.v_cap_ms, max(30.0, (inp.posted_limit_kph or 80.0) - MERGE_BELOW_LIMIT_KPH) * KPH_TO_MS)
+      out.advisory = out.advisory or "Merge"
+    if self.enable_merge and self.enable_auto_lc and math.isfinite(inp.lane_end_m) and out.proposed_lane_change == "none":
+      side = "left" if inp.lane_to_left and inp.nav_lane_left_ok else "right" if inp.lane_to_right and inp.nav_lane_right_ok else "none"
+      if side != "none" and (inp.left_known if side == "left" else inp.right_known):
+        out.proposed_lane_change = side
 
     # --- Toll (Salik/Darb gantry-free): hold lane, no stop ---
     if self.enable_toll and inp.toll_gantry:
@@ -767,7 +861,7 @@ class FSDPlanner:
       self._overtake_lane = Steady(OVERTAKE_LANE_CONFIRM_S, 0.0)
     overtake_ok = self._overtake_lane.update(bool(inp.lane_to_left and inp.nav_lane_left_ok), self._t) and self._t >= self._overtake_after
     if self.enable_auto_lc and out.proposed_lane_change == "none" and not inp.no_lane_change_zone and not route_owns_lane:
-      if inp.slower_lead and overtake_ok and not inp.left_blindspot and v > 12.0:
+      if inp.slower_lead and overtake_ok and not inp.left_blindspot and inp.left_known and inp.tesla_lane_left and v > 12.0:
         out.proposed_lane_change = "left"
 
     # UAE law: never steer across a line unless the indicator is on.
@@ -807,6 +901,9 @@ class FSDPlanner:
     if inp.right_blinker and inp.right_blindspot:
       out.allow_lane_change_right = False
 
+    if self.enable_auto_lc:
+      self._choose_gap(inp, out, v, nav_proposed, a_candidates)
+
     # --- MRM: driver unresponsive. Stock DM already sets forceDecel; reinforce slow-to-stop. ---
     if self.enable_mrm and inp.dm_no_response:
       self._mrm_latched = True
@@ -832,8 +929,12 @@ class FSDPlanner:
         out.lateral_offset_m = -0.25
 
     # Speed cap tracking. Map-only caps stay comfort-bounded; vision/DAS may still brake harder.
+    gentle = not hazard and out.v_cap_ms >= gentle_cap  # no other reason asks for a lower speed
+    if gentle:
+      cap_accel_min = -GENTLE_BRAKE
     if math.isfinite(out.v_cap_ms) and v > out.v_cap_ms + 0.3:
-      a_cap = clip_accel((out.v_cap_ms - v) * 0.5, cap_accel_min, 0.0)
+      limit_only = auto_max > 0.0 and out.v_cap_ms >= auto_max * KPH_TO_MS - 1e-3
+      a_cap = clip_accel((out.v_cap_ms - v) * 0.5, -LIMIT_BRAKE if limit_only else cap_accel_min, 0.0)
       vision_or_das = bool(
         inp.model_should_stop or inp.lead_present or inp.das_fcw or inp.pedestrian_in_path
         or inp.traffic_light in (TL_RED, TL_YELLOW) or inp.stop_sign or inp.give_way
@@ -851,6 +952,11 @@ class FSDPlanner:
       out.should_stop = True
       a_candidates.append((0.0, "not_in_drive"))
 
+    no_change = not out.allow_lane_change_left and not out.allow_lane_change_right
+    out.indicator_is_for_route = out.nav_phase != "idle" or out.desire != "none" or inp.roundabout or no_change
+
+    if inp.stock_plan:
+      a_candidates = [c for c in a_candidates if c[1] not in STOCK_HANDLED]
     if a_candidates:
       a_min, reason = min(a_candidates, key=lambda c: c[0])
       out.a_target = clip_accel(a_min)
@@ -874,7 +980,13 @@ class FSDPlanner:
       if trafficish or emergency or (reason in ("speed_cap", "auto_max_speed") and not hazard):
         # Closing the last meters of a stop needs a firmer ramp than the cruise jerk.
         closing = v < 3.0 and out.a_target < -0.4
+        reached_cap = reason in ("speed_cap", "auto_max_speed") and not trafficish and not emergency
+        mild = out.a_target > -CAP_FADE_JERK
+        if reached_cap and (gentle or mild) and not self._capped:
+          self._a_prev = max(self._a_prev, inp.a_ego)  # ease off first when the car was speeding up
         jerk = EMERGENCY_JERK if emergency or closing else (RELEASE_JERK if out.a_target > self._a_prev else COMFORT_JERK)
+        if reached_cap and mild and self._a_prev > 0.0:
+          jerk = CAP_FADE_JERK
         out.a_target = clip_accel(jerk_limit(out.a_target, self._a_prev, PLANNER_DT_S, jerk))
       self._a_prev = out.a_target if math.isfinite(out.a_target) else self._a_prev
     else:
@@ -883,6 +995,7 @@ class FSDPlanner:
         self._a_prev = min(0.0, self._a_prev + RELEASE_JERK * PLANNER_DT_S)
       else:
         self._a_prev = 0.0
+    self._capped = math.isfinite(out.a_target)
     return out
 
 

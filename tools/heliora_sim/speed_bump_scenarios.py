@@ -25,13 +25,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
   sys.path.insert(0, str(REPO_ROOT))
 
-from openpilot.selfdrive.heliora.speed_bump_vision import REFERENCE_FOCAL_PX, SeenBump
+from openpilot.selfdrive.heliora.speed_bump_vision import CAMERA_HZ, FRAMES_PER_RUN, REFERENCE_FOCAL_PX, SeenBump
 from tools.heliora_sim.physics import DT_SIM, MODEL_Y_LENGTH_M, TeslaModelYPlant, TrafficActor, make_straight_road
 
 KPH = 1.0 / 3.6
 SEEDS = (1, 2, 3)
 CAMERA_HEIGHT_M = 1.22
-FRAME_S = 0.25  # bumpd looks at every fifth camera frame
+FRAME_S = FRAMES_PER_RUN / CAMERA_HZ
 LATENCY_FRAMES = 5  # planner cycles, 0.25 s from exposure to planner
 # Assumed, not measured: how far away a bump is found, and the share of frames that miss it. Only "painted" has paint.
 LIGHT = {"painted": (55.0, 0.10), "day": (38.0, 0.15), "dusk": (30.0, 0.30), "night": (22.0, 0.45)}

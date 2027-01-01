@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Looks for speed bumps in the road camera 4 times a second and publishes helioraSpeedBumps.
+"""Looks for speed bumps in the road camera up to 4 times a second and publishes helioraSpeedBumps.
 
 Without a trained model it stays alive and reports available=false, and the planner drives as before.
 """
@@ -14,8 +14,6 @@ from openpilot.common.realtime import config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, get_view_frame_from_calib_frame, vp_from_ke
 from openpilot.selfdrive.heliora.speed_bump_vision import BumpNet, SeenBump, crop_road, locate
-
-FRAMES_PER_RUN = 5  # the camera runs at 20 Hz, and the CPU is shared with the other detectors
 
 
 def make_message(bumps: list[SeenBump] | None, reason: str = "", sof: int = 0, inference_ms: float = 0.0):
@@ -44,12 +42,14 @@ def main() -> None:
   while not vipc.connect(False):
     time.sleep(0.1)
 
-  last_frame = -FRAMES_PER_RUN
   while True:
     buf = vipc.recv()
-    if buf is None or 0 <= vipc.frame_id - last_frame < FRAMES_PER_RUN:
+    if buf is None:
       continue
-    last_frame = vipc.frame_id
+    if not net.due():
+      if net.paused_for:
+        pm.send("helioraSpeedBumps", make_message(None, f"paused: {net.paused_for}"))
+      continue
     sm.update(0)
     calib = sm["extrinsicsCalibration"]
     if len(calib.rpyCalib) != 3 or not len(calib.height) or not sm.seen["narrowRoadCameraState"]:

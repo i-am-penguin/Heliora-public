@@ -252,6 +252,23 @@ class TestLateralBufferCanVision(unittest.TestCase):
     assert parser.update([(int(1e9), other)]).left_side_collision
     assert not parser.update([(int(3e9), other)]).valid
 
+  def test_a_frozen_message_expires_too(self):
+    packer, parser = CANPacker("tesla_model3_party"), TeslaCanVisionParser()
+    for i in range(6):  # the counter runs, then the same message comes again and again
+      vis = parser.update([(int((1.0 + 0.5 * i) * 1e9), [packer.make_can_msg("DAS_status", 2, {"DAS_statusCounter": i})])])
+    assert vis.valid
+    frozen = [packer.make_can_msg("DAS_status", 2, {"DAS_statusCounter": 5})]
+    assert parser.update([(int(4.0e9), frozen)]).valid
+    assert not parser.update([(int(5.5e9), frozen)]).valid
+    assert parser.update([(int(6.0e9), [packer.make_can_msg("DAS_status", 2, {"DAS_statusCounter": 6})])]).valid
+
+  def test_a_silent_bus_expires(self):
+    packer, parser = CANPacker("tesla_model3_party"), TeslaCanVisionParser()
+    assert parser.update([(1, [packer.make_can_msg("DAS_status", 2, {"DAS_statusCounter": 1})])]).valid
+    assert parser.update_from_capnp_bytes([]).valid
+    parser.last_heard -= 2.0
+    assert not parser.update_from_capnp_bytes([]).valid
+
   def test_default_without_das_matches_binary_bsm(self):
     ctrl = LateralBufferController()
     for _ in range(120):
@@ -295,7 +312,7 @@ class TestDesireHelperAbort(unittest.TestCase):
     cs = SimpleNamespace(
       vEgo=30.0, leftBlinker=False, rightBlinker=False,
       steeringPressed=False, steeringTorque=0.0,
-      leftBlindspot=False, rightBlindspot=False,
+      brakePressed=False, leftBlindspot=False, rightBlindspot=False,
     )
     dh.update(cs, True, 0.0)
     cs.leftBlinker = True

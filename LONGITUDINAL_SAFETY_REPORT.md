@@ -75,7 +75,7 @@ The perfect-perception 83/83 pedestrian result is an upper bound. With occlusion
 
 - Model: Megvii YOLOX-Nano ONNX, **Apache-2.0**, 0.91 M params, 416×416, COCO person/bicycle/car/motorcycle/bus/truck
 - Not used: Ultralytics YOLO (AGPL-3.0)
-- Daemon: `heliora_detectord` on road and wide cameras, 10 Hz alternating
+- Daemon: `heliora_detectord` on road and wide cameras, alternating, up to 5 looks a second
 - Range/bearing: flat-ground pinhole from box footpoint, camera height and pitch
 - Message: `helioraObjectTracks` on `CustomReserved1` / `@108`
 - Side-camera compatibility: `cloud/side-fusion` is not on the remote yet. `feature/multicam` and `cloud/camera-tap` already occupy `CustomReserved0` / `@107` as `HelioraMultiCamState`. Side fusion should publish the same `HelioraObjectTracks` schema and set `sourceCamera` to `leftRepeater` / `rightRepeater` / `leftPillar` / `rightPillar` / `rear`
@@ -83,15 +83,11 @@ The perfect-perception 83/83 pedestrian result is an upper bound. With occlusion
 
 ### comma four compute budget
 
-Measured YOLOX-Nano CPU on this x86 VM: **~76 ms/frame**. comma four (`mici`) should run the same ONNX on the Adreno GPU / HTP faster than that CPU number.
-
-| Item | Budget |
-|---|---|
-| `modeld` supercombo | 20 Hz, already the main vision load |
-| Detector | 10 Hz, one camera per tick (road/wide alternate) |
-| Target | ≤ 35 ms GPU / ≤ 80 ms CPU so detector ≤ ~0.4–0.8 core-equivalent |
-| Memory | 3.5 MB weights (downloaded on first run, SHA-256 pinned) + ~20 MB runtime activations |
-| Fit next to modeld | Yes at 10 Hz; do not run both cameras at 20 Hz on CPU |
+On recorded comma four drives the driving model takes 29 ms and driver monitoring 16 ms of every 50 ms on the GPU, and they wait for each
+other when they overlap. That leaves about 5 ms, too little for a detector that is as large as the driving model (0.99 against 0.96 billion
+multiplications). The detectors therefore run on the processor, one at a time and after the driving software: see
+`openpilot/selfdrive/heliora/vision_runtime.py`. The object detector gets up to 5 looks a second. Its real time per look on a comma is not
+measured yet. The runner measures it and slows down when all detectors together need more than 0.8 of a core.
 
 ## Failure-family before / after
 

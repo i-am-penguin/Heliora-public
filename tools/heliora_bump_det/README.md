@@ -11,9 +11,9 @@ changes on the road until both are true:
 
 YOLOX-Nano, one class, 416x416 BGR 0-255 input. The input is a crop around the horizon at the
 road camera's own resolution, not a shrunken frame, because a bump 40 m away is only a few pixels tall.
-On the comma it is compiled with tinygrad (`modeld/SConscript`) like the driving model, so it does not
-need `onnxruntime`. Rebuild on the comma after adding the ONNX file, together with the prebuilt
-params library, which must learn the new `HelioraSpeedBumps` option.
+It runs on the comma's processor up to 4 times a second, see `openpilot/selfdrive/heliora/vision_runtime.py`, so nothing has to be
+compiled. After adding the ONNX file, the native programs only need a rebuild if they are older than the
+`HelioraSpeedBumps` option.
 
 ## Data
 
@@ -81,6 +81,6 @@ Next, on a GPU: 300 epochs or more, without the watermarked pictures, with real 
    (`tools/heliora_sim/speed_bump_scenarios.py`) assumes 85% per frame by day out to 38 m and 55% at night out to 22 m, so aim for that.
 2. `check_drive.py` runs the whole chain on recorded drives. Use several hours of bump-free city driving, day and night,
    and accept at most one slowdown per hour.
-3. Compile it on the comma and check that `helioraSpeedBumps.inferenceMs` stays under 30 ms (not measured yet) and that `modeld` drops no frames.
+3. On the comma, `/dev/shm/heliora_vision/heliora_speed_bumps.json` must show close to 4 looks a second (`hz`) and no pauses (not measured yet).
 4. Drive over known bumps with a driver ready to brake. Check that the bump stays in view down to about 14 m. If the bonnet hides
    it earlier, raise `BLIND_M` in `speed_bumps.py`.

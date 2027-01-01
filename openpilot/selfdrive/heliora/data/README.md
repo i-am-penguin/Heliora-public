@@ -10,4 +10,5 @@ repository does not apply to these files. If you share them or a database made f
 | `uae_nav_graph.json` | Small fallback of the same | |
 | `al_ain_map.pmtiles` | Roads of Al Ain for the map on the screen, cut from a [Protomaps](https://protomaps.com) basemap | `tools/heliora_nav/build_area_map.py` |
 | `uae_seed_map.json` | Speed corridors, toll gates, tunnels, roundabouts and school zones | `tools/uae_signs/build_osm_uae.py` |
+| `uae_stop_signs.json` | Stop and give way signs, with the heading of the traffic they are for | `tools/heliora_nav/build_stop_signs.py` |
 | `uae_speed_cameras.json` | Speed cameras | `tools/heliora_nav/extract_uae_cameras.py` |

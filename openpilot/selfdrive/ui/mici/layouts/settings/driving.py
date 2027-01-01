@@ -33,9 +33,14 @@ class DrivingLayoutMici(NavScroller):
     detector_toggle = BigParamControl("road object detector", "HelioraObjectDetector",
                                       description="Detect pedestrians, cyclists, vehicles, animals and debris on the road and wide cameras.\n" +
                                                   "Falls back to stock lead vehicles if the detector is unavailable.")
+    stop_signs_toggle = BigParamControl("stop at stop signs", "HelioraStopSigns",
+                                        description="Stop at stop signs the road camera sees, until you tap the accelerator.\n" +
+                                                    "Slows for give way signs, and stops for a school bus with its stop sign out.\n" +
+                                                    "Works only when openpilot controls the speed.")
     fsd_toggle = BigParamControl("FSD parity overlays", "HelioraFSD",
-                                 description="Traffic lights, navigate-on-route, auto lane change, and related FSD-parity behaviors.\n" +
-                                             "Each item also has its own param. Supervision is required.")
+                                 description="The indicator alone starts a lane change, or a turn below 32 km/h.\n" +
+                                             "Stopping for lights, speed limits and other speed changes also need alpha longitudinal, " +
+                                             "in the developer settings. Supervision is required.")
     always_on_dm_toggle = BigParamControl("always-on driver monitor", "AlwaysOnDM", description="Monitor the driver even when openpilot is not engaged.")
     enable_openpilot = BigParamControl("enable openpilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description="Enable to use openpilot driver assistance.\n" +
@@ -49,6 +54,7 @@ class DrivingLayoutMici(NavScroller):
       lateral_buffer_toggle,
       long_safety_toggle,
       detector_toggle,
+      stop_signs_toggle,
       fsd_toggle,
       enable_openpilot,
     ])
@@ -59,6 +65,7 @@ class DrivingLayoutMici(NavScroller):
       ("HelioraLateralBuffer", lateral_buffer_toggle),
       ("HelioraLongitudinalSafety", long_safety_toggle),
       ("HelioraObjectDetector", detector_toggle),
+      ("HelioraStopSigns", stop_signs_toggle),
       ("HelioraFSD", fsd_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),

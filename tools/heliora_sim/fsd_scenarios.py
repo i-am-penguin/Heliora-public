@@ -227,8 +227,8 @@ def build_fsd_scenarios() -> list[FSDScenario]:
   ))
   scenarios.append(FSDScenario(
     "zipper_merge", "merge", 4.0, 70.0,
-    lambda inp, t, s: _set(inp, merge=True, merge_gap_s=0.7),
-    lambda m: ("zipper_wait" in m["reasons"], "wait for zipper gap"),
+    lambda inp, t, s: _set(inp, merge=True, left_blinker=True, left_blindspot=True, lane_to_left=True, front_measured=True),
+    lambda m: ("match_gap" in m["reasons"], "wait for a gap"),
   ))
   scenarios.append(FSDScenario(
     "salik_hold_lane", "toll", 3.0, 90.0,
@@ -236,14 +236,14 @@ def build_fsd_scenarios() -> list[FSDScenario]:
     lambda m: (m["lc"] == "none", "no lane change under Salik gantry"),
   ))
   scenarios.append(FSDScenario(
-    "rain_wipers", "weather", 4.0, 120.0,
+    "rain_wipers", "weather", 12.0, 120.0,
     lambda inp, t, s: _set(inp, wipers_active=True, posted_limit_kph=120.0),
-    lambda m: (m["final_v"] < 90.0 * KPH_TO_MS, "rain cap"),
+    lambda m: (m["final_v"] < 90.0 * KPH_TO_MS and m["max_decel"] > -1.5, "rain cap, reached gently"),
   ))
   scenarios.append(FSDScenario(
-    "fog_sand", "weather", 4.0, 110.0,
+    "fog_sand", "weather", 14.0, 110.0,
     lambda inp, t, s: _set(inp, fog=True, sand=True, posted_limit_kph=120.0),
-    lambda m: (m["final_v"] < 70.0 * KPH_TO_MS, "fog/sand cap"),
+    lambda m: (m["final_v"] < 70.0 * KPH_TO_MS and m["max_decel"] > -1.5, "fog/sand cap, reached gently"),
   ))
   scenarios.append(FSDScenario(
     "mrm_unresponsive", "mrm", 22.0, 80.0,

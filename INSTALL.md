@@ -114,7 +114,7 @@ Do this once before the first drive. Sit in the driver's seat with the car in Pa
 ssh comma@192.168.43.1 "bash /data/heliora_deploy/heliora_healthcheck.sh --parked"
 ```
 
-Then press the brake so that the car is ready to drive, and stay in Park. In about a minute it prints PASS or FAIL for the onroad start, each of the three cameras, both driving models, the panda and the processes. It changes nothing. If a line says FAIL, send `/data/heliora_deploy/parked_check.txt`; it has no device details in it.
+Then press the brake so that the car is ready to drive, and stay in Park. In about a minute it prints PASS or FAIL for the onroad start, each of the three cameras, both driving models, the panda and the processes. It changes nothing. Lines that start with NOT WORKING say which features can't act on your car, and why. If a line says FAIL, send `/data/heliora_deploy/parked_check.txt`; it has no device details in it.
 
 - The car is recognized as a Tesla Model Y, not MOCK
 - Driving settings show the adjacent-vehicle buffer toggle (off by default)
@@ -125,8 +125,14 @@ The first drive should be a quiet road. Keep supervising. The lateral buffer sta
 On that first drive, confirm:
 
 - The car fingerprints as `TESLA_MODEL_Y` with EPS firmware `TeMYG4_Main_0.0.0 (92),Y4OC003.11.2`
-- `DAS_road` is present on the Tesla party bus
-- Wiper polarity matches the stalk: wipers on should set the weather overlay, and wipers off should clear it
+- With HelioraFSD on, the indicator alone starts a lane change after a second, and a turn below 32 km/h. Check your mirrors before you use it
+
+### Speed control
+
+After the install Heliora only steers, and Tesla's cruise control sets the speed. The home screen then says "speed control off: only steers". Stopping for red lights, speed limits and slowing for curves and roundabouts need speed control:
+
+1. Read this first: it may disable automatic emergency braking. The panda passes Tesla's emergency braking through, but nobody has confirmed that Tesla still triggers it while openpilot controls the speed.
+2. On the comma, open Settings, Developer, and turn on alpha longitudinal.
 
 Useful params (optional, after you are happy with the install):
 

@@ -70,6 +70,7 @@ struct HelioraObjectTracks @0xaedffd8f31e7b55d {
   fallbackReason @4 :Text;
   frameAgeMs @5 :Float32;
   tracks @6 :List(Track);
+  stopSigns @7 :List(StopSign);  # seen in this one frame, whether or not they are meant for us
 
   enum Class {
     unknown @0;
@@ -104,6 +105,22 @@ struct HelioraObjectTracks @0xaedffd8f31e7b55d {
     sourceCamera @9 :Camera;
     occluded @10 :Bool;
   }
+
+  struct StopSign {
+    distance @0 :Float32;   # m ahead of the camera, for a sign 0.75 m wide
+    right @1 :Float32;      # m, positive to the right, like modelV2.position.y
+    aspect @2 :Float32;     # width / height, narrow when it faces another road
+    prob @3 :Float32;
+    red @4 :Float32;        # of the sign's face
+    corners @5 :Float32;    # 0 when they are part of the sign, 1 when they are background
+    kind @6 :Kind;
+
+    enum Kind {
+      stop @0;
+      giveWay @1;
+      stopArm @2;  # on the side of a school bus
+    }
+  }
 }
 
 # Speed bumps seen by the road camera in one frame, nearest first. Written by bumpd.
@@ -137,10 +154,27 @@ struct CustomReserved6 @0xf98d843bfd7004a3 {
 struct CustomReserved7 @0xb86e6369214c01c8 {
 }
 
-struct CustomReserved8 @0xf416ec09499d9d19 {
+# Whether the microphone hears an emergency vehicle. Written by sirend. It never holds any sound.
+struct HelioraSiren @0xf416ec09499d9d19 {
+  available @0 :Bool;           # false when no model is loaded, the microphone is silent or the detectors are paused
+  fallbackReason @1 :Text;
+  heard @2 :Bool;
+  score @3 :Float32;            # of the last second, 0 to 1. Not a probability
+  inferenceMs @4 :Float32;
 }
 
-struct CustomReserved9 @0xa1680744031fdb2d {
+# How well the road camera sees. Written by visibilityd.
+struct HelioraVisibility @0xa1680744031fdb2d {
+  available @0 :Bool;
+  fallbackReason @1 :Text;
+  view @2 :View;
+  contrast @3 :Float32;         # around the horizon, in the last frame
+
+  enum View {
+    good @0;
+    poor @1;                    # less than about 300 m in fog
+    veryPoor @2;                # less than about 100 m
+  }
 }
 
 struct CustomReserved10 @0xcb9fd56c7057593a {

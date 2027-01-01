@@ -6,6 +6,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.ldw import LaneDepartureWarning
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.heliora.speed_bump_vision import SeenBump
+from openpilot.selfdrive.heliora.stop_signs import SeenSign
 import openpilot.cereal.messaging as messaging
 
 
@@ -16,6 +17,15 @@ def new_bumps(sm) -> tuple[list[SeenBump] | None, float]:
   msg = sm['helioraSpeedBumps']
   age = max(0.0, (sm.logMonoTime['modelV2'] - msg.timestampSof) * 1e-9)
   return [SeenBump(b.distance, b.yLeft, b.yRight, b.prob) for b in msg.bumps], age
+
+
+def new_signs(sm) -> tuple[list[SeenSign] | None, float]:
+  """The same for stop signs."""
+  if not sm.updated['helioraObjectTracks'] or not sm['helioraObjectTracks'].available:
+    return None, 0.0
+  msg = sm['helioraObjectTracks']
+  age = max(0.0, (sm.logMonoTime['modelV2'] - sm.logMonoTime['helioraObjectTracks']) * 1e-9) + msg.frameAgeMs * 1e-3
+  return [SeenSign(s.distance, s.right, s.aspect, s.prob, s.red, s.corners, str(s.kind)) for s in msg.stopSigns], age
 
 
 def main():
@@ -32,8 +42,9 @@ def main():
   # Detector tracks, multicam, nav, and GPS are optional on stock logs and replay.
   sm_socks = ['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState',
               'vehicleParameters', 'helioraObjectTracks', 'navInstruction', 'gpsLocation',
-              'gpsLocationExternal', 'driverMonitoringState', 'helioraSpeedBumps']
-  ignore_opt = ['helioraObjectTracks', 'navInstruction', 'gpsLocation', 'gpsLocationExternal', 'driverMonitoringState', 'helioraSpeedBumps']
+              'gpsLocationExternal', 'driverMonitoringState', 'helioraSpeedBumps', 'helioraSiren', 'helioraVisibility']
+  ignore_opt = ['helioraObjectTracks', 'navInstruction', 'gpsLocation', 'gpsLocationExternal', 'driverMonitoringState',
+                'helioraSpeedBumps', 'helioraSiren', 'helioraVisibility']
   try:
     from openpilot.cereal.services import SERVICE_LIST
     if 'helioraMultiCamState' in SERVICE_LIST:
@@ -93,6 +104,7 @@ def main():
       longitudinal_planner.rear_cross_decel = rear_cross_decel
       longitudinal_planner.speed_limit_mps = speed_limit_mps
       longitudinal_planner.seen_bumps, longitudinal_planner.seen_bumps_age = new_bumps(sm)
+      longitudinal_planner.seen_signs, longitudinal_planner.seen_signs_age = new_signs(sm)
       longitudinal_planner.update(sm)
       longitudinal_planner.publish(sm, pm)
 

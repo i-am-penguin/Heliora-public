@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 
+from openpilot.selfdrive.heliora import vision_runtime
+
 INPUT_SIZE = 416
 VIEW_W, VIEW_H = 640, 256
 COCO_PERSON = 0
@@ -18,6 +20,7 @@ COCO_CAR = 2
 COCO_MOTORCYCLE = 3
 COCO_BUS = 5
 COCO_TRUCK = 7
+COCO_STOP_SIGN = 11
 COCO_ANIMALS = range(16, 24)  # dog to giraffe
 KEEP_CLASSES = {
   COCO_PERSON: "pedestrian",
@@ -79,6 +82,7 @@ def _nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float = 0.45) -> list[i
 
 class YoloxNano:
   input_h = input_w = INPUT_SIZE
+  hz = 5.0  # looks a second, see vision_runtime.py
 
   def __init__(self, model_path: str | Path | None = None, score_thr: float = 0.35):
     self.model_path = Path(model_path) if model_path else DEFAULT_MODEL
@@ -92,17 +96,19 @@ class YoloxNano:
   def _load(self) -> None:
     # Only ever on the CPU: the driving models leave about 5 ms of each 50 ms frame on the comma's GPU, and this needs more
     try:
-      if self.model_path.exists():
-        import importlib
-        ort = importlib.import_module("onnxruntime")
-        self.session = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
-        self.input_name = self.session.get_inputs()[0].name
-      else:
-        self.fallback_reason = f"missing model {self.model_path.name}"
-        return
+      self.session = vision_runtime.load(self.model_path, self.hz)
+      self.input_name = self.session.input_name
       self.available = True
     except Exception as exc:
       self.fallback_reason = f"object detector failed to load: {exc}"
+
+  def due(self) -> bool:
+    """Whether to take a look now. False while there is no time for it next to the driving software."""
+    return self.available and self.session.due()
+
+  @property
+  def paused_for(self) -> str:
+    return self.session.paused_for if self.available else ""
 
   def infer(self, image_bgr: np.ndarray) -> list[Detection]:
     if not self.available or self.session is None:
@@ -119,7 +125,9 @@ class YoloxNano:
     return self.decode_classes(raw, scale, pad_x, pad_y, image_w, image_h, KEEP_CLASSES)
 
   def decode_classes(self, raw: np.ndarray, scale: float, pad_x: int, pad_y: int,
-                     image_w: int, image_h: int, keep: dict[int, str]) -> list[Detection]:
+                     image_w: int, image_h: int, keep: dict[int, str], least: float | None = None) -> list[Detection]:
+    """``least`` asks for everything with at least that score, even where another class is more likely."""
+    score_thr = self.score_thr if least is None else least
     pred = np.asarray(raw)
     if pred.ndim == 3:
       pred = pred[0]
@@ -142,7 +150,7 @@ class YoloxNano:
         pred[:, :2] = (pred[:, :2] + grid) * stride
         pred[:, 2:4] = np.exp(np.clip(pred[:, 2:4], -8.0, 8.0)) * stride
     # YOLOX ONNX export: [cx, cy, w, h, obj, cls...]
-    pred = pred[pred[:, 4] >= self.score_thr]
+    pred = pred[pred[:, 4] >= score_thr]
     boxes_cxcywh, cls_scores = pred[:, :4], pred[:, 5:]
     groups = {n: [c for c, m in keep.items() if m == n and c < cls_scores.shape[1]] for n in dict.fromkeys(keep.values())}
     groups = {n: ids for n, ids in groups.items() if ids}
@@ -154,8 +162,8 @@ class YoloxNano:
     names = np.array(list(groups))[best]
     cls_ids = np.array([ids[int(np.argmax(c[ids]))] for c, ids in zip(cls_scores, (groups[n] for n in names), strict=True)], dtype=int)
     others = [c for c in range(cls_scores.shape[1]) if c not in keep]
-    keep_mask = scores >= self.score_thr
-    if others:
+    keep_mask = scores >= score_thr
+    if others and least is None:
       keep_mask &= sure >= cls_scores[:, others].max(axis=1)
     boxes_cxcywh, scores, cls_ids, names = (v[keep_mask] for v in (boxes_cxcywh, scores, cls_ids, names))
     if len(scores) == 0:
@@ -189,6 +197,8 @@ class YoloxNano:
 # The planner acts on tracks from PLANNER_PROB on. The scores of the model are not equally honest for every class: at these ones it was
 # about as rarely wrong in recorded drives, so they are published as PLANNER_PROB. See tools/heliora_object_det/README.md.
 PLANNER_PROB = 0.55
+MAYBE_SCORE = 0.02
+BUS_SCORE = 0.3
 SURE_SCORE = {"pedestrian": 0.40, "cyclist": 0.30, "vehicle": 0.55, "animal": 0.25, "debris": 0.15}
 
 
@@ -206,8 +216,16 @@ class ObjectNet(YoloxNano):
     super().__init__(model_path, score_thr)
 
   def infer(self, image_bgr: np.ndarray) -> list[Detection]:
+    return self.look(image_bgr)[0]
+
+  def look(self, image_bgr: np.ndarray) -> tuple[list[Detection], list[Detection]]:
+    """Road users, animals and debris, and apart from them the signs: "stop_sign", or "maybe_sign" with a very low score,
+    and every "bus", because a school bus carries a stop sign.
+
+    COCO has no give way sign, but the model takes one for a bad stop sign. The shape of a "maybe_sign" tells, see stop_signs.py.
+    """
     if not self.available:
-      return []
+      return [], []
     blob = image_bgr.astype(np.float32).transpose(2, 0, 1)[None]
     # Two models in one file, each 1 x channels x boxes: see export() in tools/heliora_object_det/train_objects.py
     road, debris = (out.transpose(0, 2, 1) for out in self.session.run(None, {self.input_name: blob}))
@@ -217,7 +235,11 @@ class ObjectNet(YoloxNano):
     found += [d for d in seen if not any(_inside(d.box, f.box) > 0.5 for f in found)]
     for det in found:
       det.prob = float(np.interp(det.prob, (0.0, SURE_SCORE[det.cls], 1.0), (0.0, PLANNER_PROB, 1.0)))
-    return found
+    size = self.input_w, self.input_h
+    signs = self.decode_classes(debris, 1.0, 0, 0, *size, {COCO_STOP_SIGN: "stop_sign"})
+    signs += self.decode_classes(debris, 1.0, 0, 0, *size, {COCO_STOP_SIGN: "maybe_sign"}, MAYBE_SCORE)
+    signs += self.decode_classes(debris, 1.0, 0, 0, *size, {COCO_BUS: "bus"}, BUS_SCORE)
+    return found, signs
 
 
 def detector_status(model: YoloxNano | None = None) -> dict[str, Any]:

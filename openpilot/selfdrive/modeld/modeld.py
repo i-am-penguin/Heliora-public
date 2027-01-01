@@ -39,6 +39,7 @@ from openpilot.selfdrive.locationd.mount_envelope import select_main_camera
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+from openpilot.selfdrive.heliora.sunnypilot.relc import RoadEdgeLaneChangeController
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
@@ -414,6 +415,7 @@ def main(demo=False):
   prev_action = log.ModelDataV2.Action()
 
   DH = DesireHelper()
+  road_edges = RoadEdgeLaneChangeController()
 
   while True:
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
@@ -617,25 +619,32 @@ def main(demo=False):
       right_mc_blocked = bool(last_fused_mc.right_lane_change_blocked) if vision_active else False
       auto_dir = "none"
       nav_desire = "none"
+      follow_indicator = False
       try:
+        follow_indicator = params.get_bool("HelioraFSD") and params.get_bool("HelioraFSDAutoLaneChange")
         raw_dir = params.get("HelioraFSDAutoLaneChangeDir", return_default=True)
         auto_dir = raw_dir.decode() if isinstance(raw_dir, (bytes, bytearray)) else str(raw_dir or "none")
         raw_nav = params.get("HelioraFSDDesire", return_default=True)
         nav_desire = raw_nav.decode() if isinstance(raw_nav, (bytes, bytearray)) else str(raw_nav or "none")
         if not params.get_bool("HelioraFSD") or not params.get_bool("HelioraFSDNav"):
           nav_desire = "none"
-        if not params.get_bool("HelioraFSD") or not params.get_bool("HelioraFSDAutoLaneChange"):
+        if not follow_indicator:
           auto_dir = "none"
       except Exception:
-        auto_dir, nav_desire = "none", "none"
+        auto_dir, nav_desire, follow_indicator = "none", "none", False
+      mv2 = modelv2_send.modelV2
+      road_edges.update(mv2.roadEdgeStds, mv2.laneLineProbs, v_ego, mv2.roadEdges)
+      sides_known = CP.brand != "tesla" or last_das_vision.valid  # CarState keeps Tesla's last blind spot warning for seconds after it stops
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob,
                 left_multicam_blocked=left_mc_blocked, right_multicam_blocked=right_mc_blocked,
-                auto_lane_change_dir=auto_dir, nav_desire=nav_desire)
+                auto_lane_change_dir=auto_dir, nav_desire=nav_desire, follow_indicator=follow_indicator,
+                left_edge=road_edges.left_edge_detected, right_edge=road_edges.right_edge_detected,
+                left_lane=mv2.laneLineProbs[0] > 0.5, right_lane=mv2.laneLineProbs[3] > 0.5,
+                left_known=sides_known, right_known=sides_known)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 
       last_lane_change_prob = float(lane_change_prob)
-      mv2 = modelv2_send.modelV2
       pass_offset = in_lane_pass.update(mv2.leadsV3, mv2.laneLines[1], mv2.laneLines[2], v_ego, DT_MDL)
       adj_left = None
       adj_right = None

@@ -471,10 +471,13 @@ class TestConventions(unittest.TestCase):
 
 class FakeSM(dict):
   def __init__(self, lat, lon, v, lead_m=None):
-    msgs = {s: messaging.new_message(s) for s in ("carState", "modelV2", "radarState", "driverMonitoringState", "gpsLocation", "helioraObjectTracks")}
+    services = ("carState", "modelV2", "radarState", "driverMonitoringState", "gpsLocation", "helioraObjectTracks", "helioraMultiCamState")
+    msgs = {s: messaging.new_message(s) for s in services}
     super().__init__({k: getattr(m, k) for k, m in msgs.items()})
     self.alive = dict.fromkeys(msgs, True) | {"navInstruction": False}
+    self.logMonoTime = dict.fromkeys(msgs, 0)
     self["carState"].vEgo, self["carState"].gearShifter = v, "drive"
+    self["helioraMultiCamState"].canVisionActive, self["helioraMultiCamState"].autoLaneChangeState = True, 6
     self["gpsLocation"].latitude, self["gpsLocation"].longitude = lat, lon
     if lead_m is not None:
       lead = self["radarState"].leadOne
