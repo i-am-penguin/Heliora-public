@@ -15,11 +15,11 @@ from types import SimpleNamespace
 import numpy as np
 
 from openpilot.selfdrive.controls.lib.keep_right import KeepRight
-from openpilot.selfdrive.heliora.road_vision import DISTANCES
+from openpilot.selfdrive.heliora.road_vision import DISTANCES, FOCAL, WIDTH
 
 DT = 0.01
 HALF_CAR = 0.99
-VIEW = 640 / 2 / 600.0   # m to the side per m ahead
+VIEW = WIDTH / 2 / FOCAL   # m to the side per m ahead
 
 
 @dataclass
@@ -62,7 +62,7 @@ def drive(road: Road, enabled: bool = True, duration: float = 25.0, seed: int = 
     x = np.linspace(0.0, 60.0, 31)
     straighten = 1.5 * road.speed  # m, the model's path runs along the road again after this
     path = 0.5 * road.curvature * x ** 2 + heading * straighten * (1.0 - np.exp(-x / straighten))
-    if i % 25 == 0:
+    if i % 50 == 0:
       at = s + DISTANCES
       center = 0.5 * road.curvature * DISTANCES ** 2 - heading * DISTANCES - d
       sides = []
@@ -71,10 +71,11 @@ def drive(road: Road, enabled: bool = True, duration: float = 25.0, seed: int = 
         y[(np.abs(y) > VIEW * DISTANCES) | (rng.random(len(at)) < 0.15)] = np.nan
         sides.append(y)
       scans.append((t, *sides))
-    while scans and t - scans[0][0] >= 0.2:
+    while scans and t - scans[0][0] >= 0.5:
       taken, left, right = scans.pop(0)
       keep.add_scan(DISTANCES, left, right, t - taken, road.speed, curvature)
-    model = SimpleNamespace(position=SimpleNamespace(x=x, y=path), laneLineProbs=[0.0, road.line_prob, road.line_prob, 0.0])
+    model = SimpleNamespace(position=SimpleNamespace(x=x, y=path), leadsV3=[], laneLineProbs=[0.0, road.line_prob, road.line_prob, 0.0],
+                            roadEdges=[SimpleNamespace(x=x, y=path)] * 2, roadEdgeStds=[1.0, 1.0])  # the driving model is unsure
     model_curvature = road.curvature - 1.2 * heading / road.speed - road.model_pull * (d - road.start) / road.speed ** 2
     wanted = keep.update(model, i % 5 == 0, model_curvature, curvature, road.speed, True) if enabled else model_curvature
     desired.append(wanted)

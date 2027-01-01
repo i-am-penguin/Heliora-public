@@ -10,18 +10,19 @@ DT = 0.01
 SPEED = 10.0
 
 
-def model(line_prob=0.1):
+def model(line_prob=0.1, edge=10.0, edge_std=0.5):
   x = np.linspace(0.0, 100.0, 33)
-  return SimpleNamespace(position=SimpleNamespace(x=x, y=np.zeros(33)), laneLineProbs=[0.0, line_prob, 0.0, 0.0])
+  return SimpleNamespace(position=SimpleNamespace(x=x, y=np.zeros(33)), leadsV3=[], laneLineProbs=[0.0, line_prob, 0.0, 0.0],
+                         roadEdges=[SimpleNamespace(x=x, y=np.full(33, side)) for side in (-edge, edge)], roadEdgeStds=[edge_std, edge_std])
 
 
-def steer(keep, left, right, seconds=4.0, scans=True, speed=SPEED, allowed=True, line_prob=0.1, model_curvature=0.0):
+def steer(keep, left, right, seconds=4.0, scans=True, speed=SPEED, allowed=True, line_prob=0.1, model_curvature=0.0, **edge):
   """Drives straight past steady edges and returns the sideways acceleration that KeepRight asks for."""
   curvature = model_curvature
   for i in range(int(seconds / DT)):
-    if scans and i % 25 == 0:
+    if scans and i % 50 == 0:
       keep.add_scan(DISTANCES, np.full(len(DISTANCES), -left), np.full(len(DISTANCES), right), 0.0, speed, 0.0)
-    curvature = keep.update(model(line_prob), i % 5 == 0, model_curvature, 0.0, speed, allowed)
+    curvature = keep.update(model(line_prob, **edge), i % 5 == 0, model_curvature, 0.0, speed, allowed)
   return (curvature - model_curvature) * speed ** 2
 
 
@@ -69,11 +70,45 @@ class TestKeepRight(unittest.TestCase):
   def test_leaves_parked_cars_to_the_model_otherwise(self):
     self.assertEqual(steer(KeepRight(DT), 6.0, 1.2), 0.0)
 
+  def test_takes_the_nearer_edge(self):
+    """A pavement level with the road looks like road to the road model."""
+    self.assertEqual(steer(KeepRight(DT), 4.0, 4.0, edge=2.2), 0.0)
+    self.assertGreater(steer(KeepRight(DT), 4.0, 4.0, edge=2.2, edge_std=1.5), 0.2)
+
   def test_never_undoes_into_oncoming_traffic(self):
     keep = KeepRight(DT)
     steer(keep, 4.0, 4.0)
-    self.assertGreaterEqual(steer(keep, 1.5, 1.2, seconds=4.0), -0.01)
+    self.assertGreaterEqual(steer(keep, 1.4, 1.2, seconds=4.0), -0.01)
 
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class FakeSubMaster(dict):
+  def __init__(self, edges, path):
+    super().__init__(helioraRoadEdges=edges)
+    self.updated = {'helioraRoadEdges': True, 'modelV2': True}
+    self.logMonoTime = {'helioraRoadEdges': int(100.2e9)}
+
+
+def test_controlsd_uses_the_road_edges():
+  from openpilot.selfdrive.controls.controlsd import Controls
+  from openpilot.selfdrive.heliora.road_vision import RoadEdges
+  from openpilot.selfdrive.heliora.roadd import make_message
+
+  def curvature_after(right: float, blind_spot: bool = False, age: float = 0.2) -> float:
+    controls = Controls.__new__(Controls)
+    controls.keep_right, controls.curvature = KeepRight(DT), 0.0
+    edges = RoadEdges(np.full(len(DISTANCES), right - 8.0), np.full(len(DISTANCES), right))
+    message = make_message(edges, sof=int((100.2 - age) * 1e9)).helioraRoadEdges
+    controls.sm = FakeSubMaster(message, None)
+    car = SimpleNamespace(vEgo=8.0, rightBlindspot=blind_spot)
+    for _ in range(300):
+      curvature = controls.update_keep_right(car, model(), 0.0, True)
+    return curvature
+
+  assert curvature_after(right=4.0) > 0.001
+  assert curvature_after(right=2.6) == 0.0
+  assert curvature_after(right=4.0, blind_spot=True) == 0.0
+  assert curvature_after(right=4.0, age=3.0) == 0.0

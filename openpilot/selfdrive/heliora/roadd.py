@@ -18,7 +18,7 @@ from openpilot.common.transformations.camera import DEVICE_CAMERAS, get_view_fra
 from openpilot.selfdrive.heliora.road_vision import DISTANCES, FOCAL, HEIGHT, HORIZON_ROW, WIDTH, RoadEdges, RoadNet, find_edges
 from openpilot.selfdrive.heliora.speed_bump_vision import crop_road
 
-FRAMES_PER_RUN = 5  # the camera runs at 20 Hz
+FRAMES_PER_RUN = 10  # the camera runs at 20 Hz
 MAX_FRAME_DROP = 5.0  # percent
 BACKOFF_TIME = 30.0   # s, the driving model shares the GPU and always comes first
 

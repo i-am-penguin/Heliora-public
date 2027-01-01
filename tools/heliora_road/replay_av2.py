@@ -28,6 +28,7 @@ from scipy.spatial.transform import Rotation
 from openpilot.common.transformations.model import calib_from_medmodel, calib_from_sbigmodel
 from openpilot.selfdrive.controls.lib.keep_right import KeepRight
 from openpilot.selfdrive.heliora.road_vision import DISTANCES, FOCAL, HEIGHT, HORIZON_ROW, WIDTH, RoadNet, find_edges
+from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 
 BUCKET = "https://argoverse.s3.amazonaws.com/"
@@ -37,7 +38,7 @@ CAMERA_FORWARD = 1.64  # m ahead of the rear axle
 HALF_CAR = 0.99
 DT = 0.05
 WARM_UP = 40           # frames on the recorded line, so that the model knows the road
-SCAN_EVERY, SCAN_DELAY = 5, 4  # frames
+SCAN_EVERY, SCAN_DELAY = 10, 10  # frames
 LOST = 3.5             # m from the human's line, the model took another way
 
 
@@ -173,7 +174,11 @@ def drive(log: Log, model: DrivingModel, net: RoadNet, start: float, enabled: bo
         if i % SCAN_EVERY == 0:
           scores = net.infer(log.view(images, ROAD_RAYS, offset, heading))
           scans.append((i + SCAN_DELAY, find_edges(scores, np.interp(DISTANCES, plan[:, 0], plan[:, 1]), CAMERA_HEIGHT)))
-        seen = SimpleNamespace(position=SimpleNamespace(x=plan[:, 0], y=plan[:, 1]), laneLineProbs=out["lane_lines_prob"][0, 1::2])
+        lead = SimpleNamespace(prob=out["lead_prob"][0][0], x=out["lead"][0, 0, :, 0], y=out["lead"][0, 0, :, 1])
+        seen = SimpleNamespace(position=SimpleNamespace(x=plan[:, 0], y=plan[:, 1]), laneLineProbs=out["lane_lines_prob"][0, 1::2],
+                               leadsV3=[lead],
+                               roadEdges=[SimpleNamespace(x=ModelConstants.X_IDXS, y=edge[:, 0]) for edge in out["road_edges"][0]],
+                               roadEdgeStds=out["road_edges_stds"][0, :, 0, 0])
         wanted = keep.update(seen, True, wanted, curvature, v, i >= WARM_UP)
       if i < WARM_UP:
         curvature = float(log.curvature[i])

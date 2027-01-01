@@ -12,9 +12,9 @@ MODEL_PATH = Path(__file__).resolve().parent / "models" / "heliora_road.onnx"
 COMPILED_PATH = Path(__file__).resolve().parents[1] / "modeld" / "models" / "heliora_road_tinygrad.safetensors"
 
 # The model sees the road like a camera with this focal length, with the horizon on this row
-WIDTH, HEIGHT = 640, 256
-FOCAL = 600.0
-HORIZON_ROW = 64.0
+WIDTH, HEIGHT = 384, 128  # 1.15 billion multiplications
+FOCAL = 360.0
+HORIZON_ROW = 16.0
 STRIDE = 8  # pixels per output cell
 
 ROAD = 0
@@ -30,6 +30,8 @@ class RoadEdges:
   """Free road in the car's frame at DISTANCES. Right is positive. NaN where no edge is in view."""
   left: np.ndarray
   right: np.ndarray
+  clear_to: float = 0.0  # m, the driven path is free road up to here, seen up to DISTANCES[-1]
+  blocked_by_object: bool = False  # a car, bike or person stands there, rather than a kerb, sand or a shadow
 
 
 class RoadNet:
@@ -39,8 +41,8 @@ class RoadNet:
     self.fallback_reason = "no road model"
     try:
       if compiled_path.exists():
-        from openpilot.selfdrive.heliora.speed_bump_vision import _TinygradSession
-        self.session = _TinygradSession(model_path.stem)
+        from openpilot.selfdrive.controls.lib.heliora_detector.yolox import TinygradSession
+        self.session = TinygradSession(model_path.stem)
       elif Path("/AGNOS").exists():
         self.fallback_reason = "the road model is not compiled"  # too slow on the comma's CPU
       elif model_path.exists():
@@ -79,6 +81,7 @@ def find_edges(scores: np.ndarray, path_y: np.ndarray, camera_height: float) -> 
   is_object = np.isin(np.argmax(scores, axis=0), OBJECTS)
   columns = (np.arange(WIDTH) + 0.5) / STRIDE - 0.5
   left, right = np.full(len(DISTANCES), np.nan), np.full(len(DISTANCES), np.nan)
+  clear_to, blocked, blocked_by_object = 0.0, False, False
   for i, distance in enumerate(DISTANCES):
     scale = FOCAL / distance
     row = (HORIZON_ROW + scale * camera_height + 0.5) / STRIDE - 0.5
@@ -89,6 +92,10 @@ def find_edges(scores: np.ndarray, path_y: np.ndarray, camera_height: float) -> 
     line = margin[above] + (row - above) * (margin[above + 1] - margin[above])
     road = np.interp(columns, np.arange(len(line)), line) > 0.0
     gap = int(MIN_GAP * scale) + 1
+    if not blocked and not road[start]:
+      cell = int(np.clip(start / STRIDE, 0, is_object.shape[1] - 1))
+      blocked, blocked_by_object = True, bool(is_object[max(0, above - 1):above + 2, max(0, cell - 1):cell + 2].any())
+    clear_to = clear_to if blocked else float(distance)
     for side, edges in ((-1, left), (1, right)):
       column = _edge(road, start, side, gap)
       if column is None:
@@ -96,4 +103,4 @@ def find_edges(scores: np.ndarray, path_y: np.ndarray, camera_height: float) -> 
       cell = int(np.clip((column + side * 0.5 * gap) / STRIDE, 0, is_object.shape[1] - 1))
       near_object = is_object[max(0, above - 1):above + 2, max(0, cell - 1):cell + 2].any()
       edges[i] = (column - WIDTH / 2) / scale - side * (OBJECT_INSET if near_object else 0.0)
-  return RoadEdges(left, right)
+  return RoadEdges(left, right, clear_to, blocked_by_object)
