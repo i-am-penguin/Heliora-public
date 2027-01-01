@@ -14,6 +14,7 @@ from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import HelioraLongitudinalSafety, TESLA_ACCEL_MIN, TESLA_ACCEL_MAX
 from openpilot.selfdrive.controls.lib.lead_check import Lead, LeadAccelCheck
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
+from openpilot.selfdrive.controls.lib.road_obstacles import CAP_DECEL, RoadObstacles
 from openpilot.selfdrive.controls.lib.smooth_braking import BrakeJerkLimiter, EarlyBrake, StandstillHold, lead_urgency, present_leads, required_decel
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
@@ -57,6 +58,7 @@ class LongitudinalPlanner:
     self.curve_speed = CurveSpeed(dt)
     self.early_brake = EarlyBrake(dt)
     self.crossing_users = CrossingUsers(dt)
+    self.road_obstacles = RoadObstacles(dt)
     self.crossing_traffic = CrossingTraffic(dt)
     self.lead_checks = [LeadAccelCheck(dt), LeadAccelCheck(dt)]
     self.brake_jerk_limiter = BrakeJerkLimiter(dt)
@@ -74,6 +76,7 @@ class LongitudinalPlanner:
     self.uae_params_frame = 0
     self.update_uae_params()
     self.fsd = FSDRuntime(self.params)
+    self.fsd.road_obstacles = self.road_obstacles
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -187,6 +190,9 @@ class LongitudinalPlanner:
     if fsd_out is not None and self.fsd.enabled and fsd_out.v_cap_ms < v_cruise:
       v_cruise = fsd_out.v_cap_ms
     a_cruise_min = A_CRUISE_MIN
+    roadworks_cap = self.road_obstacles.speed_cap(v_cruise)
+    if roadworks_cap < v_cruise:
+      v_cruise, a_cruise_min = roadworks_cap, CAP_DECEL
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0
       a_cruise_min = A_FORCE_DECEL_MIN
@@ -207,6 +213,7 @@ class LongitudinalPlanner:
       self.curve_speed.reset()
       self.early_brake.reset()
       self.crossing_users.reset()
+      self.road_obstacles.reset()
       for check in self.lead_checks:
         check.reset()
       self.standstill_hold.reset()
@@ -269,6 +276,8 @@ class LongitudinalPlanner:
         output_a_target_mpc = min(output_a_target_mpc, -need)
       elif v_ego < 1.0 and min(lead.dRel for lead in crossing) < CROSSING_WAIT_DIST:
         output_a_target_mpc = min(output_a_target_mpc, -CROSSING_MIN_DECEL)  # let them pass before driving off
+    self.road_obstacles.update(object_tracks, v_ego, path.x, path.y)
+    output_a_target_mpc = min(output_a_target_mpc, self.road_obstacles.accel(v_ego))
     for lead, hardest in self.crossing_users.maybe:
       need = required_decel(v_ego, lead.dRel, lead.vLead, 0.0, CROSSING_MARGIN)
       if need > CROSSING_MIN_DECEL:

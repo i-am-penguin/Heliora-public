@@ -67,12 +67,13 @@ class Scene:
   def image(self, i: int) -> np.ndarray:
     return cv2.imread(str(self.image_path(i)))
 
-  def objects(self, i: int) -> list[dict]:
-    """Road users in the picture, nearest first: class, box, meters ahead and to the right, share hidden by nearer ones."""
+  def objects(self, i: int, labels: tuple[str, ...] = ()) -> list[dict]:
+    """Road users in the picture, and what has one of the other ``labels``, nearest first: class,
+    box, meters ahead and to the right, share hidden by nearer ones."""
     with gzip.open(self.folder / "annotations" / "cuboids" / f"{i:02d}.pkl.gz") as f:
       table = _TablesOnly(f).load()
     # Where the two lidars overlap, each road user is in the table twice.
-    table = table[table["label"].isin(CLASSES) & (table["cuboids.sensor_id"] != 1)]
+    table = table[table["label"].isin([*CLASSES, *labels]) & (table["cuboids.sensor_id"] != 1)]
     out = []
     size = table[["dimensions.x", "dimensions.y", "dimensions.z"]].to_numpy(float)
     center = table[["position.x", "position.y", "position.z"]].to_numpy(float)
@@ -87,7 +88,7 @@ class Scene:
       box = (float(u.min()), float(v.min()), float(u.max()), float(v.max()))
       if box[2] < 0 or box[0] > WIDTH or box[3] < 0 or box[1] > HEIGHT:
         continue
-      out.append({"cls": CLASSES[label], "label": label, "id": uuid, "box": box, "ahead": float(p[:, 2].mean()), "near": float(p[:, 2].min()),
+      out.append({"cls": CLASSES.get(label, ""), "label": label, "id": uuid, "box": box, "ahead": float(p[:, 2].mean()), "near": float(p[:, 2].min()),
                   "right": float(p[:, 0].mean()), "height": float(s[2]), "cut": box[0] < 0 or box[2] > WIDTH or box[3] > HEIGHT})
     out.sort(key=lambda o: o["ahead"])
     for k, o in enumerate(out):

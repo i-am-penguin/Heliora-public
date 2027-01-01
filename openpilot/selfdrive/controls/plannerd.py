@@ -5,6 +5,7 @@ from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.ldw import LaneDepartureWarning
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+from openpilot.selfdrive.controls.lib.heliora_detector.cones import CONE_MODEL_NAME
 from openpilot.selfdrive.heliora.speed_bump_vision import SeenBump
 from openpilot.selfdrive.heliora.stop_signs import SeenSign
 import openpilot.cereal.messaging as messaging
@@ -24,6 +25,8 @@ def new_signs(sm) -> tuple[list[SeenSign] | None, float]:
   if not sm.updated['helioraObjectTracks'] or not sm['helioraObjectTracks'].available:
     return None, 0.0
   msg = sm['helioraObjectTracks']
+  if msg.modelName == CONE_MODEL_NAME:
+    return None, 0.0  # it looked only for cones, so a sign that is missing was not missed
   age = max(0.0, (sm.logMonoTime['modelV2'] - sm.logMonoTime['helioraObjectTracks']) * 1e-9) + msg.frameAgeMs * 1e-3
   return [SeenSign(s.distance, s.right, s.aspect, s.prob, s.red, s.corners, str(s.kind)) for s in msg.stopSigns], age
 
