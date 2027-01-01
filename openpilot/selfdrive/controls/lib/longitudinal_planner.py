@@ -11,6 +11,7 @@ from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.crossing_traffic import CrossingTraffic
 from openpilot.selfdrive.controls.lib.crossing_users import CrossingUsers
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.selfdrive.controls.lib.free_road_speed import FreeRoadSpeed
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import HelioraLongitudinalSafety, TESLA_ACCEL_MIN, TESLA_ACCEL_MAX
 from openpilot.selfdrive.controls.lib.lead_check import Lead, LeadAccelCheck
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -107,6 +108,7 @@ class LongitudinalPlanner:
     self.sign_maps = {"stop": StopSignMap(), "giveWay": StopSignMap(kind="give_way_signs")}
     self.seen_signs: list[SeenSign] | None = None  # set by plannerd when a new camera result arrives
     self.seen_signs_age = 0.0
+    self.free_road = FreeRoadSpeed(dt)  # plannerd gives it the road edges
 
   def update_uae_params(self):
     try:
@@ -219,6 +221,7 @@ class LongitudinalPlanner:
       self.standstill_hold.reset()
       self.heliora_long_safety.reset()
       self.speed_bumps.reset()
+      self.free_road.reset()
 
     self.heliora_long_safety.refresh_param(self._heliora_params)
     self.mpc.heliora_long_safety_enabled = self.heliora_long_safety.enabled
@@ -304,6 +307,8 @@ class LongitudinalPlanner:
     candidates.append((a_bump, LongitudinalPlanSource.cruise, False))
     a_stop_sign, hold_at_sign = self.update_stop_signs(sm, v_ego, a_prev, path_xy, not reset_state, fsd_out)
     candidates.append((a_stop_sign, LongitudinalPlanSource.cruise, hold_at_sign))
+    a_free_road = self.free_road.update(sm['modelV2'], v_ego, sm['carState'].gasPressed)
+    candidates.append((a_free_road, LongitudinalPlanSource.cruise, self.free_road.should_stop))
 
     a_crossing, wait = self.update_crossing_traffic(sm, object_tracks, v_ego, min(a for a, _, _ in candidates), not reset_state)
     candidates.append((a_crossing, LongitudinalPlanSource.cruise, wait))

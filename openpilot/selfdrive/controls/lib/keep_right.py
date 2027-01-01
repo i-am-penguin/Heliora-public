@@ -73,9 +73,12 @@ class NearestLead:
     self.age += dt
     if self.age > LEAD_MEMORY:
       self.distance = np.inf
+    path = model.position
+    if not len(path.x) or len(path.x) != len(path.y):
+      return
     for lead in model.leadsV3:
-      if lead.prob > 0.5 and len(lead.x) and len(model.position.x):
-        side = abs(lead.y[0] - np.interp(lead.x[0], model.position.x, model.position.y))
+      if lead.prob > 0.5 and len(lead.x):
+        side = abs(lead.y[0] - np.interp(lead.x[0], path.x, path.y))
         if side < LEAD_SIDE and lead.x[0] <= self.distance:
           self.distance, self.age = float(lead.x[0]), 0.0
 
