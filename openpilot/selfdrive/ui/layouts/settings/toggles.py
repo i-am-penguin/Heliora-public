@@ -31,7 +31,8 @@ DESCRIPTIONS = {
   ),
   "HelioraKeepRight": tr_noop(
     "On roads without lane markings, move over to the right-hand side at up to 60 km/h, with room for the road edge " +
-    "and parked cars. Does nothing at junctions and in open areas, and keeps to the middle of roads too narrow for two cars."
+    "and parked cars. Does nothing at junctions and in open areas, and keeps to the middle of roads too narrow for two cars. " +
+    "With alpha longitudinal it also slows for tight gaps and gives way where there is no room for two."
   ),
   "HelioraLongitudinalSafety": tr_noop(
     "Brake earlier for cutting-in vehicles, crossing pedestrians, and stationary leads, " +

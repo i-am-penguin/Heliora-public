@@ -28,6 +28,13 @@ def new_signs(sm) -> tuple[list[SeenSign] | None, float]:
   return [SeenSign(s.distance, s.right, s.aspect, s.prob, s.red, s.corners) for s in msg.stopSigns], age
 
 
+def add_road_scan(sm, planner: LongitudinalPlanner) -> None:
+  edges = sm['helioraRoadEdges']
+  if sm.updated['helioraRoadEdges'] and edges.available:
+    age = max(0.0, (sm.logMonoTime['modelV2'] - edges.timestampSof) * 1e-9)
+    planner.free_road.add_scan(edges.distances, edges.left, edges.right, edges.clearTo, edges.blockedByObject, age, sm['carState'].vEgo)
+
+
 def main():
   config_realtime_process(6, Priority.CTRL_LOW)
 
@@ -42,8 +49,9 @@ def main():
   # Detector tracks, multicam, nav, and GPS are optional on stock logs and replay.
   sm_socks = ['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState',
               'vehicleParameters', 'helioraObjectTracks', 'navInstruction', 'gpsLocation',
-              'gpsLocationExternal', 'driverMonitoringState', 'helioraSpeedBumps']
-  ignore_opt = ['helioraObjectTracks', 'navInstruction', 'gpsLocation', 'gpsLocationExternal', 'driverMonitoringState', 'helioraSpeedBumps']
+              'gpsLocationExternal', 'driverMonitoringState', 'helioraSpeedBumps', 'helioraRoadEdges']
+  ignore_opt = ['helioraObjectTracks', 'navInstruction', 'gpsLocation', 'gpsLocationExternal', 'driverMonitoringState',
+                'helioraSpeedBumps', 'helioraRoadEdges']
   try:
     from openpilot.cereal.services import SERVICE_LIST
     if 'helioraMultiCamState' in SERVICE_LIST:
@@ -104,6 +112,7 @@ def main():
       longitudinal_planner.speed_limit_mps = speed_limit_mps
       longitudinal_planner.seen_bumps, longitudinal_planner.seen_bumps_age = new_bumps(sm)
       longitudinal_planner.seen_signs, longitudinal_planner.seen_signs_age = new_signs(sm)
+      add_road_scan(sm, longitudinal_planner)
       longitudinal_planner.update(sm)
       longitudinal_planner.publish(sm, pm)
 

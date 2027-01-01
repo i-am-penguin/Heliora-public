@@ -63,8 +63,39 @@ Simulator (`python -m tools.heliora_sim.keep_right_sim --n 40`), 5 to 16 m/s, tw
 
 Without keep-right the simulated car never moves over. In the simulator the driving model is made blind to parked cars.
 
+## Speed without lane lines
+
+`openpilot/selfdrive/controls/lib/free_road_speed.py` uses the same look at the road to slow down. Like all speed control
+it needs openpilot longitudinal control ("alpha longitudinal"). It can only lower the planner's acceleration:
+
+- Tight gap: slows to what the faster human drivers in Argoverse 2 did, 22 km/h for 3 m and 34 km/h for 5 m of free road.
+- No room for two and a car comes towards it, or something stands in the way: stops 5 m before it, waits until the road is
+  seen free again, and drives on. The gas pedal overrides it.
+- The road seems to end, which can be sand or a shadow: slows to 18 km/h and never stops for it.
+- No edge in sight, as in an open area or a wide junction: 32 km/h at most.
+
+The rules follow Autoware's `obstacle_slow_down` and `bidirectional_traffic` modules (Apache-2.0). No code is taken over.
+
+On 42 recorded drives, in the 8 minutes without lane lines, it asks for braking 12% of the time. Most of that is where the
+human also slowed down or stood still: the human slows within 2 s in about half of it, against 37% at any time.
+
+Simulator (`python -m tools.heliora_sim.free_road_sim --n 40`), with nothing else braking:
+
+| | Before | After |
+| --- | --- | --- |
+| Oncoming car, no room for two: hits it while moving | 40 of 40 | 3 of 40, at 14 km/h at most |
+| Road blocked by a van, 18 to 43 km/h: hits it | 40 of 40 | 14 of 40, above 33 km/h |
+| Tight gap: slows by more than 4 km/h | 0 of 40 | 39 of 40 |
+| Wide road with parked and oncoming cars, marked road: slows | 0 of 80 | 0 of 80 |
+| One wrong look in ten: slows by more than 4 km/h | 0 of 40 | 5 of 40 |
+
 ## Limits
 
 - It sees edges up to 36 m ahead and does nothing above 60 km/h. The faster the car, the more room it keeps to the right edge.
 - Night, sand on the road and UAE streets are not tested. The recorded roads are in the US, by day.
 - How long the model takes on the comma is not measured yet.
+- It can't stop from above 33 km/h for something that only the road model sees. Two looks a second take too long.
+- It never reverses. If both cars wait, the driver has to solve it.
+- It sees only what is ahead: nothing beside or behind the car, and nobody who steps out between parked cars before they
+  are in view.
+- It doesn't know who has priority at a junction without markings. It only slows down.
