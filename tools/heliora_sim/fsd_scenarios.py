@@ -227,8 +227,8 @@ def build_fsd_scenarios() -> list[FSDScenario]:
   ))
   scenarios.append(FSDScenario(
     "zipper_merge", "merge", 4.0, 70.0,
-    lambda inp, t, s: _set(inp, merge=True, merge_gap_s=0.7),
-    lambda m: ("zipper_wait" in m["reasons"], "wait for zipper gap"),
+    lambda inp, t, s: _set(inp, merge=True, left_blinker=True, left_blindspot=True, lane_to_left=True, front_measured=True),
+    lambda m: ("match_gap" in m["reasons"], "wait for a gap"),
   ))
   scenarios.append(FSDScenario(
     "salik_hold_lane", "toll", 3.0, 90.0,
