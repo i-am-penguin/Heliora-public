@@ -47,5 +47,8 @@ class ConeNet(YoloxNano):
     best = scores[:, CONE_CLASSES].max(axis=1)
     sure = best >= MIN_SCORE
     boxes, best = boxes[sure], best[sure]
-    return [Detection("cone", float(np.interp(best[i], (0.0, SURE_SCORE[view.name], 1.0), (0.0, PLANNER_PROB, 1.0))),
-                      tuple(float(v) for v in boxes[i])) for i in _nms(boxes, best)]
+    found = []
+    for i in _nms(boxes, best):
+      x1, y1, x2, y2 = (float(v) for v in boxes[i])
+      found.append(Detection("cone", float(np.interp(best[i], (0.0, SURE_SCORE[view.name], 1.0), (0.0, PLANNER_PROB, 1.0))), (x1, y1, x2, y2)))
+    return found

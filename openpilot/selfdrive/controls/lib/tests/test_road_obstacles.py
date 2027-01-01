@@ -1,6 +1,7 @@
 import math
 import unittest
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 
@@ -132,14 +133,15 @@ class TestCones(unittest.TestCase):
     self.assertEqual(net.find(np.full((VIEW_H, VIEW_W, 3), 114, np.uint8), FAR), [])
 
   def test_people_go_first(self):
-    cones = SimpleNamespace(due=lambda: True)
+    cones: Any = SimpleNamespace(due=lambda: True)
+    not_due: Any = SimpleNamespace(due=lambda: False)
     def track(cls, d, y):
       return SimpleNamespace(cls=cls, d_rel=d, y_rel=y)
     self.assertTrue(cones_can_look(cones, []))
     self.assertTrue(cones_can_look(cones, [track("vehicle", 20.0, 0.0), track("pedestrian", 60.0, 0.0), track("pedestrian", 20.0, 9.0)]))
     for cls in ("pedestrian", "cyclist", "animal"):
       self.assertFalse(cones_can_look(cones, [track(cls, 20.0, 3.0)]))
-    self.assertFalse(cones_can_look(SimpleNamespace(due=lambda: False), []))
+    self.assertFalse(cones_can_look(not_due, []))
 
   def test_every_box_is_a_track_of_its_own(self):
     found = [(Detection("cone", 0.8, (0.0, 0.0, 10.0, 20.0)), Position(20.0 + i, 1.0, 2.0, 0.3)) for i in range(2)]

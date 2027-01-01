@@ -291,7 +291,7 @@ def test_daemon_looks_for_cones_in_between(monkeypatch):
   # a look for cones must not count as one that found no stop sign
   signs = [new_signs(MagicMock(updated={"helioraObjectTracks": True}, logMonoTime={"modelV2": 0, "helioraObjectTracks": 0},
                                __getitem__=lambda _self, _key, m=m: m))[0] for m in sent[:2]]
-  assert len(signs[0]) == 1 and signs[1] is None
+  assert signs[0] is not None and len(signs[0]) == 1 and signs[1] is None
   assert all(t.vLead == 0.0 and t.prob >= 0.55 for t in found)
   assert leads_from_object_tracks(sent[1]) == leads_from_object_tracks(sent[0])
 

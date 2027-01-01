@@ -25,7 +25,7 @@ class TestInLanePass(unittest.TestCase):
     lines = [SimpleNamespace(x=LINE_X, y=center + side * 1.825) for side in (-1.0, 1.0)]
     offset = None
     for _ in range(round(seconds / DT_MDL)):
-      offset = self.in_lane_pass.update(leads, *lines, v_ego, DT_MDL)
+      offset = self.in_lane_pass.update(leads, lines[0], lines[1], v_ego, DT_MDL)
     return offset
 
   def test_moves_away_from_either_side(self):
@@ -47,9 +47,11 @@ class TestInLanePass(unittest.TestCase):
     for side, half_width, moves in ((1.4, 0.2, True), (-1.4, 0.2, True), (0.5, 0.2, False), (2.2, 0.2, False)):
       with self.subTest(side=side):
         self.in_lane_pass.reset()
+        offset = None
         for _ in range(10):
-          offset = self.in_lane_pass.update((), *lines, V_EGO, DT_MDL, [(40.0, side, half_width)])
+          offset = self.in_lane_pass.update((), lines[0], lines[1], V_EGO, DT_MDL, [(40.0, side, half_width)])
         if moves:
+          assert offset is not None
           self.assertLess(offset * side, 0.0)
         else:
           self.assertIsNone(offset)
