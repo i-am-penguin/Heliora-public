@@ -7,7 +7,7 @@ stop just before the nearest one, and holds the car there until the driver taps 
 cannot see far enough to the sides to tell when the way is clear. It can only lower the planner's acceleration.
 
 Two relatives of the stop sign go the same way. The stop arm of a school bus is a small stop sign beside a bus, and the car
-stops further away from it. A give way sign only slows the car down.
+stops further away from it. A give way sign only slows the car down, unless crossing_traffic.py sees somebody coming.
 """
 from __future__ import annotations
 
@@ -366,9 +366,9 @@ class StopSignTracker:
     ahead = [(position - self.odometer, kind) for position, kind in places if position > max(self.ignore_until, self.odometer)]
     return min(ahead, default=None)
 
-  def nearest(self) -> Track | None:
-    """The next sign to stop for."""
-    ahead = [tr for tr in self.tracks if tr.kind != "giveWay" and tr.confirmed and tr.acts and tr.position > self.ignore_until]
+  def nearest(self, coming: bool = False) -> Track | None:
+    """The next sign to stop for. That is a give way sign only while somebody is ``coming``."""
+    ahead = [tr for tr in self.tracks if (coming or tr.kind != "giveWay") and tr.confirmed and tr.acts and tr.position > self.ignore_until]
     return min(ahead, key=lambda tr: tr.position, default=None)
 
 
@@ -401,14 +401,14 @@ class StopSignPlanner:
 
   def update(self, v_ego: float, a_prev: float, signs: list[SeenSign] | None, age: float = 0.0,
              path: tuple[np.ndarray, np.ndarray] | None = None, gas_pressed: bool = False, engaged: bool = True,
-             light_m: float = math.inf) -> tuple[float, bool]:
+             light_m: float = math.inf, coming: bool = False) -> tuple[float, bool]:
     """Returns the highest acceleration to allow, and whether to stay stopped. ``a_prev`` is the planner's last output.
 
-    ``light_m`` is how far away the stop line of a traffic light is that shows a color.
+    ``light_m`` is how far away the stop line of a traffic light is that shows a color. ``coming``: somebody is about to cross our path.
     """
     tracker = self.tracker
     tracker.update(self.dt, v_ego, signs, age, path)
-    target = tracker.nearest()
+    target = tracker.nearest(coming)
     remaining = math.inf
     if target is not None:
       before = STOP_BEFORE_ARM_M if target.kind == "stopArm" else STOP_BEFORE_SIGN_M

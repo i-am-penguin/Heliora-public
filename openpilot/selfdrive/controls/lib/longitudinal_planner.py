@@ -144,7 +144,8 @@ class LongitudinalPlanner:
         for kind, signs in self.sign_maps.items():
           self.stop_signs.tracker.set_mapped(signs.next(gps.latitude, gps.longitude, gps.bearingDeg), kind)
     light_m = fsd_out.light_stop_line_m if fsd_out is not None and self.fsd.enabled else float('inf')
-    out = self.stop_signs.update(v_ego, a_prev, self.seen_signs, self.seen_signs_age, path, sm['carState'].gasPressed, engaged, light_m)
+    out = self.stop_signs.update(v_ego, a_prev, self.seen_signs, self.seen_signs_age, path, sm['carState'].gasPressed, engaged, light_m,
+                                 self.crossing_traffic.coming)
     self.fsd.notice = self.stop_signs.advisory
     return out
 

@@ -167,6 +167,20 @@ class TestStopSigns(unittest.TestCase):
         self.assertGreater(car.x, SIGN_M + 50.0)
         self.assertGreaterEqual(car.hardest, -2.5)
 
+  def test_stops_at_a_give_way_sign_for_somebody(self):
+    for coming in (False, True):
+      with self.subTest(coming=coming):
+        planner, see = StopSignPlanner(DT_MDL), kind("giveWay", signs(miss=0.0))
+        s, v, a, hold = 0.0, 30 * KPH, 0.0, False
+        for i in range(round(20.0 / DT_MDL)):
+          limit, hold = planner.update(v, a, see(s) if i % 5 == 0 else None, coming=coming and i < 300)
+          a = min(limit, float(np.clip(30 * KPH - v, -0.5, 1.0)))
+          v = max(0.0, v + a * DT_MDL)
+          s += v * DT_MDL
+        self.assertEqual(hold, coming)  # also after they are gone, because the camera can't see that the way is clear
+        if coming:
+          self.assertTrue(SIGN_M - 9.0 < s < SIGN_M - 1.0)
+
   def test_give_way_signs_that_are_not_ours(self):
     for name, see in {"side road": signs(right=10.0), "two looks": lambda s: signs(miss=0.0)(s) if 60.0 < s < 62.0 else []}.items():
       with self.subTest(name):
