@@ -975,7 +975,7 @@ class FSDPlanner:
         reached_cap = reason in ("speed_cap", "auto_max_speed") and not trafficish and not emergency
         mild = out.a_target > -CAP_FADE_JERK
         if reached_cap and (gentle or mild) and not self._capped:
-          self._a_prev = max(self._a_prev, min(inp.a_ego, out.accel_max))  # ease off first when the car was speeding up
+          self._a_prev = max(self._a_prev, inp.a_ego)  # ease off first when the car was speeding up
         jerk = EMERGENCY_JERK if emergency or closing else (RELEASE_JERK if out.a_target > self._a_prev else COMFORT_JERK)
         if reached_cap and mild and self._a_prev > 0.0:
           jerk = CAP_FADE_JERK
