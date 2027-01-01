@@ -49,9 +49,9 @@ def main():
   # Detector tracks, multicam, nav, and GPS are optional on stock logs and replay.
   sm_socks = ['carControl', 'carState', 'controlsState', 'radarState', 'modelV2', 'selfdriveState',
               'vehicleParameters', 'helioraObjectTracks', 'navInstruction', 'gpsLocation',
-              'gpsLocationExternal', 'driverMonitoringState', 'helioraSpeedBumps', 'helioraRoadEdges', 'helioraSiren']
+              'gpsLocationExternal', 'driverMonitoringState', 'helioraSpeedBumps', 'helioraRoadEdges', 'helioraSiren', 'helioraVisibility']
   ignore_opt = ['helioraObjectTracks', 'navInstruction', 'gpsLocation', 'gpsLocationExternal', 'driverMonitoringState',
-                'helioraSpeedBumps', 'helioraRoadEdges', 'helioraSiren']
+                'helioraSpeedBumps', 'helioraRoadEdges', 'helioraSiren', 'helioraVisibility']
   try:
     from openpilot.cereal.services import SERVICE_LIST
     if 'helioraMultiCamState' in SERVICE_LIST:
