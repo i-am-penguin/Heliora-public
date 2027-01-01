@@ -28,8 +28,9 @@ PIDNet-S, trained on Cityscapes, MIT licence (`models/LICENSE.PIDNet`). `export.
 publishes into a 384x128 picture that starts just above the horizon: 1.15 billion multiplications per look. A 640x256
 picture finds a kerb at 20 m more often (48% within 0.5 m, against 33%), but costs 3.8 billion.
 
-Compile it on the comma with `tools/heliora_road/compile_for_comma.sh`, parked with the car off. Without the compiled
-file the process reports that it is unavailable and the car drives as before.
+It runs on the comma's main processor through `openpilot/selfdrive/heliora/vision_runtime.py`, which makes it wait when the
+driving model or the planner is short of time. Without that file the process reports that it is unavailable and the car
+drives as before.
 
 ## Results
 

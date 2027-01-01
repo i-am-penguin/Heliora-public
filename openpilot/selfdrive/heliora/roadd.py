@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Looks for the edges of the free road in the road camera and publishes helioraRoadEdges.
 
-Without a compiled road model it stays alive and reports available=false, and the car drives as before.
+Without a way to run the road model it stays alive and reports available=false, and the car drives as before.
 """
 from __future__ import annotations
 
@@ -19,8 +19,6 @@ from openpilot.selfdrive.heliora.road_vision import DISTANCES, FOCAL, HEIGHT, HO
 from openpilot.selfdrive.heliora.speed_bump_vision import crop_road
 
 FRAMES_PER_RUN = 10  # the camera runs at 20 Hz
-MAX_FRAME_DROP = 5.0  # percent
-BACKOFF_TIME = 30.0   # s, the driving model shares the GPU and always comes first
 
 
 def make_message(edges: RoadEdges | None, reason: str = "", sof: int = 0, inference_ms: float = 0.0):
@@ -53,17 +51,14 @@ def main() -> None:
     time.sleep(0.1)
 
   last_frame = -FRAMES_PER_RUN
-  resume_at = 0.0
   while True:
     buf = vipc.recv()
     if buf is None or 0 <= vipc.frame_id - last_frame < FRAMES_PER_RUN:
       continue
     last_frame = vipc.frame_id
     sm.update(0)
-    if sm["modelV2"].frameDropPerc > MAX_FRAME_DROP:
-      resume_at = time.monotonic() + BACKOFF_TIME
-    if time.monotonic() < resume_at:
-      pm.send("helioraRoadEdges", make_message(None, "driving model needs the GPU"))
+    if not net.due():
+      pm.send("helioraRoadEdges", make_message(None, "the driving software needs the processor"))
       continue
     calib = sm["extrinsicsCalibration"]
     path = sm["modelV2"].position

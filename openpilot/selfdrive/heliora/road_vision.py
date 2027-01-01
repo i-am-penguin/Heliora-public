@@ -3,13 +3,17 @@
 The driving model's own road edges are trained for marked roads. On recorded unmarked streets they miss a parked car by
 1.4 m and a kerb by 0.4 m (median). This uses PIDNet-S (MIT licence, trained on Cityscapes) instead, which labels every pixel.
 """
+import importlib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
+from openpilot.common.hardware import PC
+
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "heliora_road.onnx"
-COMPILED_PATH = Path(__file__).resolve().parents[1] / "modeld" / "models" / "heliora_road_tinygrad.safetensors"
+LOOKS_PER_SECOND = 2.0
 
 # The model sees the road like a camera with this focal length, with the horizon on this row
 WIDTH, HEIGHT = 384, 128  # 1.15 billion multiplications
@@ -35,24 +39,33 @@ class RoadEdges:
 
 
 class RoadNet:
-  """The compiled model on the comma, or the ONNX file on a PC."""
-  def __init__(self, model_path: Path = MODEL_PATH, compiled_path: Path = COMPILED_PATH, threads: int = 1) -> None:
-    self.session = None
+  """Runs the model on the comma's CPU through vision_runtime.py, which keeps it out of the way of the driving model."""
+  def __init__(self, model_path: Path = MODEL_PATH, threads: int = 1) -> None:
+    self.session: Any = None
+    self.runtime: Any = None
     self.fallback_reason = "no road model"
+    if not model_path.exists():
+      return
     try:
-      if compiled_path.exists():
-        from openpilot.selfdrive.controls.lib.heliora_detector.yolox import TinygradSession
-        self.session = TinygradSession(model_path.stem)
-      elif Path("/AGNOS").exists():
-        self.fallback_reason = "the road model is not compiled"  # too slow on the comma's CPU
-      elif model_path.exists():
-        import importlib
+      try:
+        runtime = importlib.import_module("openpilot.selfdrive.heliora.vision_runtime")
+      except ImportError:
+        runtime = None
+      if runtime is not None:
+        self.session = self.runtime = runtime.load(model_path, LOOKS_PER_SECOND)
+      elif PC:
         ort = importlib.import_module("onnxruntime")
         options = ort.SessionOptions()
         options.intra_op_num_threads = threads
         self.session = ort.InferenceSession(str(model_path), sess_options=options, providers=["CPUExecutionProvider"])
+      else:
+        self.fallback_reason = "nothing to run the road model with"
     except Exception as exc:
       self.fallback_reason = f"road model failed to load: {exc}"
+
+  def due(self) -> bool:
+    """Whether the driving software leaves time for a look now."""
+    return self.runtime is None or self.runtime.due()
 
   @property
   def available(self) -> bool:
