@@ -42,8 +42,9 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | U-turns | speed control | The route slows to 12 km/h and requests a left turn. Tight ones depend on the driving model. |
 | Roundabouts, left priority | speed control | From the map: slows on approach, yields to a car in the left blind spot. |
 | Pedestrians, cyclists, animals | speed control | The driving model brakes by itself. `HelioraObjectDetector` (off by default) adds earlier braking, see `tools/heliora_object_det/README.md`. |
+| Cones, construction, debris | partly, off by default, simulation only | With the object detector on, the car brakes for cones and debris in its way, slows down in roadworks and, with the lateral buffer on, moves over inside the lane. It sees cones from about 45 m and debris from about 25 m, which is too late to stop above 40 km/h. Barriers and delineator posts are not seen. |
+| Potholes | not working | Nothing detects them. Map incidents can slow the car. |
 | Emergency vehicles | works | Google's YAMNet listens for sirens on the comma's microphone and the driver gets an alert. With speed control on, the car also slows by 20 km/h, at 0.8 m/s² at most and for half a minute at most. One microphone can't tell where the siren is, so Heliora never stops or changes lanes for it. Quiet sirens under loud driving noise are missed. |
-| Cones, construction, debris, potholes | not working | The object detector sees debris but does not brake for it. Nothing detects cones or potholes. Map incidents can slow the car. |
 | Double-parked cars, narrow roads with oncoming traffic | not working | Nothing detects them. The driving model steers around some of them. |
 | Merge / zipper | speed control | Simulation only. Joins at the speed limit with the object detector on, and 10 km/h below it otherwise, because then nothing measures the cars ahead in the other lane. Eases off when the lane lines ahead run together and there is no gap. The comma can't see behind: a fast car from behind is known only once Tesla's blind spot warning reports it. |
 | School zones | speed control | From the map. |
@@ -243,7 +244,7 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | `HelioraFSDAutoLaneChange` | 1 | Propose LC; the indicator alone starts a lane change, or a turn below 32 km/h |
 | `HelioraFSDNav` | 1 | Nav desires + offline router; also starts `navd` |
 | `HelioraFSDVRU` | 1 | Ped / cyclist / animal stop |
-| `HelioraFSDConstruction` | 1 | Cones, debris, pothole cap |
+| `HelioraFSDConstruction` | 1 | Cones, debris, roadworks, pothole cap |
 | `HelioraFSDWeather` | 1 | Wiper, fog and poor visibility caps, and the visibility alert |
 | `HelioraFSDMRM` | 1 | Unresponsive slow-to-stop |
 | `HelioraFSDSpeedProfileEnable` | 1 | Chill / Standard / Hurry |

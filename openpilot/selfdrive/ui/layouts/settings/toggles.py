@@ -39,7 +39,8 @@ DESCRIPTIONS = {
   ),
   "HelioraObjectDetector": tr_noop(
     "Run the Apache-2.0 YOLOX-Nano detector on the road and wide cameras for pedestrians, " +
-    "cyclists, vehicles, animals and debris. The car then also brakes for people and animals in its path or about to step into it, but not for debris. " +
+    "cyclists, vehicles, animals and debris, and LibreYOLO26 for traffic cones. The car then also brakes for people and animals in its path or " +
+    "about to step into it, and for cones and debris in its path. " +
     "Falls back to stock lead vehicles if the detector is unavailable."
   ),
   "HelioraStopSigns": tr_noop(

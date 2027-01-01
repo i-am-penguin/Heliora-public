@@ -34,7 +34,7 @@ class DrivingLayoutMici(NavScroller):
                                          description="Brake earlier for cut-ins, crossing pedestrians, and stationary leads.\n" +
                                                      "Uses the full Tesla allowed decel range in emergencies.")
     detector_toggle = BigParamControl("road object detector", "HelioraObjectDetector",
-                                      description="Detect pedestrians, cyclists, vehicles, animals and debris on the road and wide cameras.\n" +
+                                      description="Detect pedestrians, cyclists, vehicles, animals, debris and cones on the road and wide cameras.\n" +
                                                   "Falls back to stock lead vehicles if the detector is unavailable.")
     stop_signs_toggle = BigParamControl("stop at stop signs", "HelioraStopSigns",
                                         description="Stop at stop signs the road camera sees, until you tap the accelerator.\n" +
