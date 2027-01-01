@@ -46,6 +46,8 @@ LIBRARIES = (
   f"{MPC}/c_generated_code/libqpOASES_e.so.3.1",
   "rednose_repo/rednose/helpers/ekf_sym_pyx.so",
 )
+# Not built here, so build_prebuilt.sh leaves it as it is. The detectors need it, and AGNOS has none
+DETECTOR_RUNNER = "third_party/onnxruntime_comma/onnxruntime/capi/onnxruntime_pybind11_state.cpython-312-aarch64-linux-gnu.so"
 # These allocate or import camera buffers
 CAMERA_BUFFER_USERS = (EXECUTABLES[1], EXECUTABLES[3], LIBRARIES[1])
 SCRIPTS = ("launch_openpilot.sh", "launch_chffrplus.sh", "openpilot/system/manager/manager.py")
@@ -77,7 +79,7 @@ def check_files(root: Path) -> list[str]:
   problems = [f"Git LFS pointer instead of the real file: {p}" for p in lfs_pointers(root) if p not in BUILD_ONLY]
   problems += [f"missing file: {p}" for p in ("prebuilt", "git_src_commit", *SCRIPTS) if not (root / p).is_file()]
 
-  for name in EXECUTABLES + LIBRARIES:
+  for name in (*EXECUTABLES, *LIBRARIES, DETECTOR_RUNNER):
     path = root / name
     if not path.is_file():
       problems.append(f"missing binary: {name}")
