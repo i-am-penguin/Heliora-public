@@ -23,6 +23,7 @@ from enum import IntEnum
 from typing import Any
 
 from openpilot.selfdrive.heliora.nav_lane_change import SETTLE_S, Lane, NavLaneChangePlanner, NavLaneInputs, Steady
+from openpilot.selfdrive.heliora.siren import SIREN_BRAKE, SirenSlowdown
 
 OVERTAKE_LANE_CONFIRM_S = 1.0  # the lane to the left must be seen this long without a break
 TESLA_ACCEL_MIN = -3.48
@@ -285,6 +286,7 @@ class FSDInputs:
   debris_in_path: bool = False
   pothole: bool = False
   emergency_vehicle: bool = False
+  siren: bool = False  # heard, from any direction
   hazards_ahead: bool = False
   das_fcw: bool = False
   das_side_left: bool = False
@@ -395,8 +397,10 @@ class FSDPlanner:
   _t: float = 0.0
   _overtake_lane: Steady = field(default_factory=lambda: Steady(OVERTAKE_LANE_CONFIRM_S, 0.0))
   _overtake_after: float = -math.inf
+  _siren: SirenSlowdown = field(default_factory=SirenSlowdown)
 
   def reset(self) -> None:
+    self._siren = SirenSlowdown()
     self._prev_light = TL_NONE
     self._held_stop = False
     self._light_braking = False
@@ -664,6 +668,13 @@ class FSDPlanner:
         out.lateral_offset_m = 0.3
       else:
         a_candidates.append((clip_accel(-1.0, TESLA_ACCEL_MIN, 0.0), "emergency_yield"))
+    siren_cap = self._siren.update(self.enable_emergency and inp.siren, v, inp.gas_pressed, self._t)
+    if siren_cap < out.v_cap_ms:
+      out.v_cap_ms = siren_cap
+      if not hazard:
+        cap_accel_min = -SIREN_BRAKE
+    if self.enable_emergency and inp.siren:
+      out.advisory = out.advisory or "Siren heard: make way when safe"
     if self.enable_hazards and inp.hazards_ahead:
       out.v_cap_ms = min(out.v_cap_ms, max(20.0, (v / KPH_TO_MS) - 15.0) * KPH_TO_MS)
       a_candidates.append((clip_accel(-0.8, TESLA_ACCEL_MIN, 0.0), "hazards_ahead"))

@@ -60,6 +60,7 @@ MAX_FRAME_DROP = 1.  # percent of the camera frames, as in selfdrived, which war
 DETECTORS = {
   "helioraObjectTracks": ("people and objects", ("HelioraObjectDetector", "HelioraLongitudinalSafety")),
   "helioraSpeedBumps": ("speed bumps", ("HelioraSpeedBumps",)),
+  "helioraSiren": ("sirens", ("HelioraFSDEmergency",)),
 }
 
 # The panda counts too many interrupts from a CAN bus as a fault and remembers it until it restarts. It does nothing else

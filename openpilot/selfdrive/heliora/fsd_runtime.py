@@ -40,6 +40,7 @@ from openpilot.selfdrive.heliora.uae_rules import UAE_TZ, active_school_limit_kp
 
 UNPROTECTED_TYPES = ("turn", "end of road", "uturn", "roundabout", "rotary")
 MERGE_ZONE_M = 400.0
+SIREN_MAX_AGE_S = 2.0
 
 
 def _pbool(params, key: str, default: bool = False) -> bool:
@@ -191,6 +192,14 @@ class FSDRuntime:
     return desire, dist, mtype
 
   @staticmethod
+  def _siren_heard(sm) -> bool:
+    try:
+      age = (sm.logMonoTime["carState"] - sm.logMonoTime["helioraSiren"]) * 1e-9
+      return bool(sm.seen["helioraSiren"] and age < SIREN_MAX_AGE_S and sm["helioraSiren"].heard)
+    except Exception:
+      return False
+
+  @staticmethod
   def _nav_age_s(sm) -> float:
     try:
       age = (sm.logMonoTime["carState"] - sm.logMonoTime["navInstruction"]) * 1e-9
@@ -326,6 +335,8 @@ class FSDRuntime:
           inp.right_blindspot = True
     except Exception:
       pass
+
+    inp.siren = self._siren_heard(sm)
 
     if self._fleet is not None:
       refresh = False

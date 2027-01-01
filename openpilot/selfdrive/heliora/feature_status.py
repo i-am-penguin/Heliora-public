@@ -55,5 +55,6 @@ def missing_features(speed_control: bool, frames: Iterable[tuple[int, bytes, int
                                    ("HelioraUAESignDetector", "Camera road sign detector"),
                                    ("HelioraObjectDetector", "Road object detector"),
                                    ("HelioraSpeedBumps", "Speed bump detector"),
-                                   ("HelioraMultiCam", "Side camera object detector")) if enabled(option)]
+                                   ("HelioraMultiCam", "Side camera object detector"),
+                                   ("HelioraFSDEmergency", "Listening for sirens")) if enabled(option)]
   return lines
