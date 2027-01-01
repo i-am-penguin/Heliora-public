@@ -76,6 +76,9 @@ def heliora_speed_bumps(started: bool, params: Params, CP: car.CarParams) -> boo
 def heliora_sirens(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HelioraFSDEmergency")
 
+def heliora_visibility(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return started and params.get_bool("HelioraFSDWeather")
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -109,6 +112,7 @@ procs = [
   PythonProcess("heliora_lightd", "openpilot.selfdrive.heliora.lightd", heliora_vision_lights),
   PythonProcess("heliora_bumpd", "openpilot.selfdrive.heliora.bumpd", heliora_speed_bumps),
   PythonProcess("heliora_sirend", "openpilot.selfdrive.heliora.sirend", and_(heliora_sirens, iscar)),
+  PythonProcess("heliora_visibilityd", "openpilot.selfdrive.heliora.visibilityd", and_(heliora_visibility, iscar)),
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),

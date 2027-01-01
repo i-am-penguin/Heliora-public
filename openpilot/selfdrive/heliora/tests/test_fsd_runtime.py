@@ -300,6 +300,29 @@ def test_a_failing_map_provider_is_contained(monkeypatch):
   assert (rt._fused, rt._fusion_busy) == (None, False)
 
 
+@pytest.mark.parametrize("car, nav, turn", [
+  ({"leftBlinker": True}, None, "left"), ({"rightBlinker": True}, ("turn", "left", 20.0), "right"), ({"leftBlinker": True, "rightBlinker": True}, None, ""),
+  ({}, ("turn", "left", 20.0), "left"), ({}, ("turn", "left", 200.0), ""), ({}, ("off ramp", "right", 20.0), ""),
+])
+def test_which_way_we_turn(car, nav, turn):
+  sm = LiveSM(**car)
+  if nav is not None:
+    for field, value in zip(("maneuverType", "maneuverModifier", "maneuverDistance"), nav, strict=True):
+      sm.set(f"navInstruction.{field}", value)
+  rt = FSDRuntime(MemoryParams())
+  rt.update(sm)
+  assert rt.junction(sm) == (turn, False)
+
+
+def test_the_planners_notice_is_shown_without_the_fsd_option():
+  store = MemoryParams({"HelioraFSD": False})
+  rt = FSDRuntime(store)
+  for notice in ("Waiting for crossing traffic", ""):
+    rt.notice = notice
+    rt.update(LiveSM())
+    assert store.get("HelioraFSDAdvisory") == notice
+
+
 def test_outputs_are_published():
   store = MemoryParams()
   sm = LiveSM().set("radarState.leadOne.present", True).set("radarState.leadOne.dRel", 70.0).set("radarState.leadOne.vLead", 18.0)

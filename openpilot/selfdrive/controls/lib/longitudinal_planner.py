@@ -8,6 +8,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
+from openpilot.selfdrive.controls.lib.crossing_traffic import CrossingTraffic
 from openpilot.selfdrive.controls.lib.crossing_users import CrossingUsers
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import HelioraLongitudinalSafety, TESLA_ACCEL_MIN, TESLA_ACCEL_MAX
@@ -58,6 +59,7 @@ class LongitudinalPlanner:
     self.early_brake = EarlyBrake(dt)
     self.crossing_users = CrossingUsers(dt)
     self.road_obstacles = RoadObstacles(dt)
+    self.crossing_traffic = CrossingTraffic(dt)
     self.lead_checks = [LeadAccelCheck(dt), LeadAccelCheck(dt)]
     self.brake_jerk_limiter = BrakeJerkLimiter(dt)
     self.standstill_hold = StandstillHold(dt)
@@ -146,6 +148,20 @@ class LongitudinalPlanner:
     light_m = fsd_out.light_stop_line_m if fsd_out is not None and self.fsd.enabled else float('inf')
     out = self.stop_signs.update(v_ego, a_prev, self.seen_signs, self.seen_signs_age, path, sm['carState'].gasPressed, engaged, light_m)
     self.fsd.notice = self.stop_signs.advisory
+    return out
+
+  def update_crossing_traffic(self, sm, object_tracks, v_ego, a_planned, engaged):
+    """Upper limit on acceleration, and whether to stay stopped."""
+    model, CS = sm['modelV2'], sm['carState']
+    age_s = 0.0
+    if object_tracks is not None:
+      age_s = max(0.0, (sm.logMonoTime['modelV2'] - sm.logMonoTime['helioraObjectTracks']) * 1e-9 + object_tracks.frameAgeMs * 1e-3)
+    turn, light = self.fsd.junction(sm)
+    lead = sm['radarState'].leadOne
+    yaw_rate = model.orientationRate.z[0] if len(model.orientationRate.z) else 0.0
+    out = self.crossing_traffic.update(object_tracks, age_s, v_ego, yaw_rate, model.position.x, model.position.y, turn, light,
+                                       lead.dRel if lead.present else float('inf'), a_planned, CS.gasPressed, engaged and self.CP.openpilotLongitudinalControl)
+    self.fsd.notice = self.fsd.notice or self.crossing_traffic.advisory  # a stop sign comes first
     return out
 
   def update(self, sm):
@@ -287,12 +303,15 @@ class LongitudinalPlanner:
     a_stop_sign, hold_at_sign = self.update_stop_signs(sm, v_ego, a_prev, path_xy, not reset_state, fsd_out)
     candidates.append((a_stop_sign, LongitudinalPlanSource.cruise, hold_at_sign))
 
+    a_crossing, wait = self.update_crossing_traffic(sm, object_tracks, v_ego, min(a for a, _, _ in candidates), not reset_state)
+    candidates.append((a_crossing, LongitudinalPlanSource.cruise, wait))
+
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     if rear_cross_decel < 0.0:
       # Rear-cross awareness may only add braking, never raise accel above stock
       output_a_target = min(output_a_target, rear_cross_decel)
     # The model and the driver-unresponsive slowdown can see hazards that are not leads, so take their word on urgency
-    urgency = max(lead_urgency(v_ego, leads), -self.a_cruise, -output_a_target_e2e, -rear_cross_decel)
+    urgency = max(lead_urgency(v_ego, leads), -self.a_cruise, -output_a_target_e2e, -rear_cross_decel, -a_crossing)
     if self.mpc.crash_cnt > 0:
       urgency = float('inf')
     if not reset_state:

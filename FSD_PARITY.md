@@ -38,7 +38,7 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Blind-spot checks | works | Tesla's blind spot warnings block and abort lane changes. |
 | Turning at junctions | works | Below 32 km/h the indicator asks the driving model to turn (from sunnypilot), unless there is another lane on that side. On the recorded drives this covered every turn. |
 | Navigate-on-route, exits | works | Needs a destination set in comma connect. The route on Tesla's screen is not visible to the comma: `0x238` is absent from every drive checked. |
-| Unprotected left/right | not working | Yielding to crossing traffic waited for a Tesla warning that never comes. The driver must judge the gap. |
+| Unprotected left/right | partly, speed control | Needs the object detector, which is off by default. Before a left turn, the car stops for oncoming vehicles that the cameras see. Without a traffic light it then stays there until the driver taps the accelerator, and so it does whenever it stands at a turn. In simulation it avoids 30 of 36 oncoming cars at 40 to 60 km/h. It may also wait for parked cars on the other side. **Vehicles from the side at speed are out of sight of the cameras until too late, so when joining another road the driver must judge the gap.** |
 | U-turns | speed control | The route slows to 12 km/h and requests a left turn. Tight ones depend on the driving model. |
 | Roundabouts, left priority | speed control | From the map: slows on approach, yields to a car in the left blind spot. |
 | Pedestrians, cyclists, animals | speed control | The driving model brakes by itself. `HelioraObjectDetector` (off by default) adds earlier braking, see `tools/heliora_object_det/README.md`. |
@@ -51,7 +51,7 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Speed profiles, follow distance | speed control | openpilot's driving personality sets the distance. |
 | Auto max speed | speed control | Never above Tesla's fused limit or the map limit. It brakes gently down to a lower limit. |
 | Rain | speed control | Caps at 80 km/h when the wipers keep moving for 10 s (`DAS_bodyControls`). v6 used `UI_warning.wiperSettings`, which reads the same in dry weather, so it saw rain on every drive. |
-| Fog, sand, night | not working | Fog signs need the camera sign detector. Nothing detects sand or darkness. |
+| Fog, dust, glare, dirty lens | speed control | The road camera loses contrast around the horizon (`visibility.py`, no model). If that lasts 4 to 8 s, the driver gets an alert and the speed is capped at 80 km/h, or 60 km/h when the view is below about 100 m. The alert works without speed control. Darkness alone does not count. |
 | Driver unresponsive | speed control | openpilot slows down, Heliora continues to a stop. It cannot switch on the hazard lights. |
 | Driver monitoring | works | openpilot's timing, unchanged. |
 | Toll gates | speed control | From the map: no stop, no lane change. |
@@ -244,7 +244,7 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | `HelioraFSDNav` | 1 | Nav desires + offline router; also starts `navd` |
 | `HelioraFSDVRU` | 1 | Ped / cyclist / animal stop |
 | `HelioraFSDConstruction` | 1 | Cones, debris, roadworks, pothole cap |
-| `HelioraFSDWeather` | 1 | Wiper / fog caps |
+| `HelioraFSDWeather` | 1 | Wiper, fog and poor visibility caps, and the visibility alert |
 | `HelioraFSDMRM` | 1 | Unresponsive slow-to-stop |
 | `HelioraFSDSpeedProfileEnable` | 1 | Chill / Standard / Hurry |
 | `HelioraFSDSpeedProfile` | 1 | 0 Chill, 1 Standard, 2 Hurry |
