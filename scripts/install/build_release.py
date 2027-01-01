@@ -21,6 +21,8 @@ from heliora_verify_release import BUILD_ONLY
 
 UNUSED = re.compile("|".join((
   r"^(?!openpilot/selfdrive/heliora/models/).*\.onnx$",  # the driving models run from their compiled copies
+  # only for the HelioraVisionLights comparison, which nothing brakes for. Without them it says that it sees no light
+  r"^openpilot/selfdrive/heliora/models/(heliora_traffic_lights|sunnypilot_sign_(classifier|cutter))\.onnx$",
   r"^openpilot/common/hardware/comma/updater$",  # only to reflash AGNOS. The installer keeps a copy if that is needed
   r"^openpilot/selfdrive/assets/training/",  # pictures for the comma 3X's bigger screen
   r"\.(o|os)$",  # left over from the build
