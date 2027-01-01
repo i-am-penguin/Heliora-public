@@ -101,7 +101,7 @@ class LongitudinalPlanner:
     self.seen_bumps_age = 0.0
     self.stop_signs_enabled = False
     self.stop_signs = StopSignPlanner(dt)
-    self.stop_sign_map = StopSignMap()
+    self.sign_maps = {"stop": StopSignMap(), "giveWay": StopSignMap(kind="give_way_signs")}
     self.seen_signs: list[SeenSign] | None = None  # set by plannerd when a new camera result arrives
     self.seen_signs_age = 0.0
 
@@ -141,9 +141,11 @@ class LongitudinalPlanner:
     if getattr(sm, "updated", {}).get('gpsLocation', False):
       gps = sm['gpsLocation']
       if v_ego > 2.0 and gps.horizontalAccuracy < 15.0:  # a standing car has no heading
-        self.stop_signs.tracker.set_mapped(self.stop_sign_map.next(gps.latitude, gps.longitude, gps.bearingDeg))
+        for kind, signs in self.sign_maps.items():
+          self.stop_signs.tracker.set_mapped(signs.next(gps.latitude, gps.longitude, gps.bearingDeg), kind)
     light_m = fsd_out.light_stop_line_m if fsd_out is not None and self.fsd.enabled else float('inf')
-    out = self.stop_signs.update(v_ego, a_prev, self.seen_signs, self.seen_signs_age, path, sm['carState'].gasPressed, engaged, light_m)
+    out = self.stop_signs.update(v_ego, a_prev, self.seen_signs, self.seen_signs_age, path, sm['carState'].gasPressed, engaged, light_m,
+                                 self.crossing_traffic.coming)
     self.fsd.notice = self.stop_signs.advisory
     return out
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List the stop signs of the UAE and the heading of the traffic they are for, from an OSM PBF extract.
+"""List the stop and give way signs of the UAE and the heading of the traffic they are for, from an OSM PBF extract.
 
   curl -Lo uae.osm.pbf https://download.openstreetmap.fr/extracts/asia/united_arab_emirates-latest.osm.pbf
   build_stop_signs.py --pbf uae.osm.pbf --out openpilot/selfdrive/heliora/data/uae_stop_signs.json
@@ -28,18 +28,19 @@ Point = tuple[float, float]
 
 
 class Signs(osmium.SimpleHandler):
-  def __init__(self) -> None:
+  def __init__(self, kind: str) -> None:
     super().__init__()
+    self.kind = kind  # "stop" or "give_way"
     self.found: dict[int, dict[str, str]] = {}
 
   def node(self, n) -> None:
-    if (n.tags.get("highway") == "stop" or n.tags.get("traffic_sign", "").lower() == "stop") and n.location.valid():
+    if (n.tags.get("highway") == self.kind or n.tags.get("traffic_sign", "").lower() == self.kind) and n.location.valid():
       if UAE_BBOX[0] <= n.location.lat <= UAE_BBOX[2] and UAE_BBOX[1] <= n.location.lon <= UAE_BBOX[3]:
         self.found[n.id] = dict(n.tags)
 
 
 class Roads(osmium.SimpleHandler):
-  """Which roads have a stop sign on them, and how many roads meet at each of their nodes."""
+  """Which roads have such a sign on them, and how many roads meet at each of their nodes."""
 
   def __init__(self, signs: dict[int, dict[str, str]]) -> None:
     super().__init__()
@@ -98,8 +99,8 @@ def directions(tags: dict[str, str], oneway: str, ahead: float, behind: float) -
   return [1] if ahead < behind else [-1]
 
 
-def build(pbf: str) -> list[list[float]]:
-  signs = Signs()
+def build(pbf: str, kind: str) -> list[list[float]]:
+  signs = Signs(kind)
   signs.apply_file(pbf)
   roads = Roads(signs.found)
   roads.apply_file(pbf, locations=True)
@@ -121,11 +122,11 @@ def main() -> None:
   parser.add_argument("--pbf", required=True)
   parser.add_argument("--out", type=Path, required=True)
   args = parser.parse_args()
-  rows = build(args.pbf)
+  rows, give_way = build(args.pbf, "stop"), build(args.pbf, "give_way")
   meta = {"licence": "ODbL-1.0", "attribution": "© OpenStreetMap contributors (https://www.openstreetmap.org/copyright)",
-          "columns": ["lat", "lon", "heading of the traffic that must stop"]}
-  args.out.write_text(json.dumps({"metadata": meta, "stop_signs": rows}, ensure_ascii=False, separators=(",", ":")) + "\n")
-  print(f"{len(rows)} stop signs")
+          "columns": ["lat", "lon", "heading of the traffic it is for"]}
+  args.out.write_text(json.dumps({"metadata": meta, "stop_signs": rows, "give_way_signs": give_way}, ensure_ascii=False, separators=(",", ":")) + "\n")
+  print(f"{len(rows)} stop signs, {len(give_way)} give way signs")
 
 
 if __name__ == "__main__":
