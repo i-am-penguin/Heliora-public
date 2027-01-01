@@ -224,6 +224,11 @@ def run_daemon(monkeypatch, frames, params, available=True, camera="ok"):
     def __init__(self):
       self.available = available
 
+    paused_for = ""
+
+    def due(self):
+      return True
+
     def look(self, _):
       sign = Detection("stop_sign", 0.8, (300.0, 100.0, 320.0, 120.0), 11)
       return [see(40.0 - 10.0 * (clock[0] - 100.0), view=current[0])[0]], [sign]

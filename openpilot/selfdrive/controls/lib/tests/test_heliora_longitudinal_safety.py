@@ -4,6 +4,8 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
+import numpy as np
+
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import (
   TESLA_ACCEL_MAX,
   TESLA_ACCEL_MIN,
@@ -244,3 +246,24 @@ class TestOnTheCar(unittest.TestCase):
   def test_a_stopped_car_that_seems_to_move_slowly(self):
     self.assertLess(self.run_overlay(6.0, one=lead(9.0, 3.0), tracks=[track("vehicle", 10.5, 0.0, 0.8)])[-1], -1.5)
     self.assertEqual(self.run_overlay(6.0, one=lead(9.0, 3.0), tracks=[track("vehicle", 10.5, 0.0, 2.8)])[-1], self.run_overlay(6.0, one=lead(9.0, 3.0))[-1])
+
+  def test_a_rider_towards_us_is_not_a_stopped_car(self):
+    """radarState gives both a speed of 0. Only the shrinking distance tells them apart."""
+    for v_lead, brakes in ((-7.0, True), (0.0, False)):
+      with self.subTest(v_lead=v_lead):
+        overlay = HelioraLongitudinalSafety()
+        overlay.set_enabled(True)
+        rng = np.random.default_rng(1)
+        v, gap, out = 7.0, 45.0, 0.0
+        while gap > 30.0:
+          one = lead(gap + rng.normal(0.0, 0.4), 0.0)
+          out = overlay.apply_radar(v, 0.0, SimpleNamespace(leadOne=one, leadTwo=SimpleNamespace(present=False))).a_target
+          gap -= (v - v_lead) * 0.05
+        self.assertEqual(out < -1.5, brakes, out)
+
+  def test_an_ordinary_stop_behind_a_queue_stays_ordinary(self):
+    """From a recorded drive: a stopped car that reads as reversing slowly. Time to collision goes below 2.6 s on every such stop."""
+    for v, gap, v_lead in ((7.1, 20.9, -0.8), (5.9, 14.8, -0.7), (4.1, 11.0, -0.5), (2.6, 7.1, -0.2), (1.4, 5.3, -0.3)):
+      with self.subTest(v=v):
+        self.assertEqual(self.run_overlay(v, one=lead(gap, v_lead), stock=-2.0)[-1], -2.0)
+    self.assertLess(self.run_overlay(7.0, one=lead(9.0, 0.0), stock=-2.0)[-1], -3.0, "this one is too close to stop gently")

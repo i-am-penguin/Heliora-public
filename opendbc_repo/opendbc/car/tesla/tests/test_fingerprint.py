@@ -5,7 +5,7 @@ from unittest import mock
 
 from opendbc.car import car_helpers
 from opendbc.car.can_definitions import CanData
-from opendbc.car.car_helpers import TESLA_PARTY_MESSAGES, fingerprint, is_tesla
+from opendbc.car.car_helpers import TESLA_LIKELY, TESLA_PARTY_MESSAGES, fingerprint, is_tesla
 from opendbc.car.fingerprints import _FINGERPRINTS
 from opendbc.car.fw_versions import FW_QUERY_CONFIGS
 from opendbc.car.tesla.fingerprints import FW_VERSIONS
@@ -89,14 +89,33 @@ class TestTeslaFingerprint(unittest.TestCase):
     self.assertGreater(unanswered, 0)
     self.assertIn(True, car.obd)
 
+  def test_no_scan_when_a_message_is_missing(self):
+    # one message that a new version drops or changes must not bring the scan for all brands back
+    for missing in TESLA_PARTY_MESSAGES:
+      with self.subTest(missing=hex(missing)):
+        car = FakeCar(messages={a: n for a, n in TESLA_PARTY_MESSAGES.items() if a != missing})
+        with mock.patch.object(car_helpers.is_tesla, "__defaults__", (0.02, 0.05)):
+          self.assertEqual(car.fingerprint()[0], CAR.TESLA_MODEL_Y)
+        self.assertEqual(set(car.sent), {(0, 0x730)})
+
+  def test_waits_for_a_car_that_wakes_up(self):
+    car = FakeCar(messages=dict(list(TESLA_PARTY_MESSAGES.items())[:TESLA_LIKELY]))
+    start = time.monotonic()
+
+    def recv(wait_for_one=False):
+      if time.monotonic() - start > 0.1:
+        car.messages = TESLA_PARTY_MESSAGES
+      return car.recv(wait_for_one)
+    self.assertTrue(is_tesla(recv, timeout=0.02, wake_up_timeout=5))
+    self.assertLess(time.monotonic() - start, 2)
+
   def test_other_cars_keep_the_normal_scan(self):
-    missing_one = dict(list(TESLA_PARTY_MESSAGES.items())[1:])
-    wrong_length = TESLA_PARTY_MESSAGES | {0x370: 7}
-    for messages in (missing_one, wrong_length):
+    too_few = dict(list(TESLA_PARTY_MESSAGES.items())[:TESLA_LIKELY - 1])
+    wrong_lengths = dict.fromkeys(TESLA_PARTY_MESSAGES, 5)
+    for messages in (too_few, wrong_lengths):
       self.assertFalse(is_tesla(FakeCar(messages=messages).recv, timeout=0.05))
-    for model, fingerprints in _FINGERPRINTS.items():
-      for messages in fingerprints:
-        self.assertFalse(TESLA_PARTY_MESSAGES.items() <= messages.items(), model)
+    most = max(len(TESLA_PARTY_MESSAGES.items() & messages.items()) for fps in _FINGERPRINTS.values() for messages in fps)
+    self.assertLess(most, TESLA_LIKELY)
 
   def test_tesla_needs_nothing_from_other_buses(self):
     self.assertEqual({r.bus for r in FW_QUERY_CONFIGS["tesla"].requests}, {0})

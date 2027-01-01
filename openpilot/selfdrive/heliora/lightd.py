@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""5 Hz road-camera light/stop classifier. Publishes vision params for FSD fusion."""
+"""Road-camera light/stop classifier. Publishes vision params for FSD fusion."""
 from __future__ import annotations
 
 import time
@@ -39,7 +39,7 @@ def main() -> None:
     if buf is None:
       continue
     now = time.monotonic()
-    if now - last_run < 1.0 / DETECT_HZ:
+    if not (vision.due() if vision.ready else now - last_run >= 1.0 / DETECT_HZ):
       continue
     last_run = now
     light, stop, give, conf = 0, False, False, 0.0

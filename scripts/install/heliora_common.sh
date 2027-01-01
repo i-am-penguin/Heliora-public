@@ -229,6 +229,26 @@ heliora_accept_agnos_rebuild() {
   fi
 }
 
+# A release leaves out the 41 MB program that shows the progress of an AGNOS update. If this comma needs one, take it from
+# the installed tree. Without it the update still runs, but the screen stays on the logo.
+heliora_keep_agnos_updater() {
+  local tree="$1"
+  local updater="openpilot/common/hardware/comma/updater"
+  local installed wanted
+  installed="$(cat "${HELIORA_AGNOS_VERSION_FILE:-/VERSION}" 2>/dev/null || true)"
+  wanted="$(sed -n 's/^ *export AGNOS_VERSION="\(.*\)"$/\1/p' "${tree}/launch_env.sh" 2>/dev/null || true)"
+  if [[ -z "${installed}" || -z "${wanted}" || "${installed}" == "${wanted}" || "${installed}" == "${wanted}"-* || -e "${tree}/${updater}" ]]; then
+    return 0
+  fi
+  heliora_log "AGNOS ${installed} will be updated to ${wanted} after the reboot. Keep the comma powered; it can take 10 minutes"
+  if [[ -x "${HELIORA_OPENPILOT_DIR}/${updater}" ]]; then
+    mkdir -p "${tree}/$(dirname "${updater}")"
+    cp "${HELIORA_OPENPILOT_DIR}/${updater}" "${tree}/${updater}"
+  else
+    heliora_log "the screen will only show the logo meanwhile"
+  fi
+}
+
 # Everything the comma needs is in git. This is for a file that was added to Git LFS by mistake.
 heliora_fetch_lfs() {
   local tree="$1"

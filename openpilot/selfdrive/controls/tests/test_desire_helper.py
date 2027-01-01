@@ -6,13 +6,14 @@ import pytest
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN, LANE_CHANGE_START_TIME, LANE_CHANGE_TIME_MAX, DesireHelper
+from openpilot.selfdrive.heliora.sunnypilot.relc import RoadEdgeLaneChangeController
 
 Desire, Direction, State = log.Desire, log.LaneChangeDirection, log.LaneChangeState
 
 
 def car(blinker="none", v=25.0, blocked="none", torque=0.0):
   return SimpleNamespace(vEgo=v, leftBlinker=blinker in ("left", "both"), rightBlinker=blinker in ("right", "both"), steeringPressed=torque != 0.0,
-                         steeringTorque=torque, leftBlindspot=blocked == "left", rightBlindspot=blocked == "right")
+                         steeringTorque=torque, brakePressed=False, leftBlindspot=blocked == "left", rightBlindspot=blocked == "right")
 
 
 def run(helper, cs, frames=1, prob=0.5, **kwargs):
@@ -260,3 +261,103 @@ def test_a_change_finished_without_the_indicator_switches_off(side):
   assert helper.lane_change_state == State.laneChangeStarting
   run(helper, car(), prob=0.0)
   assert (helper.lane_change_state, helper.lane_change_direction, helper.desire) == (State.off, Direction.none, Desire.none)
+
+
+SECOND = int(1.0 / DT_MDL)
+SLOW = LANE_CHANGE_SPEED_MIN - 2.0
+TURN = {"left": Desire.turnLeft, "right": Desire.turnRight}
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_the_indicator_alone_starts_a_change_after_a_second(side):
+  helper = run(DesireHelper(), car(side), SECOND - 1, follow_indicator=True)
+  assert helper.lane_change_state == State.preLaneChange
+  run(helper, car(side), 4, follow_indicator=True)
+  assert (helper.lane_change_state, helper.lane_change_direction) == (State.laneChangeStarting, DIRECTION[side])
+
+
+def test_one_indicator_is_one_change():
+  helper = run(DesireHelper(), car("left"), SECOND + 3, follow_indicator=True)
+  run(helper, car("left"), 20, prob=0.0, follow_indicator=True)
+  run(helper, car("left"), 10 * SECOND, prob=0.0, follow_indicator=True)
+  assert helper.lane_change_state == State.preLaneChange
+  run(helper, car(), 2, follow_indicator=True)
+  run(helper, car("left"), SECOND + 3, follow_indicator=True)
+  assert helper.lane_change_state == State.laneChangeStarting
+
+
+@pytest.mark.parametrize("camera", [False, True])
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_a_car_beside_holds_the_change_until_a_second_after_it_left(side, camera):
+  blocked = {f"{side}_multicam_blocked": True} if camera else {}
+  busy = car(side, blocked="none" if camera else side)
+  helper = run(DesireHelper(), busy, 10 * SECOND, follow_indicator=True, **blocked)
+  assert helper.lane_change_state == State.preLaneChange
+  run(helper, car(side), SECOND - 1, follow_indicator=True)
+  assert helper.lane_change_state == State.preLaneChange
+  run(helper, car(side), 3, follow_indicator=True)
+  assert helper.lane_change_state == State.laneChangeStarting
+
+
+def test_an_aborted_change_does_not_start_again_by_itself():
+  helper = run(DesireHelper(), car("left"), SECOND + 3, follow_indicator=True)
+  run(helper, car("left", blocked="left"), follow_indicator=True)
+  run(helper, car("left"), 5 * SECOND, follow_indicator=True)
+  assert helper.lane_change_state == State.preLaneChange
+
+
+def test_no_change_over_the_edge_of_the_road_without_a_nudge():
+  helper = run(DesireHelper(), car("right"), 10 * SECOND, follow_indicator=True, right_edge=True, auto_lane_change_dir="right")
+  assert helper.lane_change_state == State.preLaneChange
+  run(helper, car("right", torque=-2.0), follow_indicator=True, right_edge=True)
+  assert helper.lane_change_state == State.laneChangeStarting
+
+
+def test_switching_sides_waits_again():
+  helper = run(DesireHelper(), car("left"), SECOND - 2, follow_indicator=True)
+  run(helper, car("right"), 5, follow_indicator=True)
+  assert helper.lane_change_state == State.preLaneChange
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_the_indicator_turns_at_low_speed(side):
+  helper = DesireHelper()
+  seen = [run(helper, car(side, v=SLOW), follow_indicator=True).desire for _ in range(200)]
+  assert set(seen) == {TURN[side], Desire.none} and seen.count(Desire.none) == 2, "the request is repeated, or the model would forget it"
+  assert run(helper, car(v=SLOW), follow_indicator=True).desire == Desire.none
+  assert run(DesireHelper(), car(side, v=SLOW), 5).desire == Desire.none, "off without the option"
+  assert run(DesireHelper(), car(side, v=SLOW, blocked=side), 5, follow_indicator=True).desire == Desire.none
+  assert run(DesireHelper(), car(side, v=SLOW), 5, follow_indicator=True, **{f"{side}_lane": True}).desire == Desire.none, "a lane is not a side road"
+  assert run(DesireHelper(), car("both", v=SLOW), 5, follow_indicator=True).desire == Desire.none
+  helper = DesireHelper()
+  helper.update(car(side, v=SLOW), False, 0.0, follow_indicator=True)
+  assert helper.desire == Desire.none, "never while not steering"
+
+
+def test_the_indicator_beats_the_route():
+  assert run(DesireHelper(), car("right", v=SLOW), 5, follow_indicator=True, nav_desire="turnLeft").desire == Desire.turnRight
+
+
+def test_slowing_for_a_side_road_changes_from_waiting_to_turning():
+  helper = run(DesireHelper(), car("right"), 5 * SECOND, follow_indicator=True, right_edge=True)
+  run(helper, car("right", v=SLOW), 2, follow_indicator=True)
+  assert (helper.lane_change_state, helper.desire) == (State.off, Desire.turnRight)
+
+
+def test_road_edge():
+  """The road ends on the right: a sure edge close by and no lane line beyond it."""
+  edges = [SimpleNamespace(y=[-7.0]), SimpleNamespace(y=[2.5])]
+  relc = RoadEdgeLaneChangeController()
+  for _ in range(SECOND + 2):
+    relc.update([0.3, 0.1], [0.9, 1.0, 1.0, 0.05], 25.0, edges)
+  assert (relc.left_edge_detected, relc.right_edge_detected) == (False, True)
+  for _ in range(SECOND):
+    relc.update([0.3, 0.1], [0.9, 1.0, 1.0, 0.9], 25.0, edges)
+  assert not relc.right_edge_detected
+
+
+def test_an_indicator_for_the_route_starts_nothing_by_itself():
+  """In a roundabout or before an exit the driver indicates for that, not for a lane change."""
+  helper = run(DesireHelper(), car("right"), 5 * SECOND, follow_indicator=True, auto_lane_change_dir="hold")
+  assert helper.lane_change_state == State.preLaneChange
+  assert run(DesireHelper(), car("left", v=SLOW), 5, follow_indicator=True, auto_lane_change_dir="hold").desire == Desire.none
