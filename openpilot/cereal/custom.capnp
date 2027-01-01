@@ -157,7 +157,13 @@ struct CustomReserved6 @0xf98d843bfd7004a3 {
 struct CustomReserved7 @0xb86e6369214c01c8 {
 }
 
-struct CustomReserved8 @0xf416ec09499d9d19 {
+# Whether the microphone hears an emergency vehicle. Written by sirend. It never holds any sound.
+struct HelioraSiren @0xf416ec09499d9d19 {
+  available @0 :Bool;           # false when no model is loaded, the microphone is silent or the detectors are paused
+  fallbackReason @1 :Text;
+  heard @2 :Bool;
+  score @3 :Float32;            # of the last second, 0 to 1. Not a probability
+  inferenceMs @4 :Float32;
 }
 
 struct CustomReserved9 @0xa1680744031fdb2d {

@@ -667,6 +667,15 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 2.),
   },
 
+  # The microphone heard an emergency vehicle, see heliora/siren.py
+  EventName.sirenHeard: {
+    ET.WARNING: Alert(
+      "Siren Heard",
+      "Make Way When It Is Safe",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 2.),
+  },
+
   # Thrown when the fan is driven at >50% but is not rotating
   EventName.fanMalfunction: {
     ET.PERMANENT: NormalPermanentAlert("Fan Malfunction", "Contact comma.ai/support"),
