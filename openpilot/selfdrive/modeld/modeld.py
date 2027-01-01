@@ -634,11 +634,13 @@ def main(demo=False):
         auto_dir, nav_desire, follow_indicator = "none", "none", False
       mv2 = modelv2_send.modelV2
       road_edges.update(mv2.roadEdgeStds, mv2.laneLineProbs, v_ego, mv2.roadEdges)
+      sides_known = CP.brand != "tesla" or last_das_vision.valid  # CarState keeps Tesla's last blind spot warning for seconds after it stops
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob,
                 left_multicam_blocked=left_mc_blocked, right_multicam_blocked=right_mc_blocked,
                 auto_lane_change_dir=auto_dir, nav_desire=nav_desire, follow_indicator=follow_indicator,
                 left_edge=road_edges.left_edge_detected, right_edge=road_edges.right_edge_detected,
-                left_lane=mv2.laneLineProbs[0] > 0.5, right_lane=mv2.laneLineProbs[3] > 0.5)
+                left_lane=mv2.laneLineProbs[0] > 0.5, right_lane=mv2.laneLineProbs[3] > 0.5,
+                left_known=sides_known, right_known=sides_known)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 
