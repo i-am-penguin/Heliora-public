@@ -3,14 +3,13 @@
 The driving model's own road edges are trained for marked roads. On recorded unmarked streets they miss a parked car by
 1.4 m and a kerb by 0.4 m (median). This uses PIDNet-S (MIT licence, trained on Cityscapes) instead, which labels every pixel.
 """
-import importlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from openpilot.common.hardware import PC
+from openpilot.selfdrive.heliora import vision_runtime
 
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "heliora_road.onnx"
 LOOKS_PER_SECOND = 2.0
@@ -39,33 +38,13 @@ class RoadEdges:
 
 
 class RoadNet:
-  """Runs the model on the comma's CPU through vision_runtime.py, which keeps it out of the way of the driving model."""
-  def __init__(self, model_path: Path = MODEL_PATH, threads: int = 1) -> None:
+  def __init__(self, model_path: Path = MODEL_PATH) -> None:
     self.session: Any = None
-    self.runtime: Any = None
-    self.fallback_reason = "no road model"
-    if not model_path.exists():
-      return
+    self.fallback_reason = ""
     try:
-      try:
-        runtime = importlib.import_module("openpilot.selfdrive.heliora.vision_runtime")
-      except ImportError:
-        runtime = None
-      if runtime is not None:
-        self.session = self.runtime = runtime.load(model_path, LOOKS_PER_SECOND)
-      elif PC:
-        ort = importlib.import_module("onnxruntime")
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = threads
-        self.session = ort.InferenceSession(str(model_path), sess_options=options, providers=["CPUExecutionProvider"])
-      else:
-        self.fallback_reason = "nothing to run the road model with"
+      self.session = vision_runtime.load(model_path, LOOKS_PER_SECOND)
     except Exception as exc:
       self.fallback_reason = f"road model failed to load: {exc}"
-
-  def due(self) -> bool:
-    """Whether the driving software leaves time for a look now."""
-    return self.runtime is None or self.runtime.due()
 
   @property
   def available(self) -> bool:

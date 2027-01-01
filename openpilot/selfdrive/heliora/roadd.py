@@ -57,8 +57,8 @@ def main() -> None:
       continue
     last_frame = vipc.frame_id
     sm.update(0)
-    if not net.due():
-      pm.send("helioraRoadEdges", make_message(None, "the driving software needs the processor"))
+    if not net.session.due():
+      pm.send("helioraRoadEdges", make_message(None, net.session.paused_for or "waiting for the other detectors"))
       continue
     calib = sm["extrinsicsCalibration"]
     path = sm["modelV2"].position

@@ -29,8 +29,7 @@ publishes into a 384x128 picture that starts just above the horizon: 1.15 billio
 picture finds a kerb at 20 m more often (48% within 0.5 m, against 33%), but costs 3.8 billion.
 
 It runs on the comma's main processor through `openpilot/selfdrive/heliora/vision_runtime.py`, which makes it wait when the
-driving model or the planner is short of time. Without that file the process reports that it is unavailable and the car
-drives as before.
+driving model or the planner is short of time.
 
 ## Results
 

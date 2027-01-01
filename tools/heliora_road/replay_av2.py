@@ -202,7 +202,7 @@ def main() -> None:
   parser.add_argument("--start", type=float, default=0.0, help="m to the right of the human's line")
   parser.add_argument("--threads", type=int, default=2)
   args = parser.parse_args()
-  net = RoadNet(threads=args.threads)
+  net = RoadNet()
   if not net.available:
     raise SystemExit(net.fallback_reason)
   for name in args.logs:
