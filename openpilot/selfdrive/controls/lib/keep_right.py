@@ -176,7 +176,8 @@ class KeepRight:
     """Free room to the left and right of the path. None if it isn't seen well enough or keeping right makes no sense."""
     lookahead = float(np.clip(LOOKAHEAD_TIME * v_ego, *LOOKAHEAD_RANGE))
     self.narrowest = self.narrowest_left = None
-    if self.scan_age > MAX_SCAN_AGE or not len(model.position.x) or len(model.laneLineProbs) != 4 or len(model.roadEdges) != 2 or max(model.laneLineProbs) > CLEAR_LINE_PROB:
+    complete = len(model.position.x) > 0 and len(model.laneLineProbs) == 4 and len(model.roadEdges) == 2
+    if self.scan_age > MAX_SCAN_AGE or not complete or max(model.laneLineProbs) > CLEAR_LINE_PROB:
       return None, None
     left = steady_room(self.left.room(model.position, lookahead, -1.0)[1])
     right = steady_room(self.right.room(model.position, lookahead, 1.0)[1])
