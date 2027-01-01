@@ -50,7 +50,7 @@ Status key: **works** = acts with speed control off too. **speed control** = wor
 | Speed profiles, follow distance | speed control | openpilot's driving personality sets the distance. |
 | Auto max speed | speed control | Never above Tesla's fused limit or the map limit. It brakes gently down to a lower limit. |
 | Rain | speed control | Caps at 80 km/h when the wipers keep moving for 10 s (`DAS_bodyControls`). v6 used `UI_warning.wiperSettings`, which reads the same in dry weather, so it saw rain on every drive. |
-| Fog, sand, night | not working | Fog signs need the camera sign detector. Nothing detects sand or darkness. |
+| Fog, dust, glare, dirty lens | speed control | The road camera loses contrast around the horizon (`visibility.py`, no model). If that lasts 4 to 8 s, the driver gets an alert and the speed is capped at 80 km/h, or 60 km/h when the view is below about 100 m. The alert works without speed control. Darkness alone does not count. |
 | Driver unresponsive | speed control | openpilot slows down, Heliora continues to a stop. It cannot switch on the hazard lights. |
 | Driver monitoring | works | openpilot's timing, unchanged. |
 | Toll gates | speed control | From the map: no stop, no lane change. |
@@ -243,7 +243,7 @@ Master `HelioraFSD` and the per-feature flags default **ON** because the FSD sce
 | `HelioraFSDNav` | 1 | Nav desires + offline router; also starts `navd` |
 | `HelioraFSDVRU` | 1 | Ped / cyclist / animal stop |
 | `HelioraFSDConstruction` | 1 | Cones, debris, pothole cap |
-| `HelioraFSDWeather` | 1 | Wiper / fog caps |
+| `HelioraFSDWeather` | 1 | Wiper, fog and poor visibility caps, and the visibility alert |
 | `HelioraFSDMRM` | 1 | Unresponsive slow-to-stop |
 | `HelioraFSDSpeedProfileEnable` | 1 | Chill / Standard / Hurry |
 | `HelioraFSDSpeedProfile` | 1 | 0 Chill, 1 Standard, 2 Hurry |

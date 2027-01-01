@@ -36,11 +36,13 @@ from openpilot.selfdrive.heliora.sunnypilot.green_light import GreenLightAlert
 from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
 from openpilot.selfdrive.heliora.uae_roundabout import RoundaboutMonitor, actors_from_tracks
 from openpilot.selfdrive.heliora.uae_rules import UAE_TZ, active_school_limit_kph, resolve_emirate
+from openpilot.selfdrive.heliora.visibility import View
 
 
 UNPROTECTED_TYPES = ("turn", "end of road", "uturn", "roundabout", "rotary")
 MERGE_ZONE_M = 400.0
 SIREN_MAX_AGE_S = 2.0
+VIEW_MAX_AGE_S = 2.0
 
 
 def _pbool(params, key: str, default: bool = False) -> bool:
@@ -201,6 +203,16 @@ class FSDRuntime:
       return False
 
   @staticmethod
+  def _view(sm) -> View:
+    try:
+      age = (sm.logMonoTime["carState"] - sm.logMonoTime["helioraVisibility"]) * 1e-9
+      if sm.seen["helioraVisibility"] and age < VIEW_MAX_AGE_S:
+        return View(sm["helioraVisibility"].view.raw)
+    except Exception:
+      pass
+    return View.good
+
+  @staticmethod
   def _nav_age_s(sm) -> float:
     try:
       age = (sm.logMonoTime["carState"] - sm.logMonoTime["navInstruction"]) * 1e-9
@@ -338,6 +350,7 @@ class FSDRuntime:
       pass
 
     inp.siren = self._siren_heard(sm)
+    inp.view = self._view(sm)
 
     if self._fleet is not None:
       refresh = False

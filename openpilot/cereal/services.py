@@ -99,6 +99,7 @@ _services: dict[str, tuple] = {
   "helioraObjectTracks": (True, 20., None, QueueSize.MEDIUM),
   "helioraMultiCamPerception": (True, 20., None, QueueSize.MEDIUM),
   "helioraSpeedBumps": (True, 10.),
+  "helioraVisibility": (True, 2., 2),
   "helioraSiren": (False, 2.),  # not logged. Only the alert for the driver is
 }
 SERVICE_LIST = {name: Service(*vals) for
