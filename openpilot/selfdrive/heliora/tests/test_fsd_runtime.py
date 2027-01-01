@@ -71,8 +71,13 @@ def test_tesla_flags(key, name):
 
 
 def test_traffic_light_and_stop_line():
-  inp = inputs(LiveSM(), HelioraDASTrafficLight=TL_RED, HelioraDASStopLineM=42.5)
-  assert (inp.traffic_light, inp.stop_line_m) == (TL_RED, 42.5)
+  runtime = FSDRuntime(MemoryParams({"HelioraDASTrafficLight": TL_RED, "HelioraDASStopLineM": 42.5}))
+  inp = runtime.build_inputs(LiveSM())
+  assert (inp.traffic_light, inp.stop_line_m) == (TL_RED, math.inf), "the car has not driven towards it yet"
+  for i in range(6):  # 25 m/s
+    runtime.params.put("HelioraDASStopLineM", 42.5 - 1.25 * (i + 1))
+    inp = runtime.build_inputs(LiveSM())
+  assert inp.stop_line_m == pytest.approx(35.0)
   assert math.isinf(inputs(LiveSM(), HelioraDASStopLineM=0.0).stop_line_m), "0 means no line, not a line at the bumper"
 
 
