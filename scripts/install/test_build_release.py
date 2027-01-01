@@ -9,7 +9,7 @@ import heliora_verify_release as verify
 
 ROOT = Path(__file__).parents[2]
 NEEDED = [
-  *verify.EXECUTABLES, *verify.LIBRARIES, *verify.SCRIPTS, "prebuilt", "INSTALL.md",
+  *verify.EXECUTABLES, *verify.LIBRARIES, *verify.SCRIPTS, verify.DETECTOR_RUNNER, "prebuilt", "INSTALL.md",
   "openpilot/selfdrive/modeld/models/driving_tinygrad.safetensors",
   "openpilot/selfdrive/modeld/models/dmonitoring_model_tinygrad.safetensors",
   "panda/board/obj/panda_h7.bin.signed",
@@ -17,6 +17,7 @@ NEEDED = [
   "tools/heliora_tapbox/protocol.py",
   "openpilot/selfdrive/heliora/models/heliora_objects.onnx",
   "openpilot/selfdrive/heliora/models/heliora_cones.onnx",
+  "openpilot/selfdrive/heliora/models/heliora_uae_signs.onnx",
 ]
 
 
