@@ -44,6 +44,7 @@ DESCRIPTIONS = {
   ),
   "HelioraStopSigns": tr_noop(
     "Stop at stop signs that the road camera sees. The car stays stopped until you tap the accelerator. " +
+    "It also slows for give way signs, and stops for a school bus with its stop sign out. " +
     "Works only when openpilot controls the speed. The accelerator always overrides."
   ),
   "HelioraFSD": tr_noop(

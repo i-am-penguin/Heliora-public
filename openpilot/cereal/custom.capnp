@@ -113,6 +113,13 @@ struct HelioraObjectTracks @0xaedffd8f31e7b55d {
     prob @3 :Float32;
     red @4 :Float32;        # of the sign's face
     corners @5 :Float32;    # 0 when they are part of the sign, 1 when they are background
+    kind @6 :Kind;
+
+    enum Kind {
+      stop @0;
+      giveWay @1;
+      stopArm @2;  # on the side of a school bus
+    }
   }
 }
 
