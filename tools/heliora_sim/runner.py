@@ -62,6 +62,15 @@ def render_markdown(report: dict) -> str:
       f"{r['lane_departures']} | {r['lat_jerk_rms_mps3']:.3f} | {r['disengagements']} | {gap_str} | **{r['status']}** | {r['notes']} |"
     )
   lines.append("")
+  if "ghost_swerve" in report:
+    gs = report["ghost_swerve"]["summary"]
+    lines.extend(["", "## Ghost swerves", "",
+                  f"**{'PASS' if gs['passed'] else 'FAIL'}**: {gs['ghost_swerves']} ghost-swerve runs in {gs['runs']} runs (required: 0).", ""])
+    if gs.get("scenarios"):
+      lines.extend(["| Scenario | Mode | Ghost swerves | Near misses | Max deviation (m) |", "|---|---|---:|---:|---:|"])
+      for row in gs["scenarios"]:
+        dev = "—" if row["max_deviation_m"] is None else f"{row['max_deviation_m']:.3f}"
+        lines.append(f"| {bt}{row['scenario']}{bt} | {row['mode']} | {row['ghost_swerves']} | {row['near_misses']} | {dev} |")
   return "\n".join(lines)
 
 
@@ -69,6 +78,8 @@ def main() -> int:
   parser = argparse.ArgumentParser(description="Run Heliora headless simulation validation suite")
   parser.add_argument("--branch", default="master", help="Branch name label for report")
   parser.add_argument("--target-repo", default=str(REPO_ROOT_SUITE), help="Path to checked-out target branch repo")
+  parser.add_argument("--ghost-swerve", action="store_true", help="also run the ghost-swerve gate; requires exactly zero ghost swerves")
+  parser.add_argument("--ghost-swerve-seeds", type=int, default=3)
   parser.add_argument("--out-dir", default=str(REPO_ROOT_SUITE / "sim_reports"), help="Output directory for JSON + MD reports")
   args = parser.parse_args()
 
@@ -79,6 +90,29 @@ def main() -> int:
   results = [run_scenario(spec, stack) for spec in scenarios]
   results.append(run_route_replay_check(stack))
   results.extend(run_uae_perception_scenarios(stack))
+  ghost_report = None
+  ghost_failed = 0
+  if args.ghost_swerve:
+    import tempfile
+    target = Path(args.target_repo).resolve()
+    ghost_script = target / "tools" / "heliora_sim" / "ghost_swerve_scenarios.py"
+    with tempfile.TemporaryDirectory(prefix="heliora-ghost-") as tmp:
+      ghost_path = Path(tmp) / "report.json"
+      env = {**os.environ, "HELIORA_TARGET_REPO": str(target),
+             "PYTHONPATH": os.pathsep.join([str(target), str(target / "opendbc_repo"), str(REPO_ROOT_SUITE), os.environ.get("PYTHONPATH", "")])}
+      if ghost_script.exists():
+        proc = subprocess.run([sys.executable, str(ghost_script), "--seeds", str(args.ghost_swerve_seeds), "--mode", "both",
+                               "--workers", str(min(4, os.cpu_count() or 1)), "--json", str(ghost_path)], cwd=str(target), env=env, check=False)
+        if ghost_path.exists():
+          ghost_report = json.loads(ghost_path.read_text())
+        else:
+          ghost_report = {"summary": {"passed": False, "ghost_swerves": 0, "runs": 0}, "results": []}
+        ghost_ok = proc.returncode == 0 and ghost_report["summary"]["passed"]
+      else:
+        ghost_report = {"summary": {"passed": False, "ghost_swerves": 0, "runs": 0}, "results": []}
+        ghost_ok = False
+    if not ghost_ok:
+      ghost_failed = max(1, sum(bool(r.get("ghost_swerve") or r.get("problems")) for r in ghost_report["results"]))
 
   runtime_s = time.perf_counter() - t0
   passed = sum(1 for r in results if r["status"] == "PASS")
@@ -108,15 +142,17 @@ def main() -> int:
       "runtime_s": round(runtime_s, 3),
     },
     "summary": {
-      "total": len(results),
-      "passed": passed,
+      "total": len(results) + (len(ghost_report["results"]) if ghost_report is not None else 0),
+      "passed": passed + (sum(not (r.get("ghost_swerve") or r.get("problems")) for r in ghost_report["results"]) if ghost_report is not None else 0),
       "warned": warned,
-      "failed": failed,
+      "failed": failed + ghost_failed,
     },
     "results": results,
   }
 
   out_dir = Path(args.out_dir)
+  if ghost_report is not None:
+    report["ghost_swerve"] = ghost_report
   out_dir.mkdir(parents=True, exist_ok=True)
   safe_branch = args.branch.replace("/", "__").replace(" ", "_")
   json_path = out_dir / f"{safe_branch}_report.json"
@@ -129,7 +165,7 @@ def main() -> int:
   print(md_text)
   print(f"Saved JSON report: {json_path}")
   print(f"Saved MD report  : {md_path}")
-  return 0 if failed == 0 else 1
+  return 0 if failed == 0 and ghost_failed == 0 else 1
 
 
 if __name__ == "__main__":

@@ -83,6 +83,9 @@ jobs:
     - name: Handover scenarios
       if: ${{ !cancelled() }}
       run: python tools/heliora_sim/handover_eval.py | tee handover.txt
+    - name: Ghost swerve scenarios
+      if: ${{ !cancelled() && hashFiles('tools/heliora_sim/ghost_swerve_scenarios.py') != '' }}
+      run: python tools/heliora_sim/ghost_swerve_scenarios.py --seeds 3 --mode both --workers "$(nproc)" --json sim_ci/ghost_swerve.json | tee ghost_swerve.txt
     - name: Laneless scenarios
       if: ${{ !cancelled() }}
       run: python tools/heliora_sim/laneless_eval.py | tee laneless.txt
@@ -99,7 +102,7 @@ jobs:
       if: ${{ !cancelled() }}
       run: |
         {
-          for f in gate fsd nav traffic handover laneless; do
+          for f in gate fsd nav traffic handover laneless ghost_swerve; do
             if [ -f "$f.txt" ]; then echo "- **$f**: $(tail -n 1 "$f.txt")"; fi
           done
           if [ -f sim_ci/ci_report.md ]; then cat sim_ci/ci_report.md; fi
@@ -111,5 +114,6 @@ jobs:
         name: heliora-sim-reports
         path: |
           sim_ci/ci_report.*
+          sim_ci/ghost_swerve.json
           side.json
         retention-days: 14
