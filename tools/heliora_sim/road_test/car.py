@@ -23,6 +23,7 @@ from opendbc.car.structs import car
 from openpilot.cereal import custom, log
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.controls.lib.heliora_detector.tracker import FAST_V
+from openpilot.selfdrive.controls.lib.evasive_steer import EvasiveSteerController
 from openpilot.selfdrive.controls.lib.road_obstacles import RoadObstacles, lane_middle
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA, RadarD
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -290,7 +291,7 @@ class Car:
     self.radard = RadarD()
     self.camera = Camera(sc)
     self.detector = Detector(sc.seed, sc.weather)
-    self.road_obstacles, self.in_lane_pass = RoadObstacles(), InLanePass()
+    self.road_obstacles, self.in_lane_pass, self.evasive_steer = RoadObstacles(), InLanePass(), EvasiveSteerController()
     detector_on = "HelioraObjectDetector" in self.options
     self.sm = Messages()
     self.sm.alive["helioraObjectTracks"] = detector_on
@@ -306,6 +307,7 @@ class Car:
     stack.car_controller.frame = 0
     self.reported: set[str] = set()  # road users that the planner was told about
     self.shift = 0.0
+    self.evasive_active = False
     self.raw_curvature = self.curvature = 0.0
     self.steer_limited = False
     self.frame = 0
@@ -379,16 +381,26 @@ class Car:
     from openpilot.selfdrive.controls.lib import heliora_longitudinal_safety as safety
     safety.ESCAPE_REQUEST_D = 0.0  # planner and steering are separate processes on the car, so this request never arrives
     self.shift = 0.0
+    self.evasive_active = False
     if "HelioraLateralBuffer" in self.options:
       left, right = (SimpleNamespace(x=[0.0, 200.0], y=[ego.d + side] * 2) for side in (-LANE_M / 2, LANE_M / 2))
       self.road_obstacles.update(sm["helioraObjectTracks"], ego.v, *lane_middle(left, right))
       offset = self.in_lane_pass.update((), left, right, ego.v, DT_MODEL, self.road_obstacles.to_pass())
       self.shift = eval_lateral_buffer(self.stack, sm["carState"], DT_MODEL, LANE_M, requested_offset=offset)
 
+    evasive_offset = 0.0
+    if "HelioraLateralBuffer" in self.options:
+      obj_tracks = sm["helioraObjectTracks"] if "HelioraObjectDetector" in self.options else None
+      evasive_offset = self.evasive_steer.update(ego.v, ego.d, sm["radarState"], obj_tracks, left_bsm, right_bsm)
+    self.evasive_active = self.evasive_steer.active
+    target_d = evasive_offset if (self.evasive_active or abs(evasive_offset) > 0.05) else self.shift
+
     v = max(6.0, ego.v)
     preview = max(6.0, min(28.0, 0.35 * ego.v + 4.0))
     k = 0.55 * road.curvature_at(ego.s) + 0.45 * road.curvature_at(ego.s + preview)
-    self.raw_curvature = -(k + 0.95 ** 2 / v ** 2 * (self.shift - ego.d) - 2.0 * 0.95 ** 2 / v * ego.psi)
+    wn = float(np.interp(v, [14.0, 22.0], [2.25, 1.65])) if self.evasive_active else 0.95
+    damp = 2.0 * wn / v if self.evasive_active else 2.0 * 0.95 ** 2 / v
+    self.raw_curvature = -(k + wn ** 2 / v ** 2 * (target_d - ego.d) - damp * ego.psi)
 
   def update(self, t: float, ego: EgoState, actors: list[Actor], road: Road, left_bsm: bool, right_bsm: bool) -> tuple[float, float]:
     """Steering angle and acceleration that reach the actuators."""

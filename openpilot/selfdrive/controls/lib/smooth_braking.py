@@ -35,9 +35,9 @@ EARLY_BRAKE_MAX = 2.5  # m/s^2, harder braking is left to the MPC
 BRAKE_JERK_BP = [5.0, 20.0]  # m/s
 BRAKE_JERK_V = [4.0, 2.0]  # m/s^3, 20% inside ISO 15622 because a 20 Hz command ripples
 RELEASE_JERK = 2.5  # m/s^3
-URGENCY_BP = [1.8, 2.4, 2.8]  # m/s^2 of braking needed
+URGENCY_BP = [2.0, 2.5, 2.9]  # m/s^2 of braking needed
 URGENCY_V = [1.0, 2.0, 8.0]  # jerk cap multiplier, no cap at all above the last point
-URGENT_TTC_BP = [3.5, 5.0]  # s, no jerk cap below the first point
+URGENT_TTC_BP = [3.2, 4.8]  # s, no jerk cap below the first point
 URGENT_HEADWAY = 1.0  # s, no jerk cap this close behind a lead that is braking
 URGENT_LEAD_ACCEL = -1.0  # m/s^2
 
@@ -149,8 +149,10 @@ class StandstillHold:
   Behind a lead that still looks stopped it takes a longer steady "go", so speed noise does not let the brakes go.
   """
   LEAD_MOVING_V = 0.7  # m/s, above the speed noise of a stopped lead
+  CLOSE_LEAD_M = 12.0  # m, a stopped lead closer than this cannot vanish safely
   RELEASE_T = 0.1  # s
   STOPPED_LEAD_RELEASE_T = 0.5  # s
+  LOST_STOPPED_LEAD_RELEASE_T = 3.5  # s
 
   def __init__(self, dt=DT_MDL):
     self.dt = dt
@@ -159,10 +161,23 @@ class StandstillHold:
   def reset(self):
     self.go_t = 0.0
     self.holding = False
+    self.had_close_stopped_lead = False
 
   def update(self, should_stop: bool, standstill: bool, lead) -> bool:
     self.go_t = 0.0 if should_stop else self.go_t + self.dt
-    lead_stopped = lead is not None and lead.present and lead.vLead < self.LEAD_MOVING_V
-    release_t = self.STOPPED_LEAD_RELEASE_T if lead_stopped else self.RELEASE_T
+    lead_present = lead is not None and lead.present
+    lead_stopped = lead_present and lead.vLead < self.LEAD_MOVING_V
+    if standstill and lead_stopped and lead.dRel < self.CLOSE_LEAD_M:
+      self.had_close_stopped_lead = True
+    elif not standstill or (lead_present and lead.vLead >= self.LEAD_MOVING_V):
+      self.had_close_stopped_lead = False
+    if lead_stopped:
+      release_t = self.STOPPED_LEAD_RELEASE_T
+    elif not lead_present and self.had_close_stopped_lead:
+      release_t = self.LOST_STOPPED_LEAD_RELEASE_T
+    else:
+      release_t = self.RELEASE_T
     self.holding = should_stop or (self.holding and standstill and self.go_t < release_t - 1e-6)
+    if not self.holding:
+      self.had_close_stopped_lead = False
     return self.holding

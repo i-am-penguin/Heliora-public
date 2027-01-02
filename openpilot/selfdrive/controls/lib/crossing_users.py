@@ -53,16 +53,34 @@ class _Crosser:
   raw: tuple[float, float] = (0.0, 0.0)
   appeared: bool = False  # close by, from behind something
 
-  def fit(self) -> tuple[np.ndarray, np.ndarray, float, float] | None:
-    """The line through all looks: its middle and slope in time, along the road and across it. Then the expected noise of
-    one look across the road, and of the slope."""
-    looks = np.array(self.looks)
+  @staticmethod
+  def _fit_window(looks: np.ndarray) -> tuple[np.ndarray, np.ndarray, float, float] | None:
     if len(looks) < 3 or looks[-1, 0] - looks[0, 0] < 0.25:
       return None
     middle = looks.mean(axis=0)
     t = looks[:, 0] - middle[0]
+    tt = float(t @ t)
+    if tt < 1e-6:
+      return None
     noise = SIDE_NOISE_M + SIDE_NOISE_RATIO * abs(float(middle[2])) + FRESH_NOISE * float(middle[4])
-    return middle, t @ (looks - middle) / (t @ t), noise, noise / math.sqrt(t @ t)
+    return middle, t @ (looks - middle) / tt, noise, noise / math.sqrt(tt)
+
+  def fit(self, allow_short: bool = True) -> tuple[np.ndarray, np.ndarray, float, float] | None:
+    """The line through all looks, or the recent 0.85 s window when somebody just started stepping toward our path."""
+    looks = np.array(self.looks)
+    full = self._fit_window(looks)
+    if full is None or not allow_short:
+      return full
+    recent = looks[looks[-1, 0] - looks[:, 0] <= 0.85]
+    if len(recent) < len(looks):
+      short = self._fit_window(recent)
+      if short is not None:
+        _, slope_s, _, err_s = short
+        _, slope_f, _, _ = full
+        y_now = float(looks[-1, 2])
+        if slope_s[2] * y_now < 0.0 and abs(slope_s[2]) > abs(slope_f[2]) + 0.6 * err_s:
+          return short
+    return full
 
 
 def _chance_in_way(y: float, reach: float, error: float) -> float:
@@ -134,7 +152,19 @@ class CrossingUsers:
       cls = str(getattr(tr, "class"))
       if tr.prob < MIN_PROB or tr.occluded or tr.dRel <= 0.4 or cls not in CLASSES:
         continue
-      c = self.seen.setdefault((tr.trackId, cls), _Crosser(appeared=tr.dRel < APPEARS_T * v_ego))
+      key = (tr.trackId, cls)
+      if key not in self.seen:
+        donor = None
+        if cls in ("pedestrian", "animal", "cyclist"):
+          s_now = self.travelled + tr.dRel - RADAR_TO_CAMERA
+          y_now = tr.yRel + (float(np.interp(tr.dRel, path_x, path_y)) if len(path_x) and len(path_x) == len(path_y) else 0.0)
+          for (_, ocls), oc in self.seen.items():
+            if ocls == cls and oc.looks and self.t - oc.looks[-1][0] < 0.5:
+              if abs(oc.looks[-1][1] - s_now) < 3.0 and abs(oc.looks[-1][2] - y_now) < 1.2:
+                donor = oc
+                break
+        self.seen[key] = _Crosser(looks=deque(donor.looks), appeared=donor.appeared) if donor is not None else _Crosser(appeared=tr.dRel < APPEARS_T * v_ego)
+      c = self.seen[key]
       raw = (tr.dRel, tr.yRel)
       if raw == c.raw:
         continue  # it was the other camera's turn, or the track is no longer seen
@@ -160,15 +190,17 @@ class CrossingUsers:
     return out
 
   def _judge_first_look(self, cls: str, c: _Crosser, v_ego: float) -> None:
-    """Gentle pre-brake on a single close-range urban pop-out look while waiting for confirmation."""
-    if v_ego > 14.0:
+    """Gentle pre-brake on a single close-range pop-out look while waiting for confirmation."""
+    if v_ego > 23.0:
       return
     t0, s0, y0, _, y_std = c.looks[-1]
     d = s0 - self.travelled
     t_arrive = max(d, 0.0) / max(v_ego, 1.0)
-    if d <= -1.0 or d > 25.0 or t_arrive > APPEARS_T:
+    if d <= -1.0 or d > 55.0 or t_arrive > 3.0:
       return
     reach = ANIMAL_IN_WAY_M if cls == "animal" else IN_WAY_M
+    if v_ego > 14.0 and abs(y0) > reach:
+      return
     chance = _chance_will_be_in_way(y0, 0.0, self.t - t0, y_std, math.inf, t_arrive, reach, True)
     if chance > 0.30:
       self.maybe.append((Lead(max(d, 0.0), 0.0, 0.0), EASE_OFF_V[0]))
@@ -177,7 +209,7 @@ class CrossingUsers:
     vx, vy, error = 0.0, 0.0, math.inf
     recent = np.array(c.looks)[-3:]
     speed = v_ego  # no claim about the speed of a vehicle until it is measured
-    if (fit := c.fit()) is not None:
+    if (fit := c.fit(allow_short=(cls != "vehicle"))) is not None:
       _, (_, vx, vy, _, _), noise, error = fit
       speed = min(v_ego, max(0.0, vx) + SPEED_SIGMAS * error / noise * FRESH_NOISE * float(recent[:, 3].mean()))
       error *= self.noise_scale
@@ -190,24 +222,38 @@ class CrossingUsers:
       return
     if cls in ("pedestrian", "animal"):
       reach = ANIMAL_IN_WAY_M if cls == "animal" else IN_WAY_M
-      chance = _chance_will_be_in_way(float(recent[:, 2].mean()), vy, float(age.mean()), side_error, error, t_arrive, reach, c.appeared)
+      y_mean = float(recent[:, 2].mean())
+      y_eval = float(recent[-1, 2])
+      age_eval = float(self.t - recent[-1, 0])
+      first_y = float(np.mean([lk[2] for lk in list(c.looks)[:3]])) if len(c.looks) >= 4 else float(c.looks[0][2])
+      stepped_in = len(c.looks) >= 4 and abs(y_mean) < 2.6 and (abs(y_mean) < abs(first_y) - 0.6) and (y_mean * first_y >= 0.0 or abs(y_mean) < reach)
+      moving_in = stepped_in or ((vy * y_mean < 0.0) and abs(vy) > 0.65 and abs(y_mean) < 2.6)
+      y_use = y_eval if moving_in else y_mean
+      age_use = age_eval if moving_in else float(age.mean())
+      chance = _chance_will_be_in_way(y_use, vy, age_use, side_error, error, t_arrive, reach, c.appeared or moving_in)
       if chance > MAYBE_IN_WAY:
         user = Lead(max(d, 0.0), 0.0, 0.0)
-        if chance > SURE_IN_WAY:
+        sure_thr = 0.45 if (moving_in or abs(y_mean) < reach - 0.25) else SURE_IN_WAY
+        if chance > sure_thr:
           out.append(user)
         else:
-          self.maybe.append((user, float(np.interp(chance, [MAYBE_IN_WAY, SURE_IN_WAY], EASE_OFF_V))))
+          hardest = float(np.interp(chance, [MAYBE_IN_WAY, sure_thr], EASE_OFF_V))
+          if abs(y_mean) >= reach and not moving_in:
+            hardest = min(hardest, 1.1)
+          self.maybe.append((user, hardest))
       return
     if abs(vy) < vx or abs(vy) < MIN_LAT_V[cls]:
       return  # moves along the road, so the driving model has it as a lead
-    if abs(vy) < max(MIN_LAT_V[cls], MAYBE_SIGMAS * error):
+    m_sig = 1.8 if cls == "cyclist" else MAYBE_SIGMAS
+    s_sig = 2.4 if cls == "cyclist" else SURE_SIGMAS
+    if abs(vy) < max(MIN_LAT_V[cls], m_sig * error):
       vy = 0.0
     y = float(np.mean(recent[:, 2] + vy * age))
     reach = IN_WAY_M
     if not _in_way(y, vy, t_arrive, reach):
       return
     chance = _chance_in_way(y, reach, side_error)
-    if chance > SURE_IN_WAY or abs(vy) > SURE_SIGMAS * error:
+    if chance > SURE_IN_WAY or abs(vy) > s_sig * error:
       out.append(Lead(max(d, 0.0), 0.0, 0.0))
     elif chance > MAYBE_IN_WAY or vy != 0.0:
       self.maybe.append((Lead(max(d, 0.0), 0.0, 0.0), EASE_OFF_V[0]))
