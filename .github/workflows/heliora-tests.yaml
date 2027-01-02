@@ -85,7 +85,9 @@ jobs:
       run: python tools/heliora_sim/handover_eval.py | tee handover.txt
     - name: Laneless scenarios
       if: ${{ !cancelled() }}
-      run: python tools/heliora_sim/laneless_eval.py | tee laneless.txt
+      run: |
+        python tools/heliora_sim/laneless_eval.py | tee laneless.txt
+        python tools/heliora_sim/laneless_suite.py --seeds 0,1,2 --n-per-seed 5 --v7 | tee laneless_suite.txt
     - name: Side camera scenarios
       if: ${{ !cancelled() }}
       run: python tools/heliora_sim/side_fusion_eval.py --out side.json

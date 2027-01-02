@@ -149,6 +149,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CameraOffset", {PERSISTENT, FLOAT, "0.0"}},
     {"HelioraLateralBuffer", {PERSISTENT, BOOL, "0"}},
     {"HelioraKeepRight", {PERSISTENT, BOOL, "1"}},  // see tools/heliora_road/README.md
+    {"HelioraLanelessSafety", {PERSISTENT, BOOL, "1"}},  // v7 laneless sight-distance, blockage & track safety
     // Heliora extreme-mount robustness (extended calibration envelope, roll, wide fallback)
     {"HelioraMountRobust", {PERSISTENT, BOOL, "1"}},
     {"HelioraOnroadBlockers", {CLEAR_ON_MANAGER_START, STRING, ""}},  // why the device is offroad, comma separated

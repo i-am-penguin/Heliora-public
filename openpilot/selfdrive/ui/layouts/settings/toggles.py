@@ -34,6 +34,10 @@ DESCRIPTIONS = {
     "and parked cars. Does nothing at junctions and in open areas, and keeps to the middle of roads too narrow for two cars. " +
     "With alpha longitudinal it also slows for tight gaps and gives way where there is no room for two."
   ),
+  "HelioraLanelessSafety": tr_noop(
+    "On roads without lane markings, keep speed within sight distance at night and over crests, "
+    "use detector tracks and faster blockage confirmation for stopped obstacles, and avoid false slowing on wide roads."
+  ),
   "HelioraLongitudinalSafety": tr_noop(
     "Brake earlier for cutting-in vehicles, crossing pedestrians, and stationary leads, " +
     "using the full Tesla allowed deceleration range in emergencies. Does not change panda safety limits."
@@ -94,6 +98,12 @@ class TogglesLayout(Widget):
       "HelioraKeepRight": (
         lambda: tr("Keep Right Without Lane Lines"),
         DESCRIPTIONS["HelioraKeepRight"],
+        "warning.png",
+        False,
+      ),
+      "HelioraLanelessSafety": (
+        lambda: tr("Laneless Road Safety (v7)"),
+        DESCRIPTIONS["HelioraLanelessSafety"],
         "warning.png",
         False,
       ),

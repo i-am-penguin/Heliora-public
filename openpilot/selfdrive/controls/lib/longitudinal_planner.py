@@ -109,7 +109,7 @@ class LongitudinalPlanner:
     self.sign_maps = {"stop": StopSignMap(), "giveWay": StopSignMap(kind="give_way_signs")}
     self.seen_signs: list[SeenSign] | None = None  # set by plannerd when a new camera result arrives
     self.seen_signs_age = 0.0
-    self.free_road = FreeRoadSpeed(dt)  # plannerd gives it the road edges
+    self.free_road = FreeRoadSpeed(dt, v7_enabled=getattr(self, 'laneless_safety_enabled', True))  # plannerd gives it the road edges
 
   def update_uae_params(self):
     try:
@@ -138,6 +138,12 @@ class LongitudinalPlanner:
       self.stop_signs_enabled = self.params.get_bool("HelioraStopSigns") and self.CP.openpilotLongitudinalControl
     except UnknownKeyName:  # prebuilt params library from before this option
       self.stop_signs_enabled = False
+    try:
+      self.laneless_safety_enabled = self.params.get_bool("HelioraLanelessSafety")
+    except UnknownKeyName:  # prebuilt params library from before this option
+      self.laneless_safety_enabled = True
+    if hasattr(self, 'free_road'):
+      self.free_road.v7_enabled = self.laneless_safety_enabled
 
   def update_stop_signs(self, sm, v_ego, a_prev, path, engaged, fsd_out):
     """Upper limit on acceleration, and whether to stay stopped."""
@@ -312,6 +318,10 @@ class LongitudinalPlanner:
     candidates.append((a_bump, LongitudinalPlanSource.cruise, False))
     a_stop_sign, hold_at_sign = self.update_stop_signs(sm, v_ego, a_prev, path_xy, not reset_state, fsd_out)
     candidates.append((a_stop_sign, LongitudinalPlanSource.cruise, hold_at_sign))
+    if self.laneless_safety_enabled and object_tracks is not None and getattr(object_tracks, 'available', True):
+      self.free_road.update_tracks(getattr(object_tracks, 'tracks', None))
+    else:
+      self.free_road.update_tracks(None)
     a_free_road = self.free_road.update(sm['modelV2'], v_ego, sm['carState'].gasPressed)
     candidates.append((a_free_road, LongitudinalPlanSource.cruise, self.free_road.should_stop))
 
@@ -323,7 +333,8 @@ class LongitudinalPlanner:
       # Rear-cross awareness may only add braking, never raise accel above stock
       output_a_target = min(output_a_target, rear_cross_decel)
     # The model and the driver-unresponsive slowdown can see hazards that are not leads, so take their word on urgency
-    urgency = max(lead_urgency(v_ego, leads), -self.a_cruise, -output_a_target_e2e, -rear_cross_decel, -a_crossing)
+    free_road_urg = -a_free_road if (self.free_road.v7_enabled and self.free_road._emergency) else 0.0
+    urgency = max(lead_urgency(v_ego, leads), -self.a_cruise, -output_a_target_e2e, -rear_cross_decel, -a_crossing, free_road_urg)
     if self.mpc.crash_cnt > 0:
       urgency = float('inf')
     if not reset_state:

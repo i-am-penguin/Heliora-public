@@ -71,3 +71,71 @@ def test_the_gas_pedal_wins():
   limit(planner, v=1.0, clear_to=7.0)
   assert limit(planner, v=1.0, clear_to=7.0, seconds=0.1, gas=True) == NO_LIMIT
   assert limit(planner, v=1.0, clear_to=7.0, seconds=GAS_PAUSE - 1.0) == NO_LIMIT
+
+
+def test_v7_wide_road_no_false_brake():
+  # Empty 9 m road within sight-distance speed (45 km/h = 12.5 m/s) has no braking
+  planner = FreeRoadSpeed(DT, v7_enabled=True)
+  assert limit(planner, v=12.5, width=9.0) == NO_LIMIT
+  # Above unmarked 36 m sight-distance speed (68 km/h = 19 m/s), gently glides without false brake (< -1.0)
+  planner2 = FreeRoadSpeed(DT, v7_enabled=True)
+  assert -1.0 <= limit(planner2, v=19.0, width=9.0) < -0.3
+
+
+def test_v7_evasive_steer_requires_confirmed_threat_and_clear_space():
+  planner = FreeRoadSpeed(DT, v7_enabled=True)
+  side = np.full(len(DISTANCES), 4.5)
+  # Warm up scans so road edges (-4.5, +4.5) are known
+  for i in range(int(1.2 / DT)):
+    if i % 10 == 0:
+      planner.add_scan(DISTANCES, -side, side, 36.0, False, 0.5, 12.0)
+    planner.update(model(), 12.0)
+  # Single phantom frame must NOT trigger evasive steer (zero ghost swerve)
+  phantom = SimpleNamespace(trackId=99, x=10.0, y=0.0, vx=0.0, width=2.0, prob=0.9, kind="vehicle")
+  planner.update_tracks([phantom])
+  planner.update(model(), 12.0)
+  assert planner.evasive_lat_accel == 0.0
+  # Confirmed 3-hit in-path obstacle at 10 m with verified clear space to the left steers left smoothly
+  for _ in range(3):
+    planner.update_tracks([SimpleNamespace(trackId=99, x=10.0, y=0.4, vx=0.0, width=2.0, prob=0.9, kind="vehicle")])
+    planner.update(model(), 12.0)
+  assert -1.35 <= planner.evasive_lat_accel < -0.5
+
+
+def test_v7_high_speed_blocked_stops():
+  # Above 72 km/h (22 m/s), v7 still brakes for a confirmed stationary blockage
+  planner = FreeRoadSpeed(DT, v7_enabled=True)
+  s, v, obs_s, accel = 0.0, 22.0, 50.0, NO_LIMIT
+  for i in range(int(2.0 / DT)):
+    if i % 10 == 0:
+      side = np.full(len(DISTANCES), 4.0)
+      clear_to = max(6.0, min(36.0, obs_s - s))
+      planner.add_scan(DISTANCES, -side, side, clear_to, clear_to < 34.0, 0.5, v)
+    accel = planner.update(model(), v)
+    s += v * DT
+  assert accel < -2.0
+
+
+def test_v7_sight_distance_slows_at_night_without_stopping():
+  # Moving 24 m headlight horizon (clear_to constant in ego frame, not object) slows gently
+  planner = FreeRoadSpeed(DT, v7_enabled=True)
+  for i in range(int(3.0 / DT)):
+    if i % 10 == 0:
+      side = np.full(len(DISTANCES), 4.0)
+      planner.add_scan(DISTANCES, -side, side, 24.0, False, 0.5, 16.0)
+    accel = planner.update(model(), 16.0)
+  assert -1.0 <= accel < -0.3
+  assert not planner.should_stop
+
+
+def test_v7_detector_track_brakes_early():
+  planner = FreeRoadSpeed(DT, v7_enabled=True)
+  track = SimpleNamespace(trackId=1, x=40.0, y=0.0, vx=0.0, width=2.0, prob=0.9, kind="vehicle")
+  accel = NO_LIMIT
+  for i in range(int(1.5 / DT)):
+    planner.update_tracks([track])
+    if i % 10 == 0:
+      side = np.full(len(DISTANCES), 4.0)
+      planner.add_scan(DISTANCES, -side, side, 36.0, False, 0.5, 15.0)
+    accel = planner.update(model(), 15.0)
+  assert -3.5 <= accel < -1.0
