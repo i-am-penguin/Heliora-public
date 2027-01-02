@@ -189,6 +189,10 @@ class TestHelioraDetector(unittest.TestCase):
       self.assertAlmostEqual(out[0].prob, last)
 
   def test_the_model_takes_the_views(self):
+    try:
+      import onnxruntime  # noqa: F401
+    except Exception as exc:
+      self.skipTest(f"onnxruntime unavailable: {exc}")
     net = ObjectNet()
     self.assertTrue(net.available, net.fallback_reason)
     self.assertEqual(net.session.get_inputs()[0].shape, [1, 3, VIEW_H, VIEW_W])

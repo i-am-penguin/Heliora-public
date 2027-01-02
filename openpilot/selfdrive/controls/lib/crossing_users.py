@@ -40,9 +40,14 @@ SIDE_NOISE_RATIO = 0.015  # of the distance to the side, because an error in ran
 FRESH_NOISE = 0.6  # of the error: the rest stays the same from look to look, so it doesn't look like movement
 SURE_IN_WAY = 0.6  # chance that they really are in the way, to brake as hard as it takes
 MAYBE_IN_WAY = 0.12  # to ease off, more the surer it gets
+FAR_SIDE_M = 6.5  # m from our path, when far ahead: uninformative noise must not trigger braking
+FAR_DIST_M = 45.0  # m
+FAR_MAYBE_IN_WAY = 0.25
 EASE_OFF_V = [0.5, 3.0]  # m/s^2, from maybe to sure
 WALKS = ((0.0, 0.7), (0.8, 0.05), (1.4, 0.05), (2.2, 0.05), (-0.8, 0.05), (-1.4, 0.05), (-2.2, 0.05))  # m/s across our path, and how common
 APPEARS_T = 2.5  # s: somebody first seen this close was hidden, so they are probably walking into the road rather than waiting
+APPEARS_MAX_D = 50.0  # m: further away than this on a highway is normal range entry, not stepping out from cover
+APPEARS_MAX_SIDE_M = 5.5  # m: far beside the road is not stepping out from roadside cover
 APPEARS_WAITING = 0.2  # how much less common it then is that they stand still or walk away
 SPEED_SIGMAS = 1.5  # a vehicle counts as this much faster than measured
 NOISE_PRIOR_LOOKS = 10  # how many looks the expected noise is worth
@@ -182,11 +187,12 @@ class CrossingUsers:
       if key not in self.owner and n not in taken:
         self.owner[key] = n
         taken.add(n)
-    for key, raw, _ in fresh:
+    for key, raw, look in fresh:
       if key not in self.owner:
         self.people += 1
         self.owner[key] = self.people
-        self.seen[self.people] = _Crosser(cls=key[1], appeared=raw[0] < APPEARS_T * self.v_ego)
+        appeared = raw[0] < min(APPEARS_T * self.v_ego, APPEARS_MAX_D) and abs(look[2]) < APPEARS_MAX_SIDE_M
+        self.seen[self.people] = _Crosser(cls=key[1], appeared=appeared)
 
   @staticmethod
   def _apart(c: _Crosser, look: tuple) -> float:
@@ -205,22 +211,27 @@ class CrossingUsers:
       speed = min(v_ego, max(0.0, vx) + SPEED_SIGMAS * error / noise * FRESH_NOISE * float(recent[:, 3].mean()))
       error *= self.noise_scale
     side_error = float(recent[:, 4].mean())
-    if cls == "vehicle" or len(c.looks) >= MAYBE_LOOKS:
-      self._add_user(cls, recent, speed, side_error)
     age = self.t - recent[:, 0]
     d = float(np.mean(recent[:, 1])) - self.travelled
+    y_mean = float(recent[:, 2].mean())
     t_arrive = max(d, 0.0) / max(v_ego, 1.0)
+    add_user = cls == "vehicle" or len(c.looks) >= MAYBE_LOOKS
+    if add_user:
+      self._add_user(cls, recent, speed, side_error)
     if d <= -1.0 or t_arrive > MAX_RANGE_T:
       return
     if cls in ("pedestrian", "animal"):
       reach = ANIMAL_IN_WAY_M if cls == "animal" else IN_WAY_M
-      chance = _chance_will_be_in_way(float(recent[:, 2].mean()), vy, float(age.mean()), side_error, error, t_arrive, reach, c.appeared)
-      if chance > MAYBE_IN_WAY:
+      chance = _chance_will_be_in_way(y_mean, vy, float(age.mean()), side_error, error, t_arrive, reach, c.appeared)
+      maybe_thr = FAR_MAYBE_IN_WAY if d > FAR_DIST_M and abs(y_mean) > FAR_SIDE_M else MAYBE_IN_WAY
+      if chance > maybe_thr:
         user = Lead(max(d, 0.0), 0.0, 0.0)
         if chance > SURE_IN_WAY:
           out.append(user)
+          if not add_user:
+            self._add_user(cls, recent, speed, side_error)
         elif len(c.looks) >= MAYBE_LOOKS:
-          self.maybe.append((user, float(np.interp(chance, [MAYBE_IN_WAY, SURE_IN_WAY], EASE_OFF_V))))
+          self.maybe.append((user, float(np.interp(chance, [maybe_thr, SURE_IN_WAY], EASE_OFF_V))))
       return
     if abs(vy) < vx or abs(vy) < MIN_LAT_V[cls]:
       return  # moves along the road, so the driving model has it as a lead
