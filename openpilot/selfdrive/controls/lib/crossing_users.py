@@ -27,8 +27,8 @@ AFTER_T = 1.5  # s, or step into it this long after
 MIN_LAT_V = {"cyclist": 1.0, "vehicle": 2.0}  # m/s: slower is waiting, riding along or changing lanes
 CLASSES = ("pedestrian", "animal", *MIN_LAT_V)
 MAX_RANGE_T = 6.0  # s
-HISTORY_T = 1.5  # s
-MAX_GONE_T = 0.6  # s
+HISTORY_T = 2.0  # s
+MAX_GONE_T = 1.2  # s
 MIN_LOOKS = 2  # one may be a false detection
 # Expected noise of one look. The real noise is measured while driving, and may be higher.
 SIDE_NOISE_M = 0.1  # m, when the detector doesn't say how sure it is
@@ -154,7 +154,24 @@ class CrossingUsers:
         del self.seen[key]
       elif len(c.looks) >= MIN_LOOKS:
         self._judge(key[1], c, v_ego, out)
+      elif key[1] in ("pedestrian", "animal") and c.appeared:
+        self._judge_first_look(key[1], c, v_ego)
+
     return out
+
+  def _judge_first_look(self, cls: str, c: _Crosser, v_ego: float) -> None:
+    """Gentle pre-brake on a single close-range urban pop-out look while waiting for confirmation."""
+    if v_ego > 14.0:
+      return
+    t0, s0, y0, _, y_std = c.looks[-1]
+    d = s0 - self.travelled
+    t_arrive = max(d, 0.0) / max(v_ego, 1.0)
+    if d <= -1.0 or d > 25.0 or t_arrive > APPEARS_T:
+      return
+    reach = ANIMAL_IN_WAY_M if cls == "animal" else IN_WAY_M
+    chance = _chance_will_be_in_way(y0, 0.0, self.t - t0, y_std, math.inf, t_arrive, reach, True)
+    if chance > 0.30:
+      self.maybe.append((Lead(max(d, 0.0), 0.0, 0.0), EASE_OFF_V[0]))
 
   def _judge(self, cls: str, c: _Crosser, v_ego: float, out: list[Lead]) -> None:
     vx, vy, error = 0.0, 0.0, math.inf

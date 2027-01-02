@@ -148,7 +148,20 @@ class TestCrossingUsers(unittest.TestCase):
     for d in (30.0, 29.5):
       out = users.update(tracks(d, 0.0), 10.0, (), ())
     self.assertTrue(out)
+    # Survives a brief 5 Hz dropout (~0.75 s) without losing prior looks
+    self.assertTrue([users.update(tracks(29.5, 0.0), 10.0, (), ()) for _ in range(15)][-1])
+    # Forgotten once gone past MAX_GONE_T (1.2 s)
     self.assertFalse([users.update(tracks(29.5, 0.0), 10.0, (), ()) for _ in range(15)][-1])
+
+  def test_urban_pop_out_eases_off_on_first_look(self):
+    users = CrossingUsers()
+    out = users.update(tracks(15.0, 1.0), 10.0, (), ())
+    self.assertFalse(out)  # still waits for MIN_LOOKS before full braking
+    self.assertTrue(users.maybe)  # gentle pre-brake on close urban pop-out
+    # Highway speed ignores single-look detections
+    hwy = CrossingUsers()
+    hwy.update(tracks(15.0, 1.0), 25.0, (), ())
+    self.assertFalse(hwy.maybe)
 
   def test_the_road_camera_gets_more_looks_at_speed(self):
     self.assertEqual([wide_camera_turn(i, 5.0) for i in range(4)], [False, True, False, True])

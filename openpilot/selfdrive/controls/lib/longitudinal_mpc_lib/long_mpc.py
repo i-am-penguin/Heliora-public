@@ -294,8 +294,8 @@ class LongitudinalMpc:
       x_lead = radar_lead.dRel
       v_lead = radar_lead.vLead
       a_lead = radar_lead.aLeadK
-      a_lead_tau = radar_lead.aLeadTau
-      model_prob = radar_lead.modelProb
+      a_lead_tau = getattr(radar_lead, 'aLeadTau', _LEAD_ACCEL_TAU)
+      model_prob = getattr(radar_lead, 'modelProb', 0.0)
     else:
       # Fake a fast lead car, so mpc can keep running in the same mode
       x_lead = 50.0
@@ -334,7 +334,7 @@ class LongitudinalMpc:
     return radar_xv
 
   def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard, extra_lead=None,
-             leads_accel_too_high=(0.0, 0.0)):
+             leads_accel_too_high=(0.0, 0.0), extra_leads=()):
     t_follow = get_T_FOLLOW(personality)
 
     lead_one = radarstate.leadOne
@@ -367,10 +367,11 @@ class LongitudinalMpc:
     lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1])
 
     obstacle_cols = [lead_0_obstacle, lead_1_obstacle]
-    if extra_lead is not None and getattr(extra_lead, "present", False):
-      # Side-camera cut-in candidate: only adds a closer obstacle, never relaxes stock leads
-      lead_xv_x = self.process_lead(None, extra_lead)
-      obstacle_cols.append(lead_xv_x[:,0] + get_stopped_equivalence_factor(lead_xv_x[:,1]))
+    for xlead in (extra_lead, *extra_leads):
+      if xlead is not None and getattr(xlead, "present", False):
+        # Virtual / side-camera obstacle: only adds a closer obstacle, never relaxes stock leads
+        lead_xv_x = self.process_lead(None, xlead)
+        obstacle_cols.append(lead_xv_x[:,0] + get_stopped_equivalence_factor(lead_xv_x[:,1]))
 
     x_obstacles = np.column_stack(obstacle_cols)
     self.source = MPC_SOURCES[min(1, int(np.argmin(x_obstacles[0])))]
