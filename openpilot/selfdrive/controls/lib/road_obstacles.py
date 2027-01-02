@@ -51,6 +51,10 @@ ZONE_BEHIND_M = 50.0
 ZONE_SHARE = 0.7  # of the set speed, which is about what temporary signs ask for
 ZONE_MIN_V, ZONE_MAX_V = 50.0 / 3.6, 80.0 / 3.6
 BESIDE_M = 0.6  # passing with less room than this
+PASS_LOOKS = 4  # moving over needs more looks than braking
+PASS_SPAN_S = 0.80  # and those looks have to last longer than a shadow or a short false burst
+PASS_GAP_S = 1.25  # a longer gap starts the confirmation again. Cone looks can be about 1 s apart
+PASS_CLEAR_M = 0.18  # room beside the car: more than this is beside the path, not in it
 BESIDE_V = 50.0 / 3.6
 CAP_DECEL = -1.0  # m/s^2
 ZONE_ACCEL = 0.4  # m/s^2, no hurry between cones, as the next one may make us brake again
@@ -68,6 +72,8 @@ class Obstacle:
   seen_t: float
   looks: int = 1
   stands: bool = False  # it is clear that this doesn't move
+  streak_t: float = 0.0  # when the current run of looks began
+  streak_looks: int = 1
 
   @property
   def half_width(self) -> float:
@@ -126,13 +132,19 @@ class RoadObstacles:
             if o.cls == cls and abs(o.s - s) < max(MATCH_AHEAD_M, MATCH_SIGMAS * s_std) and abs(o.y - y) < max(MATCH_SIDE_M, MATCH_SIGMAS * y_std)]
     weight = 1.0 / s_std ** 2
     if not near:
-      self.found.append(Obstacle(cls, s, y, weight, y_std, s, self.travelled, self.t, stands=cls == "cone"))
+      self.found.append(Obstacle(cls, s, y, weight, y_std, s, self.travelled, self.t, stands=cls == "cone",
+                                 streak_t=self.t, streak_looks=1))
       return
     o = self.found[min(near)[1]]
     share = weight / (o.weight + weight)
     o.s, o.y, o.weight = o.s + share * (s - o.s), o.y + share * (y - o.y), o.weight + weight
     o.y_std = max(STEADY_ERROR * min(o.y_std, y_std), math.sqrt((1.0 - share) ** 2 * o.y_std ** 2 + share ** 2 * y_std ** 2))
-    o.looks += o.seen_t < self.t  # two boxes in one look are one look
+    new_look = o.seen_t < self.t  # two boxes in one look are one look
+    if new_look and self.t - o.seen_t > PASS_GAP_S:
+      o.streak_t, o.streak_looks = self.t, 1
+    elif new_look:
+      o.streak_looks += 1
+    o.looks += new_look
     o.seen_t = self.t
     driven = self.travelled - o.first_travelled
     o.stands = cls == "cone" or (driven > MOVING_SIGMAS * s_std and abs(s - o.first_s) < MOVING_SHARE * driven)
@@ -195,8 +207,24 @@ class RoadObstacles:
         cap = min(cap, BESIDE_V)
     return cap
 
+  def _confirmed_to_pass(self, o: Obstacle) -> bool:
+    """Lateral movement needs a longer, consistent track than braking, and only for something in the path."""
+    if not o.stands or self.ahead(o) <= 0.0 or abs(o.y) >= 3.0:
+      return False
+    if o.streak_looks < PASS_LOOKS or o.seen_t - o.streak_t < PASS_SPAN_S:
+      return False
+    if self.t - o.seen_t > PASS_GAP_S:
+      return False  # not seen for longer than a normal gap between looks
+    clearance = abs(o.y) - o.half_width - HALF_CAR_M
+    # Debris is often placed wider than it is by the detector, so a small gap beside the car is not
+    # treated as being in the path. A cone is narrower and its side is steadier.
+    limit = 0.02 if o.cls == "debris" else PASS_CLEAR_M
+    return clearance < limit
+
   def to_pass(self) -> list[tuple[float, float, float]]:
     """What InLanePass may move over for, nearest first: distance, side (+ = left) and half its width.
-    Empty when there is something on both sides, as between two rows of cones."""
-    near = sorted((self.ahead(o), o.y, o.half_width) for o in self.sure if self.ahead(o) > 0.0 and abs(o.y) < 3.0)
+    Empty when there is something on both sides, as between two rows of cones.
+    Only a confirmed track that is in or intruding on the path is offered. Something beside the path,
+    or seen only briefly, can still make the car brake, but it must not move it sideways."""
+    near = sorted((self.ahead(o), o.y, o.half_width) for o in self.found if self._confirmed_to_pass(o))
     return near if len({y > 0.0 for _, y, _ in near}) == 1 else []

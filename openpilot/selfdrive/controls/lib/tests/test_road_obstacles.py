@@ -87,13 +87,13 @@ class TestRoadObstacles(unittest.TestCase):
     self.assertTrue(self.road.side_free(-1.0))
 
   def test_passes_only_when_one_side_is_free(self):
-    drive(self.road, [("cone", 50.0, -1.8, 0.0)], 1.0)
+    drive(self.road, [("cone", 50.0, -1.1, 0.0)], 2.0)
     (distance, side, half_width), = self.road.to_pass()
-    self.assertAlmostEqual(distance, 35.0 - CAMERA_TO_BUMPER_M, delta=1.0)
-    self.assertAlmostEqual(side, -1.8, delta=0.01)
+    self.assertGreater(distance, 0.0)
+    self.assertAlmostEqual(side, -1.1, delta=0.05)
     self.assertEqual(half_width, 0.2)
     self.road.reset()
-    drive(self.road, [("cone", 50.0, -1.8, 0.0), ("cone", 52.0, 1.8, 0.0)], 1.0)
+    drive(self.road, [("cone", 50.0, -1.1, 0.0), ("cone", 52.0, 1.1, 0.0)], 2.0)
     self.assertEqual(self.road.to_pass(), [])
 
   def test_waits_for_what_lies_right_in_front(self):

@@ -236,6 +236,21 @@ class LateralBufferController:
       sign = math.copysign(1.0, requested_offset)
       return sign * min(abs(requested_offset), self._lane_room(lanes), self._max_shift(sign, lanes))
 
+    # On a road without a left lane line, the left side is the oncoming side of a two-way road.
+    # Tesla's left blind-spot flag then often comes from a car passing the other way, which is not
+    # a reason to move sideways, and never a reason to move toward the middle.
+    left_edge = -lanes.left_road_edge_y if lanes.left_road_edge_y is not None else None
+    right_edge = lanes.right_road_edge_y if lanes.right_road_edge_y is not None else None
+    on_right_of_two_way = (
+      left_edge is not None and right_edge is not None
+      and lanes.left_road_edge_std <= self.max_road_edge_std
+      and lanes.right_road_edge_std <= self.max_road_edge_std
+      and left_edge > right_edge + 1.0
+    )
+    if lanes.left_lane_prob < self.min_lane_prob and on_right_of_two_way:
+      left_blindspot = False
+      left_threat_scale = 0.0
+
     # Resolve continuous threat scales (multi-cam) or binary BSM fallback
     l_scale = (
       float(np.clip(left_threat_scale, 0.0, 1.0))
