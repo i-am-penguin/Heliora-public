@@ -28,6 +28,7 @@ from openpilot.selfdrive.heliora.fsd_runtime import FSDRuntime, apply_longitudin
 from openpilot.selfdrive.heliora.fsd_parity import clip_accel
 from openpilot.selfdrive.heliora.speed_bump_vision import SeenBump
 from openpilot.selfdrive.heliora.speed_bumps import SpeedBumpPlanner
+from openpilot.selfdrive.heliora.bump_gate_v7 import BumpGateV7
 from openpilot.selfdrive.heliora.stop_signs import SeenSign, StopSignMap, StopSignPlanner
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
@@ -102,6 +103,10 @@ class LongitudinalPlanner:
     self.rear_cross_decel = 0.0
     self.speed_limit_mps = None
     self.speed_bumps = SpeedBumpPlanner(dt)
+    self.bump_gate_v7 = BumpGateV7()
+    self.bump_gate_lat = None
+    self.bump_gate_lon = None
+    self.bump_gate_heading = None
     self.seen_bumps: list[SeenBump] | None = None  # set by plannerd when a new camera result arrives
     self.seen_bumps_age = 0.0
     self.stop_signs_enabled = False
@@ -308,7 +313,16 @@ class LongitudinalPlanner:
     # Only lowers the acceleration, so every stronger reason to brake still wins
     path = sm['modelV2'].position
     path_xy = (np.array(path.x), np.array(path.y))
-    a_bump = self.speed_bumps.update(v_ego, a_prev, self.seen_bumps, self.seen_bumps_age, path_xy, sm['carState'].gasPressed)
+    if sm['gpsLocation'].hasFix:
+      gps = sm['gpsLocation']
+      self.bump_gate_lat, self.bump_gate_lon = gps.latitude, gps.longitude
+      self.bump_gate_heading = gps.bearingDeg
+    gated_bumps = self.bump_gate_v7.filter_bumps(
+      self.seen_bumps, v_ego, self.bump_gate_lat, self.bump_gate_lon, self.bump_gate_heading)
+    if not self.bump_gate_v7.allowed(v_ego, self.bump_gate_lat, self.bump_gate_lon):
+      self.speed_bumps.reset()
+      gated_bumps = []
+    a_bump = self.speed_bumps.update(v_ego, a_prev, gated_bumps, self.seen_bumps_age, path_xy, sm['carState'].gasPressed)
     candidates.append((a_bump, LongitudinalPlanSource.cruise, False))
     a_stop_sign, hold_at_sign = self.update_stop_signs(sm, v_ego, a_prev, path_xy, not reset_state, fsd_out)
     candidates.append((a_stop_sign, LongitudinalPlanSource.cruise, hold_at_sign))
