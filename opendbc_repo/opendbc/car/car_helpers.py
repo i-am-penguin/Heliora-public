@@ -118,7 +118,7 @@ def get_tesla_fw_versions(can_recv: CanRecvCallable, can_send: CanSendCallable, 
 
 # **** for use live only ****
 def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multiplexing: ObdCallback,
-                cached_params: CarParamsT | None) -> tuple[str | None, dict, str, list[CarParams.CarFw], CarParams.FingerprintSource, bool]:
+                cached_params: CarParamsT | None, tesla_only: bool = False) -> tuple[str | None, dict, str, list[CarParams.CarFw], CarParams.FingerprintSource, bool]:
   fixed_fingerprint = os.environ.get('FINGERPRINT', "")
   skip_fw_query = os.environ.get('SKIP_FW_QUERY', False)
   disable_fw_cache = os.environ.get('DISABLE_FW_CACHE', False)
@@ -136,6 +136,19 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
       carlog.warning("Getting Tesla FW versions")
       vin_rx_addr, vin_rx_bus, vin = -1, -1, VIN_UNKNOWN
       car_fw = get_tesla_fw_versions(can_recv, can_send, set_obd_multiplexing)
+      cached = False
+    elif tesla_only:
+      # Heliora is built for a Tesla. Missing or late broadcasts must not start the scan for all brands,
+      # because that scan transmits on bus 1 and the OBD-II pins, which this harness does not connect.
+      carlog.warning("Tesla not recognized by listening; asking only the steering computer on bus 0")
+      vin_rx_addr, vin_rx_bus, vin = -1, -1, VIN_UNKNOWN
+      time.sleep(0.1)
+      car_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand="tesla")
+      if not car_fw:
+        remaining = TESLA_WAKE_UP_TIME - (time.monotonic() - start_time)
+        if remaining > 0:
+          is_tesla(can_recv, timeout=remaining, wake_up_timeout=remaining)
+        car_fw = get_tesla_fw_versions(can_recv, can_send, set_obd_multiplexing)
       cached = False
     else:
       carlog.warning("Getting VIN & FW versions")
@@ -190,8 +203,9 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
 
 
 def get_car(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multiplexing: ObdCallback, alpha_long_allowed: bool,
-            is_release: bool, cached_params: CarParamsT | None = None):
-  candidate, fingerprints, vin, car_fw, source, exact_match = fingerprint(can_recv, can_send, set_obd_multiplexing, cached_params)
+            is_release: bool, cached_params: CarParamsT | None = None, tesla_only: bool = False):
+  candidate, fingerprints, vin, car_fw, source, exact_match = fingerprint(can_recv, can_send, set_obd_multiplexing, cached_params,
+                                                                        tesla_only=tesla_only)
 
   if candidate is None:
     carlog.error({"event": "car doesn't match any fingerprints", "fingerprints": repr(fingerprints)})

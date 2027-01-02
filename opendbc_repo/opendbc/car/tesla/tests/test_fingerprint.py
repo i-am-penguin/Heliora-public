@@ -121,6 +121,52 @@ class TestTeslaFingerprint(unittest.TestCase):
     self.assertEqual({r.bus for r in FW_QUERY_CONFIGS["tesla"].requests}, {0})
     self.assertEqual({ecu for ecus in FW_VERSIONS.values() for ecu in ecus}, {EPS})
 
+  def test_heliora_fallback_never_scans_other_buses(self):
+    cases = [
+      {},
+      {a: n for a, n in list(TESLA_PARTY_MESSAGES.items())[:3]},
+      dict.fromkeys(TESLA_PARTY_MESSAGES, 5),
+    ]
+    for messages in cases:
+      with self.subTest(messages=messages):
+        car = FakeCar(messages=messages)
+        with mock.patch.object(car_helpers, "TESLA_WAKE_UP_TIME", 0.03), \
+             mock.patch.object(car_helpers.is_tesla, "__defaults__", (0.01, 0.03)):
+          result = fingerprint(car.recv, car.send, car.obd.append, None, tesla_only=True)
+        self.assertEqual(result[0], CAR.TESLA_MODEL_Y)
+        self.assertEqual(set(car.sent), {(0, 0x730)})
+        self.assertNotIn(True, car.obd)
+
+  def test_heliora_unrecognized_car_fails_without_scanning(self):
+    for car in (FakeCar(messages={}, deaf_for=10**6),
+                FakeCar(messages={}, fw=b"unknown steering firmware")):
+      with mock.patch.object(car_helpers, "TESLA_WAKE_UP_TIME", 0.03), \
+           mock.patch.object(car_helpers.is_tesla, "__defaults__", (0.01, 0.03)):
+        result = fingerprint(car.recv, car.send, car.obd.append, None, tesla_only=True)
+      self.assertIsNone(result[0])
+      self.assertEqual(set(car.sent), {(0, 0x730)})
+      self.assertNotIn(True, car.obd)
+
+  def test_heliora_waits_for_late_car_and_steering(self):
+    car = FakeCar(messages={})
+    start = time.monotonic()
+    original_recv = car.recv
+    original_send = car.send
+
+    def recv(wait_for_one=False):
+      if time.monotonic() - start > 0.25:
+        car.messages = TESLA_PARTY_MESSAGES
+        car.deaf_for = 0
+      return original_recv(wait_for_one)
+
+    car.deaf_for = 1
+    with mock.patch.object(car_helpers, "TESLA_WAKE_UP_TIME", 2.0), \
+         mock.patch.object(car_helpers.is_tesla, "__defaults__", (0.01, 2.0)):
+      result = fingerprint(recv, original_send, car.obd.append, None, tesla_only=True)
+    self.assertEqual(result[0], CAR.TESLA_MODEL_Y)
+    self.assertEqual(set(car.sent), {(0, 0x730)})
+    self.assertNotIn(True, car.obd)
+
 
 if __name__ == "__main__":
   unittest.main()
