@@ -441,10 +441,14 @@ def escalate_braking(v_ego: float,
     emergency = True
     fcw = True
     reason = "emergency_stop_distance_or_ttc"
-  elif gap < need or (closing and gap < need + 12.0) or (crossing and in_path and gap < need):
-    # Inside the stopping gap, but not yet an imminent impact. Brake firmly
+  elif gap < need or (crossing and in_path and gap < need):
+    # Inside the max-decel stopping gap, but not yet an imminent impact. Brake firmly
     # without the emergency jerk that the gate counts as harsh.
     a_out = min(a_stock, -3.0)
+    fcw = True
+    reason = "stopping_gap_comfort"
+  elif closing and gap < need + 6.0:
+    a_out = min(a_stock, max(a_need, -3.0 if v_ego > 28.0 else -COMFORT_DECEL_LIMIT))
     fcw = True
     reason = "stopping_gap_comfort"
   else:
@@ -611,8 +615,8 @@ class HelioraLongitudinalSafety:
     stock_a = clip_accel(stock_a, self.a_min, self.a_max)
     a = min(stock_a, float(decision.a_target))
     if a < stock_a and not decision.emergency:
-      start = min(stock_a, self._a_cmd) if self._have_cmd else stock_a
-      a = max(a, start - COMFORT_JERK_LIMIT * PLANNER_DT_S)
+      start = self._a_cmd if self._have_cmd else stock_a
+      a = max(a, min(stock_a, start - COMFORT_JERK_LIMIT * PLANNER_DT_S))
     self._a_cmd = a
     self._have_cmd = True
     return SafetyDecision(a_target=a, fcw=decision.fcw, emergency=decision.emergency, lead=decision.lead, reason=decision.reason)

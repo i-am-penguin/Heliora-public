@@ -38,6 +38,7 @@ OBJECT_TRACKS_MAX_AGE_S = 0.5
 CROSSING_MARGIN = 3.0  # m to somebody who crosses
 CROSSING_WAIT_DIST = 10.0  # m
 CROSSING_MIN_DECEL = 0.6  # m/s^2, below this there is time to wait and see
+CROSSING_EMERGENCY_DECEL = 1.8  # m/s^2, above this bypass MPC comfort weights for imminent collisions
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 
@@ -237,12 +238,28 @@ class LongitudinalPlanner:
     radar_leads = (sm['radarState'].leadOne, sm['radarState'].leadTwo)
     accel_too_high = tuple(check.update(lead) for check, lead in zip(self.lead_checks, radar_leads, strict=True))
     rear_cross_decel = getattr(self, "rear_cross_decel", 0.0)
+    object_tracks = None
+    try:
+      if 'helioraObjectTracks' in sm.data and sm.seen.get('helioraObjectTracks', False):
+        # The detector may stop without an alert, and its last pedestrian would then stay in the road.
+        age_s = (sm.logMonoTime['modelV2'] - sm.logMonoTime['helioraObjectTracks']) * 1e-9
+        if age_s < OBJECT_TRACKS_MAX_AGE_S:
+          object_tracks = sm['helioraObjectTracks']
+    except Exception:
+      object_tracks = None
+    path = sm['modelV2'].position
+    crossing = self.crossing_users.update(object_tracks, v_ego, path.x, path.y)
+    self.road_obstacles.update(object_tracks, v_ego, path.x, path.y)
+    obstacle_leads = [Lead(max(0.0, self.road_obstacles.ahead(o)), 0.0, 0.0) for o in self.road_obstacles.in_way]
+    mpc_extra_leads = (*crossing, *obstacle_leads)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
-      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality, extra_lead=extra_lead, leads_accel_too_high=accel_too_high)
+      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality, extra_lead=extra_lead,
+                      leads_accel_too_high=accel_too_high, extra_leads=mpc_extra_leads)
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
-      self.mpc.update(None, sm['radarState'], personality=personality, extra_lead=extra_lead, leads_accel_too_high=accel_too_high)
+      self.mpc.update(None, sm['radarState'], personality=personality, extra_lead=extra_lead,
+                      leads_accel_too_high=accel_too_high, extra_leads=mpc_extra_leads)
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
@@ -260,26 +277,14 @@ class LongitudinalPlanner:
     output_a_target_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                               action_t=action_t)
     checked_leads = [Lead(lead.dRel, lead.vLead, lead.aLeadK - too_high, lead.present) for lead, too_high in zip(radar_leads, accel_too_high, strict=True)]
-    object_tracks = None
-    try:
-      if 'helioraObjectTracks' in sm.data and sm.seen.get('helioraObjectTracks', False):
-        # The detector may stop without an alert, and its last pedestrian would then stay in the road.
-        age_s = (sm.logMonoTime['modelV2'] - sm.logMonoTime['helioraObjectTracks']) * 1e-9
-        if age_s < OBJECT_TRACKS_MAX_AGE_S:
-          object_tracks = sm['helioraObjectTracks']
-    except Exception:
-      object_tracks = None
-    path = sm['modelV2'].position
-    crossing = self.crossing_users.update(object_tracks, v_ego, path.x, path.y)
     leads = present_leads(*checked_leads, extra_lead, *crossing)
     if crossing:
-      # Plan to stop in front of them. Harder braking than comfort when that is what it takes.
+      # Normal braking goes through openpilot's MPC above; keep an emergency path for imminent collisions.
       need = max(required_decel(v_ego, lead.dRel, lead.vLead, 0.0, CROSSING_MARGIN) for lead in crossing)
-      if need > CROSSING_MIN_DECEL:
+      if need > CROSSING_EMERGENCY_DECEL:
         output_a_target_mpc = min(output_a_target_mpc, -need)
       elif v_ego < 1.0 and min(lead.dRel for lead in crossing) < CROSSING_WAIT_DIST:
         output_a_target_mpc = min(output_a_target_mpc, -CROSSING_MIN_DECEL)  # let them pass before driving off
-    self.road_obstacles.update(object_tracks, v_ego, path.x, path.y)
     output_a_target_mpc = min(output_a_target_mpc, self.road_obstacles.accel(v_ego))
     for lead, hardest in self.crossing_users.maybe:
       need = required_decel(v_ego, lead.dRel, lead.vLead, 0.0, CROSSING_MARGIN)
