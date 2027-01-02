@@ -32,7 +32,7 @@ from openpilot.selfdrive.heliora.mapfusion.providers import (
 )
 from openpilot.selfdrive.heliora.nav_lane_change import Lane, adjacent_lane_ok
 from openpilot.selfdrive.heliora.offline_nav import shared_router
-from openpilot.selfdrive.heliora.stop_evidence import StopLineFreeze
+from openpilot.selfdrive.heliora.stop_evidence import StopLine
 from openpilot.selfdrive.heliora.sunnypilot.green_light import GreenLightAlert
 from openpilot.selfdrive.heliora.uae_osm import UAEMapIndex
 from openpilot.selfdrive.heliora.uae_roundabout import RoundaboutMonitor, actors_from_tracks
@@ -106,7 +106,7 @@ class FSDRuntime:
     self._route_turn = ""
     self.enabled = False
     self.map_fusion_enabled = False
-    self._das_freeze = StopLineFreeze()
+    self._stop_line = StopLine()
     self._lane_end = LaneEnd()
     self._fronts = FrontTracker(), FrontTracker()
     self._green_light = GreenLightAlert()
@@ -273,9 +273,9 @@ class FSDRuntime:
       except Exception:
         sign = ""
       das_stop = _pbool(p, "HelioraDASStopSign", False)
-      if self._das_freeze.update(PLANNER_DT_S, inp.v_ego, inp.stop_line_m):
-        # The distance no longer follows the car, so DAS_road has stopped arriving.
-        can_light, das_stop, inp.stop_line_m = TL_NONE, False, float("inf")
+      inp.stop_line_m = self._stop_line.update(PLANNER_DT_S, inp.v_ego, inp.stop_line_m)
+      if self._stop_line.frozen:
+        can_light, das_stop = TL_NONE, False
       if can_light == TL_NONE and _pbool(p, "HelioraDASTrafficLightAhead", False):
         # DAS_status2 named a traffic-light stop line before DAS_road color settled.
         can_light = TL_RED

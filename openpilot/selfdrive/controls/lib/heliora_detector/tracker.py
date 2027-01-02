@@ -1,10 +1,15 @@
-"""Tiny IoU tracker that estimates longitudinal and lateral velocity."""
+"""Tiny IoU tracker that estimates longitudinal and lateral velocity.
+
+As in ByteTrack (https://arxiv.org/abs/2110.06864), a box that the detector is not sure of counts when it continues a track that it was
+sure of. Somebody far away is often hard to see in one look and easy in the next. Not for vehicles: the driving model sees those, and on
+recorded drives it put ten times as many that aren't there in our path.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 from openpilot.selfdrive.controls.lib.heliora_detector.geometry import Position, closing_speed
-from openpilot.selfdrive.controls.lib.heliora_detector.yolox import Detection
+from openpilot.selfdrive.controls.lib.heliora_detector.yolox import PLANNER_PROB, Detection
 
 
 MARGIN_PX = 4.0  # view pixels. Far away people are 10 wide, and a bump in the road moves the whole picture by 5
@@ -38,6 +43,7 @@ class Track:
   d_rel_std: float = 0.0
   y_rel_std: float = 0.0
   since_seen_s: float = 0.0
+  sure: bool = False  # the detector was sure of it at least once
 
 
 MAX_UNSEEN_S = 1.0
@@ -83,7 +89,8 @@ class ObjectTracker:
       tr.v_lead = closing_speed(tr.d_rel, pos.ahead, tr.since_seen_s, v_ego)
       tr.v_lat = (pos.left - tr.y_rel) / max(tr.since_seen_s, 1e-3)
       tr.d_rel, tr.y_rel, tr.d_rel_std, tr.y_rel_std = pos.ahead, pos.left, pos.ahead_std, pos.left_std
-      tr.prob = det.prob
+      tr.sure |= det.cls != "vehicle" and det.prob >= PLANNER_PROB
+      tr.prob = max(det.prob, PLANNER_PROB) if tr.sure else det.prob
       tr.box = det.box
       tr.age += 1
       tr.misses = 0
@@ -99,6 +106,7 @@ class ObjectTracker:
         v_lead=max(0.0, v_ego),
         v_lat=0.0,
         prob=det.prob,
+        sure=det.cls != "vehicle" and det.prob >= PLANNER_PROB,
         box=det.box,
         view=view,
         d_rel_std=pos.ahead_std,

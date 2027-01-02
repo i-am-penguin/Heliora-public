@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable
 from opendbc.can.parser import CANParser
 
 from openpilot.selfdrive.heliora import vision_runtime
+from openpilot.selfdrive.heliora.light_vision import CUTTER_PATH
 
 AUTOPILOT_BUS = 2
 MESSAGES = {"DAS_road": 0x25D, "DAS_status2": 0x389, "DAS_status": 0x39B, "DAS_bodyControls": 0x3E9}
@@ -59,4 +60,6 @@ def missing_features(speed_control: bool, frames: Iterable[tuple[int, bytes, int
                                    ("HelioraKeepRight", "Keeping right without lane lines"),
                                    ("HelioraMultiCam", "Side camera object detector"),
                                    ("HelioraFSDEmergency", "Listening for sirens")) if enabled(option)]
+  elif enabled("HelioraVisionLights") and not CUTTER_PATH.exists():
+    lines.append("Camera traffic light comparison: its models are left out of this version. It only records what it sees and never brakes.")
   return lines

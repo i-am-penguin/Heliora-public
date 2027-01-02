@@ -96,9 +96,14 @@ class TestCrossingUsers(unittest.TestCase):
     noticed = sum(any(s or m for s, m, _ in measured_drive(11.0, 45.0, y, vy, seed)[:20]) for seed in range(100) for y, vy in ((0.0, 0.0), (-4.0, 1.4)))
     self.assertGreater(noticed, 185)
 
+  def test_two_looks_at_somebody_beside_the_road_change_nothing(self):
+    for seed in range(20):
+      out = measured_drive(25.0, 50.0, -4.5, 0.0, seed, seconds=8 * DT_MDL)
+      self.assertFalse(any(s or m or u for s, m, u in out))
+
   def test_brakes_harder_the_surer_it_is(self):
     hardest = [h for seed in range(50) for _, maybe, _ in measured_drive(11.0, 45.0, -3.0, 1.4, seed) for _, h in maybe]
-    self.assertGreaterEqual(min(hardest), 1.4)
+    self.assertGreaterEqual(min(hardest), 0.5)
     self.assertLessEqual(max(hardest), 3.0)
     self.assertGreater(max(hardest), 2.5)
 
@@ -142,6 +147,32 @@ class TestCrossingUsers(unittest.TestCase):
     users = CrossingUsers()
     self.assertFalse(any(users.update(tracks(30.0, 0.0), 10.0, (), ()) for _ in range(10)))  # the detector repeats it
     self.assertTrue(users.update(tracks(25.0, 0.0), 10.0, (), ()))
+
+  def _views(self, people, v_ego=14.0, seconds=1.2):
+    """Two views in turn, every one with its own tracks."""
+    users, sent, out = CrossingUsers(), {}, []
+    for i in range(int(seconds / DT_MDL)):
+      t = i * DT_MDL
+      if i % 3 == 0:
+        view = (i // 3) % 2
+        for n, (d, y, vy) in enumerate(people):
+          sent[10 * view + n] = {"trackId": 10 * view + n, "class": "pedestrian", "dRel": d - v_ego * t, "yRel": y + vy * t, "prob": 0.85,
+                                 "dRelStd": 2.0, "yRelStd": 0.4}
+      msg = custom.HelioraObjectTracks.new_message(available=True)
+      msg.tracks = list(sent.values())
+      out.append(users.update(msg, v_ego, (), ()))
+    return users, out
+
+  def test_two_views_of_one_person_count_together(self):
+    users, out = self._views([(45.0, 4.5, -1.4)])
+    self.assertEqual(len(users.seen), 1)
+    self.assertGreaterEqual(len(next(iter(users.seen.values())).looks), 7)
+    self.assertTrue(out[-1])
+
+  def test_two_people_stay_two(self):
+    users, out = self._views([(45.0, 4.5, 0.0), (45.0, 7.0, 0.0)])
+    self.assertEqual(len(users.seen), 2)
+    self.assertFalse(any(out))
 
   def test_forgets_who_is_no_longer_seen(self):
     users = CrossingUsers()

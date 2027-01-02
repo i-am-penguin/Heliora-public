@@ -3,9 +3,10 @@
 Works from helioraObjectTracks, so it only acts while the object detector option is on. Each track's movement across our
 path is measured, and it counts when it will be in our way around the time that we get there.
 
-The detector sees each camera about five times a second, repeats tracks in between, and works out distance from where the
-object meets the road. Its own speeds are the difference between two such looks, so they are mostly noise. Speeds here
-come from a line through the last 1.5 s of looks, and count for as much as the scatter allows.
+The detector looks in three directions in turn, up to ten times a second in all, and follows everybody in each of them
+separately. Somebody who is in two of them is put together again here. It repeats tracks in between, and works out distance
+from where the object meets the road. Its own speeds are the difference between two such looks, so they are mostly noise.
+Speeds here come from a line through the last 1.5 s of looks, and count for as much as the scatter allows.
 """
 import math
 from collections import deque
@@ -30,15 +31,23 @@ MAX_RANGE_T = 6.0  # s
 HISTORY_T = 1.5  # s
 MAX_GONE_T = 0.6  # s
 MIN_LOOKS = 2  # one may be a false detection
+MAYBE_LOOKS = 3  # the first two don't tell which way they walk, which is not enough to slow down for somebody who may just stand there
+SAME_SIGMAS = 2.0  # two tracks this close together, in terms of their error, are one person seen in two views
+SAME_SIDE_M = 1.5  # but never further apart than this to the side, or it is somebody who walks next to them
 # Expected noise of one look. The real noise is measured while driving, and may be higher.
 SIDE_NOISE_M = 0.1  # m, when the detector doesn't say how sure it is
 SIDE_NOISE_RATIO = 0.015  # of the distance to the side, because an error in range moves it too
 FRESH_NOISE = 0.6  # of the error: the rest stays the same from look to look, so it doesn't look like movement
 SURE_IN_WAY = 0.6  # chance that they really are in the way, to brake as hard as it takes
 MAYBE_IN_WAY = 0.12  # to ease off, more the surer it gets
-EASE_OFF_V = [1.4, 3.0]  # m/s^2, from maybe to sure
+FAR_SIDE_M = 6.5  # m from our path, when far ahead: uninformative noise must not trigger braking
+FAR_DIST_M = 45.0  # m
+FAR_MAYBE_IN_WAY = 0.25
+EASE_OFF_V = [0.5, 3.0]  # m/s^2, from maybe to sure
 WALKS = ((0.0, 0.7), (0.8, 0.05), (1.4, 0.05), (2.2, 0.05), (-0.8, 0.05), (-1.4, 0.05), (-2.2, 0.05))  # m/s across our path, and how common
 APPEARS_T = 2.5  # s: somebody first seen this close was hidden, so they are probably walking into the road rather than waiting
+APPEARS_MAX_D = 50.0  # m: further away than this on a highway is normal range entry, not stepping out from cover
+APPEARS_MAX_SIDE_M = 5.5  # m: far beside the road is not stepping out from roadside cover
 APPEARS_WAITING = 0.2  # how much less common it then is that they stand still or walk away
 SPEED_SIGMAS = 1.5  # a vehicle counts as this much faster than measured
 NOISE_PRIOR_LOOKS = 10  # how many looks the expected noise is worth
@@ -49,8 +58,9 @@ SURE_SIGMAS = 3.3  # sure enough to brake as hard as it takes
 
 @dataclass
 class _Crosser:
+  cls: str
   looks: deque = field(default_factory=deque)  # time, position along the road, position left of our path, expected error of both positions
-  raw: tuple[float, float] = (0.0, 0.0)
+  raw: dict[int, tuple[float, float]] = field(default_factory=dict)  # the last position of each track that this person has
   appeared: bool = False  # close by, from behind something
 
   def fit(self) -> tuple[np.ndarray, np.ndarray, float, float] | None:
@@ -105,12 +115,15 @@ class CrossingUsers:
     self.reset()
 
   def reset(self):
-    self.seen: dict[tuple[int, str], _Crosser] = {}
+    self.seen: dict[int, _Crosser] = {}
+    self.owner: dict[tuple[int, str], int] = {}  # whose track it is, in seen
     # Who seems to be in the way or to start crossing, but it may still be noise, and the hardest braking for it in m/s^2
     self.maybe: list[tuple[Lead, float]] = []
-    self.users: list[SimpleNamespace] = []  # everybody who was seen more than once, averaged, as tracks relative to our path
+    self.users: list[SimpleNamespace] = []  # everybody who was seen often enough, averaged, as tracks relative to our path
     self.t = 0.0
     self.travelled = 0.0
+    self.people = 0
+    self.v_ego = 0.0
 
   def _measure_noise(self, c: _Crosser, y: float) -> None:
     if (fit := c.fit()) is None:
@@ -129,20 +142,26 @@ class CrossingUsers:
   def update(self, object_tracks, v_ego: float, path_x, path_y) -> list[Lead]:
     """Everyone who will be in our way, as leads."""
     self.t += self.dt
+    self.v_ego = v_ego
     self.travelled += v_ego * self.dt
+    fresh = []
     for tr in object_tracks.tracks if object_tracks is not None and object_tracks.available else []:
       cls = str(getattr(tr, "class"))
       if tr.prob < MIN_PROB or tr.occluded or tr.dRel <= 0.4 or cls not in CLASSES:
         continue
-      c = self.seen.setdefault((tr.trackId, cls), _Crosser(appeared=tr.dRel < APPEARS_T * v_ego))
-      raw = (tr.dRel, tr.yRel)
-      if raw == c.raw:
-        continue  # it was the other camera's turn, or the track is no longer seen
-      c.raw = raw
+      key, raw = (tr.trackId, cls), (tr.dRel, tr.yRel)
+      if key in self.owner and self.seen[self.owner[key]].raw.get(tr.trackId) == raw:
+        continue  # it was another view's turn, or the track is no longer seen
       # yRel is positive to the left, the model's path to the right
       y = tr.yRel + (float(np.interp(tr.dRel, path_x, path_y)) if len(path_x) and len(path_x) == len(path_y) else 0.0)
-      self._measure_noise(c, y)
-      c.looks.append((self.t, self.travelled + tr.dRel - RADAR_TO_CAMERA, y, tr.dRelStd, tr.yRelStd))
+      fresh.append((key, raw, (self.t, self.travelled + tr.dRel - RADAR_TO_CAMERA, y, tr.dRelStd, tr.yRelStd)))
+
+    self._find_owners(fresh)
+    for key, raw, look in fresh:
+      c = self.seen[self.owner[key]]
+      c.raw[key[0]] = raw
+      self._measure_noise(c, look[2])
+      c.looks.append(look)
 
     out: list[Lead] = []
     self.maybe = []
@@ -153,8 +172,35 @@ class CrossingUsers:
       if not c.looks or self.t - c.looks[-1][0] > MAX_GONE_T:
         del self.seen[key]
       elif len(c.looks) >= MIN_LOOKS:
-        self._judge(key[1], c, v_ego, out)
+        self._judge(c.cls, c, v_ego, out)
+    self.owner = {track: key for track, key in self.owner.items() if key in self.seen}
     return out
+
+  def _find_owners(self, fresh: list) -> None:
+    """Give each new track to the person that another view already sees there, or else to somebody new. One look sees everybody once."""
+    taken = {self.owner[key] for key, _, _ in fresh if key in self.owner}
+    pairs = []
+    for key, _, look in fresh:
+      if key not in self.owner:
+        pairs += [(apart, key, n) for n, c in self.seen.items() if c.cls == key[1] and n not in taken and (apart := self._apart(c, look)) < 1.0]
+    for _, key, n in sorted(pairs):
+      if key not in self.owner and n not in taken:
+        self.owner[key] = n
+        taken.add(n)
+    for key, raw, look in fresh:
+      if key not in self.owner:
+        self.people += 1
+        self.owner[key] = self.people
+        appeared = raw[0] < min(APPEARS_T * self.v_ego, APPEARS_MAX_D) and abs(look[2]) < APPEARS_MAX_SIDE_M
+        self.seen[self.people] = _Crosser(cls=key[1], appeared=appeared)
+
+  @staticmethod
+  def _apart(c: _Crosser, look: tuple) -> float:
+    """How far a look is from where this person was last. Up to 1 it may be the same one."""
+    _, x, y, x_std, y_std = c.looks[-1]
+    along = abs(look[1] - x) / (1.0 + SAME_SIGMAS * math.hypot(look[3], x_std))
+    side = abs(look[2] - y) / min(SAME_SIDE_M, 0.5 + SAME_SIGMAS * math.hypot(look[4], y_std))
+    return max(along, side)
 
   def _judge(self, cls: str, c: _Crosser, v_ego: float, out: list[Lead]) -> None:
     vx, vy, error = 0.0, 0.0, math.inf
@@ -165,21 +211,27 @@ class CrossingUsers:
       speed = min(v_ego, max(0.0, vx) + SPEED_SIGMAS * error / noise * FRESH_NOISE * float(recent[:, 3].mean()))
       error *= self.noise_scale
     side_error = float(recent[:, 4].mean())
-    self._add_user(cls, recent, speed, side_error)
     age = self.t - recent[:, 0]
     d = float(np.mean(recent[:, 1])) - self.travelled
+    y_mean = float(recent[:, 2].mean())
     t_arrive = max(d, 0.0) / max(v_ego, 1.0)
+    add_user = cls == "vehicle" or len(c.looks) >= MAYBE_LOOKS
+    if add_user:
+      self._add_user(cls, recent, speed, side_error)
     if d <= -1.0 or t_arrive > MAX_RANGE_T:
       return
     if cls in ("pedestrian", "animal"):
       reach = ANIMAL_IN_WAY_M if cls == "animal" else IN_WAY_M
-      chance = _chance_will_be_in_way(float(recent[:, 2].mean()), vy, float(age.mean()), side_error, error, t_arrive, reach, c.appeared)
-      if chance > MAYBE_IN_WAY:
+      chance = _chance_will_be_in_way(y_mean, vy, float(age.mean()), side_error, error, t_arrive, reach, c.appeared)
+      maybe_thr = FAR_MAYBE_IN_WAY if d > FAR_DIST_M and abs(y_mean) > FAR_SIDE_M else MAYBE_IN_WAY
+      if chance > maybe_thr:
         user = Lead(max(d, 0.0), 0.0, 0.0)
         if chance > SURE_IN_WAY:
           out.append(user)
-        else:
-          self.maybe.append((user, float(np.interp(chance, [MAYBE_IN_WAY, SURE_IN_WAY], EASE_OFF_V))))
+          if not add_user:
+            self._add_user(cls, recent, speed, side_error)
+        elif len(c.looks) >= MAYBE_LOOKS:
+          self.maybe.append((user, float(np.interp(chance, [maybe_thr, SURE_IN_WAY], EASE_OFF_V))))
       return
     if abs(vy) < vx or abs(vy) < MIN_LAT_V[cls]:
       return  # moves along the road, so the driving model has it as a lead

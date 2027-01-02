@@ -5,10 +5,10 @@ Copyright (c) 2021-2022 Megvii Inc. All rights reserved.
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
-The Heliora road object detector holds two copies of Megvii's YOLOX-Nano
+The Heliora road object detector is Megvii's YOLOX-Nano
 (`heliora_objects.onnx`, SHA-256
-32875f76f7e74beac50af6bb66e829f37b49b4a43b60a25dd0e8ceb00a2f1e2d),
-from the weights at https://github.com/Megvii-BaseDetection/YOLOX (Apache-2.0).
-One is unchanged and finds debris. The other was fine-tuned to find road users.
-tools/heliora_object_det/README.md lists what it was trained on.
+406cce9c06ae239941e6f9dd07a75d90cab292d58508e5c88379516e59fa7cb5),
+with the published weights from https://github.com/Megvii-BaseDetection/YOLOX
+(Apache-2.0). Only its input size was changed, to 640x256, by
+tools/heliora_object_det/make_model.py.
 Ultralytics YOLO / YOLOv5-v8 weights are intentionally not used (AGPL-3.0).

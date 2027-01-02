@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from openpilot.selfdrive.heliora import vision_runtime
-from openpilot.selfdrive.heliora.vision_runtime import MAX_PAUSE_S, PAUSE_S, SHARE, DrivingWatch, Net, status
+from openpilot.selfdrive.heliora.vision_runtime import FIRST, FIRST_SHARE, MAX_PAUSE_S, PAUSE_S, SHARE, DrivingWatch, Net, status
 
 
 class Clock:
@@ -67,6 +67,19 @@ def test_all_networks_together_stay_inside_the_share(tmp_path):
   assert busy <= SHARE * 1.05
   assert busy > SHARE * 0.8
   assert rates[0] / rates[2] == pytest.approx(2.5, rel=0.15)  # each gives up the same part
+
+
+def test_the_one_that_sees_people_goes_first(tmp_path):
+  clock = Clock()
+  nets = [Net(Session(clock, ms), name, hz, Watch(), clock, tmp_path) for name, ms, hz in ((FIRST, 50, 10.0), ("b", 50, 4.0), ("c", 100, 2.0))]
+  first, *others = drive(clock, nets, 60)
+  assert first > 8.5
+  assert others[0] < 3.5 and others[1] < 1.8
+  assert sum(r * ms * 1e-3 for r, ms in zip((first, *others), (50, 50, 100), strict=True)) <= SHARE * 1.05
+  clock = Clock()
+  slow = Net(Session(clock, 200), FIRST, 10.0, Watch(), clock, tmp_path / "slow")
+  rate, = drive(clock, [slow], 60)
+  assert rate * 0.2 <= FIRST_SHARE * 1.05
 
 
 def test_stops_at_once_and_waits_longer_each_time(tmp_path):

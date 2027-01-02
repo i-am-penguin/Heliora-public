@@ -9,8 +9,9 @@ import numpy as np
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, get_view_frame_from_calib_frame
 from openpilot.selfdrive.controls.lib.heliora_detector.detectord import mounted_camera
 from openpilot.selfdrive.controls.lib.heliora_detector.geometry import RoadCamera
+from openpilot.selfdrive.controls.lib.heliora_detector.tracker import ObjectTracker
 from openpilot.selfdrive.controls.lib.heliora_detector.views import FAR, NEAR, VIEW_H, VIEW_W, WIDE, cut_off, cut_view, view_for_turn
-from openpilot.selfdrive.controls.lib.heliora_detector.yolox import DEFAULT_MODEL, Detection, ObjectNet, YoloxNano, letterbox
+from openpilot.selfdrive.controls.lib.heliora_detector.yolox import Detection, ObjectNet, YoloxNano, _rides_in, letterbox
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import (
   HelioraLongitudinalSafety,
   leads_from_object_tracks,
@@ -142,26 +143,56 @@ class TestHelioraDetector(unittest.TestCase):
     self.assertEqual(canvas.shape, (416, 416, 3))
     self.assertEqual(YoloxNano("/no/model").infer(img), [])
 
-  def test_road_users_and_debris_come_from_two_models(self):
-    """Each says 80 classes for every cell of a 640x256 picture."""
-    self.assertTrue(DEFAULT_MODEL.exists())
+  def test_road_users_and_debris_come_from_one_look(self):
+    """The model says 80 classes for every cell of a 640x256 picture."""
     cells = sum((VIEW_H // s) * (VIEW_W // s) for s in (8, 16, 32))
-    road, debris = np.zeros((2, 1, 85, cells), np.float32)
+    raw = np.zeros((1, cells, 85), np.float32)
 
-    def put(raw, row, col, coco_class, score):  # in the finest grid
-      raw[0, 2:4, 640 // 8 * row + col] = 1.0  # 22 px
-      raw[0, [4, 5 + coco_class], 640 // 8 * row + col] = 1.0, score
-    put(road, 5, 40, 0, 0.9)  # a person
-    put(debris, 5, 40, 26, 0.9)  # with a handbag
-    put(debris, 20, 10, 24, 0.4)  # a backpack on the road
-    put(debris, 20, 50, 2, 0.9)  # a car, which only the other model may report
-    put(debris, 5, 70, 9, 0.9)  # a traffic light
+    def put(row, col, coco_class, score):  # in the finest grid
+      raw[0, 640 // 8 * row + col, 2:4] = 1.0  # 22 px
+      raw[0, 640 // 8 * row + col, [4, 5 + coco_class]] = 1.0, score
+    put(5, 40, 0, 0.9)  # a person
+    put(5, 41, 26, 0.9)  # with a handbag
+    put(20, 10, 24, 0.9)  # a backpack on the road
+    put(5, 70, 9, 0.9)  # a traffic light
 
     net = ObjectNet("/no/model")
-    net.session, net.available = SimpleNamespace(run=lambda _names, _inputs: [road, debris]), True
+    net.session, net.available = SimpleNamespace(run=lambda _names, _inputs: [raw]), True
     found = net.infer(np.zeros((VIEW_H, VIEW_W, 3), np.uint8))
     self.assertEqual([(d.cls, d.coco_class) for d in found], [("pedestrian", 0), ("debris", 24)])
     self.assertGreater(found[1].prob, 0.55)
+
+  def test_letters_on_the_road_are_no_cars(self):
+    camera = RoadCamera(DEVICE_CAMERAS[("mici", "os04c10")].narrow_road, (0.0, 0.01, -0.02), 1.25)
+    x, horizon = camera.horizon
+    for ahead in (12.0, 25.0, 50.0):
+      below = camera.config.focal_length * 1.25 / ahead  # where the road is
+      for height, paint in ((0.3, True), (1.4, False)):
+        box = (x - 20.0, horizon + below * (1.0 - height / 1.25), x + 20.0, horizon + below)
+        self.assertEqual(camera.painted(Detection("vehicle", 0.9, box, 2)), paint)
+        self.assertFalse(camera.painted(Detection("debris", 0.9, box, 26)))
+
+  def test_passengers_are_not_on_the_road(self):
+    car = Detection("vehicle", 0.9, (200.0, 100.0, 300.0, 180.0), 2)
+    self.assertTrue(_rides_in(Detection("pedestrian", 0.6, (230.0, 105.0, 250.0, 135.0), 0), car))
+    self.assertFalse(_rides_in(Detection("pedestrian", 0.6, (230.0, 105.0, 255.0, 185.0), 0), car))  # in front of it
+    self.assertFalse(_rides_in(Detection("pedestrian", 0.6, (290.0, 100.0, 330.0, 150.0), 0), car))  # beside it
+
+  def test_an_unsure_look_continues_a_sure_track(self):
+    """But it starts none, and it is not enough for a vehicle."""
+    at = RoadCamera(DEVICE_CAMERAS[("mici", "os04c10")].narrow_road, (0.0, 0.0, 0.0), 1.25).locate
+    for cls, probs, last in (("pedestrian", (0.7, 0.2, 0.2), 0.55), ("pedestrian", (0.2, 0.2), 0.2), ("vehicle", (0.7, 0.2), 0.2)):
+      tracker = ObjectTracker()
+      for prob in probs:
+        det = Detection(cls, prob, (300.0, 400.0, 320.0, 440.0), 0)
+        out = tracker.update([(det, at(det))], 0.1, 10.0)
+      self.assertAlmostEqual(out[0].prob, last)
+
+  def test_the_model_takes_the_views(self):
+    net = ObjectNet()
+    self.assertTrue(net.available, net.fallback_reason)
+    self.assertEqual(net.session.get_inputs()[0].shape, [1, 3, VIEW_H, VIEW_W])
+    self.assertEqual(net.infer(np.full((VIEW_H, VIEW_W, 3), 114, np.uint8)), [])
 
 
 if __name__ == "__main__":
