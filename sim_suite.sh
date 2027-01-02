@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# ./sim_suite.sh --ghost-swerve [--seeds 3] [--json ghost.json]
+if [ "${1:-}" = "--ghost-swerve" ]; then
+  shift
+  REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  VENV_PY="${HELIORA_SIM_PYTHON:-/workspace/heliora-sim-venv/bin/python}"
+  if [ ! -x "$VENV_PY" ]; then
+    VENV_PY="$(command -v python3)"
+  fi
+  cd "$REPO_ROOT"
+  export PYTHONPATH="$REPO_ROOT:$REPO_ROOT/opendbc_repo:${PYTHONPATH:-}"
+  exec "$VENV_PY" "$REPO_ROOT/tools/heliora_sim/ghost_swerve_scenarios.py" "$@"
+fi
+
 BRANCH="${1:-master}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_PY="${HELIORA_SIM_PYTHON:-/workspace/heliora-sim-venv/bin/python}"

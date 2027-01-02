@@ -60,3 +60,17 @@ What it can't show: the driving model does not run, so what the camera reports (
 - As shipped: `python -m tools.heliora_sim.merge_scenarios`, with the object detector: add `--detector`
 
 The steering of the driving model during a change, Tesla's blind spot zone and the drivers around us are models, so the numbers compare versions. They don't show how the car does on the road.
+
+## Ghost Swerves (`ghost_swerve_scenarios.py`)
+
+Closed-loop scenarios with no real obstacle that requires evasion: clean roads, phantom and flickering detections, shadows, kerbside cars and people, oncoming traffic, cones and debris beside the path, and stoppable braking leads. The exact definition is in the file. Only zero ghost swerves passes.
+
+```bash
+python tools/heliora_sim/ghost_swerve_scenarios.py --seeds 3 --json ghost_swerve_report.json
+./sim_suite.sh --ghost-swerve --seeds 3 --json ghost_swerve_report.json
+python tools/heliora_sim/runner.py --ghost-swerve
+```
+
+The baseline on `heliora/v6-candidate` (75f5f13) is recorded in `ghost_swerve_baseline_v6.json`: 11 of 180 runs fail, all with the optional lateral buffer enabled.
+
+The default runs both shipped settings and the optional detector, longitudinal safety and lateral buffer. Any ghost swerve exits with 1; errors, collisions or failure to brake for the stoppable lead exit with 2.
