@@ -33,15 +33,29 @@ LEAD_MARGIN = 3.0        # m
 LEAD_SIDE = 1.1          # m
 LEAD_MEMORY = 1.0        # s
 
-MIN_ROAD_WIDTH = 4.0     # m
-MIDDLE_ROAD_WIDTH = 4.8  # m, one lane below this, so not left of its middle is all it asks for
-TWO_WAY_ROAD_WIDTH = 6.0  # m
+MIN_ROAD_WIDTH = 5.0     # m, narrower is one lane: stay in the middle
 MAX_ROAD_WIDTH = 14.0    # m
-# From the car's center to the right edge. Human drivers keep 2.2 m on a 6 m road, 2.7 m at 7 m and 3.0 m at 8 m.
-EDGE_DISTANCE = (0.25, 0.6)     # share of the road width, plus m
-EDGE_DISTANCE_RANGE = (1.9, 2.8)
-FAST_SPEED = 8.0         # m/s, above this a parked car comes up quicker than there is time to make room for it
-FAST_DISTANCE = 0.12     # m more per m/s
+# Where the car's center goes, as the distance from the right edge, by road width (both in m, straight lines in between).
+# On his unmarked street the driver keeps the car's center a median 0.31 of the road width from the right edge (3.38 m on a
+# 10.2 m road, p10-p90 0.25-0.40). Never nearer the edge than MIN_EDGE_DISTANCE and never further from it than one lane (3.5 m).
+# Widths outside the table use its ends.
+KEEP_RIGHT_RATIO = 0.31  # of the road width, from the right edge
+KEEP_RIGHT_TABLE: tuple[tuple[float, float], ...] = (
+  # road width, distance from the right edge
+  (5.0, 1.90),
+  (6.13, 1.90),
+  (8.0, 2.48),
+  (10.0, 3.10),
+  (10.2, 3.16),
+  (11.29, 3.50),
+  (14.0, 3.50),
+)
+# Extra distance from the right edge by speed, added to the table. 0 keeps the same place at every speed.
+KEEP_RIGHT_SPEED_TABLE: tuple[tuple[float, float], ...] = (
+  # speed m/s, extra distance from the right edge m
+  (0.0, 0.0),
+  (17.0, 0.0),
+)
 START_ERROR = 0.35       # m
 STOP_ERROR = 0.10        # m
 CONFIRM_TIME = 1.0       # s
@@ -49,6 +63,25 @@ WIDTH_LOSS_RATE = 0.4    # m/s, an oncoming car hides part of the road for a mom
 LEFT_MEMORY = 3.0        # s
 
 MIN_EDGE_DISTANCE = 1.9  # m, 0.9 m beside the car
+MAX_EDGE_DISTANCE = 3.5  # m, one lane
+
+# Parked cars on the right. The scans reach 36 m ahead but are half a second old, and far points are sparse, so a parked
+# car is often first seen 15-25 m ahead. The free right edge is remembered (beside the car, where parked cars ahead don't
+# reach) and carried along with the car by the left edge, which parked cars on the right don't move. When the right side
+# ahead comes in by more than PARKED_DROP from that remembered edge, a parked car is there: keep PARKED_CLEARANCE from it.
+NEAR_RANGE = 14.0        # m, the right edge beside the car
+PARKED_DROP = 1.5        # m, parked cars stand about 2 m into the road
+PARKED_POINTS = 2        # agreeing points, far scans have only a few
+PARKED_BEFORE = 8.0      # m before the step that show the free edge
+PARKED_LENGTH = 6.0      # m after the step
+FAR_SINGLE_RANGE = 18.0  # m, a single point counts only beyond this
+PARKED_SINGLE_DROP = 1.8 # m
+PARKED_CLEARANCE = 2.1   # m from the car's center to the parked car, about 1.1 m beside it
+EDGE_MEMORY = 4.0        # s without a free right edge before the remembered edge is forgotten
+PARKED_HOLD = 1.5        # s a parked car is remembered after it was last seen, scans drop out
+PARKED_GAIN = 1.2        # 1/s^2
+MAX_PARKED_LAT_ACCEL = 0.55  # m/s^2
+PARKED_SMOOTH_TIME = 0.15    # s, making room starts sooner; the 0.5 s smoothing is for moving over
 STRETCH = 5.0            # m, about a car's length
 NARROW_POINTS = 3        # measurements that agree on it
 NARROW_ALLOWANCE = 0.4   # m
@@ -62,6 +95,52 @@ UNDO_GAIN = 3.0
 MAX_UNDO_LAT_ACCEL = 1.0
 MIN_AUTHORITY_SPEED = 5.0  # m/s, the curvature limit stops growing below this
 SMOOTH_TIME = 0.5        # s
+
+
+def target_edge_distance(road_width: float, v_ego: float, table=KEEP_RIGHT_TABLE, speed_table=KEEP_RIGHT_SPEED_TABLE) -> float:
+  """Distance from the car's center to the right edge that keep-right aims for, within MIN_EDGE_DISTANCE and one lane."""
+  base = float(np.interp(road_width, [w for w, _ in table], [d for _, d in table]))
+  extra = float(np.interp(v_ego, [v for v, _ in speed_table], [d for _, d in speed_table]))
+  return float(np.clip(base + extra, MIN_EDGE_DISTANCE, MAX_EDGE_DISTANCE))
+
+
+def parked_step(x: np.ndarray, room: np.ndarray) -> float | None:
+  """The room next to a parked car ahead, or None.
+
+  While the car moves right, older points beside it were seen before the move and read wider than the newer points far
+  ahead, so the far side looks narrower without anything being there. A parked car is different: a step. Just before it
+  the edge is free, and from there on the edge is PARKED_DROP or more closer, over at least PARKED_LENGTH.
+  """
+  if len(room) < 2 * PARKED_POINTS + 2:
+    return None
+  order = np.argsort(x)
+  x, room = x[order], room[order]
+  best = None
+  for k in range(PARKED_POINTS, len(x) - PARKED_POINTS + 1):
+    if x[k] < NEAR_RANGE * 0.5:
+      continue
+    before = room[(x >= x[k] - PARKED_BEFORE) & (x < x[k])]
+    after = room[(x >= x[k]) & (x < x[k] + PARKED_LENGTH)]
+    if len(before) < PARKED_POINTS or len(after) < PARKED_POINTS:
+      continue
+    level = float(np.median(before))
+    inside = np.sort(after)
+    # The second closest point, so one stray point doesn't make a parked car.
+    close = float(inside[PARKED_POINTS - 1])
+    if level - close > PARKED_DROP and level - float(np.median(after)) > 0.5 * PARKED_DROP:
+      best = close if best is None else min(best, close)
+  if best is None:
+    # Far ahead a parked car may be only one point. One point counts only if it is far ahead and far inside the edge
+    # just before it, further than noise and the slow narrowing from moving right.
+    for k in range(PARKED_POINTS, len(x)):
+      if x[k] < FAR_SINGLE_RANGE:
+        continue
+      before = room[(x >= x[k] - PARKED_BEFORE) & (x < x[k])]
+      if len(before) < PARKED_POINTS:
+        continue
+      if float(np.median(before)) - float(room[k]) > PARKED_SINGLE_DROP:
+        best = float(room[k]) if best is None else min(best, float(room[k]))
+  return best
 
 
 class NearestLead:
@@ -136,6 +215,13 @@ class KeepRight:
     self.left_unseen_for = LEFT_MEMORY
     self.narrowest: float | None = None
     self.narrowest_left: float | None = None
+    self.free_edge: float | None = None     # remembered free right edge beside the car
+    self.free_edge_left: float | None = None  # left room when it was last carried along
+    self.free_edge_age = EDGE_MEMORY
+    self.parked_ahead: float | None = None  # room next to a parked car ahead
+    self.parked_seen_ago = PARKED_HOLD
+    self.parked_clearance = MIN_EDGE_DISTANCE
+    self.making_room = False
     self.moving = False
     self.since_move = UNDO_TIME
     self.since_undo = PAUSE_TIME
@@ -172,7 +258,8 @@ class KeepRight:
       self.lead.update(model, self.since_model)
       self.target_accel = self._target_accel(*self._measure(model, v_ego, self.since_model), v_ego, self.since_model)
       self.since_model = 0.0
-    self.lat_accel += self.dt / SMOOTH_TIME * (self.target_accel - self.lat_accel)
+    smooth = PARKED_SMOOTH_TIME if self.making_room else SMOOTH_TIME
+    self.lat_accel += self.dt / smooth * (self.target_accel - self.lat_accel)
     return model_curvature + self.lat_accel / max(v_ego, MIN_AUTHORITY_SPEED) ** 2
 
   def _measure(self, model, v_ego: float, dt: float) -> tuple[float | None, float | None]:
@@ -186,7 +273,9 @@ class KeepRight:
     right = steady_room(self.right.room(model.position, lookahead, 1.0)[1])
     # Look for parked cars as far ahead as possible.
     self.narrowest_left = narrowest_room(*self.left.room(model.position, LOOKAHEAD_RANGE[1], -1.0))
-    self.narrowest = narrowest_room(*self.right.room(model.position, LOOKAHEAD_RANGE[1], 1.0))
+    right_x, right_room = self.right.room(model.position, LOOKAHEAD_RANGE[1], 1.0)
+    self.narrowest = narrowest_room(right_x, right_room)
+    self._track_parked(right_x, right_room, left, dt)
     if right is not None and self.narrowest is not None:
       right = min(right, self.narrowest + NARROW_ALLOWANCE)
       edge = model.roadEdges[1]
@@ -203,11 +292,37 @@ class KeepRight:
       self.road_width = max(self.road_width, left + right)
     return left, right
 
+  def _track_parked(self, right_x: np.ndarray, right_room: np.ndarray, left: float | None, dt: float) -> None:
+    """Whether a parked car narrows the right side ahead or beside the car."""
+    parked = parked_step(right_x, right_room)
+    near = right_room[right_x < NEAR_RANGE]
+    beside = float(np.percentile(near, TIGHT_SHARE)) if len(near) >= PARKED_POINTS else None
+    if parked is None and self.parked_ahead is not None and beside is not None and self.free_edge is not None and        beside < self.free_edge - PARKED_DROP:
+      # The parked car is beside the car now, where there is no free edge before it to make a step.
+      parked = beside
+    if parked is None and beside is not None and (self.parked_ahead is None or beside > self.free_edge - 0.5 * PARKED_DROP if self.free_edge is not None else True):
+      self.free_edge = beside
+    if parked is not None:
+      self.parked_ahead, self.parked_seen_ago = parked, 0.0
+    else:
+      self.parked_seen_ago += dt
+      if self.parked_seen_ago >= PARKED_HOLD:
+        self.parked_ahead = None
+
   def _target_accel(self, left: float | None, right: float | None, v_ego: float, dt: float) -> float:
     self.since_move += dt
     self.since_undo += dt
-    self.undoing = self.since_move < UNDO_TIME and self.narrowest_left is not None and self.narrowest is not None and \
-                   self.narrowest < MIN_EDGE_DISTANCE and self.narrowest_left > self.narrowest + NARROW_ALLOWANCE
+    self.making_room = False
+    # A parked car ahead, seen early: make room smoothly, and only as far as the left side allows.
+    if self.parked_ahead is not None and self.since_move < UNDO_TIME and self.narrowest_left is not None and        self.narrowest_left > self.parked_ahead + NARROW_ALLOWANCE:
+      room = self.parked_ahead if self.narrowest is None else min(self.parked_ahead, self.narrowest)
+      if room < PARKED_CLEARANCE:
+        self.moving, self.wanted_for = False, 0.0
+        self.making_room = True
+        return max(PARKED_GAIN * (room - PARKED_CLEARANCE), -MAX_PARKED_LAT_ACCEL)
+
+    # Original undo: a parked car or a narrower road leaves less than MIN_EDGE_DISTANCE on the right.
+    self.undoing = self.since_move < UNDO_TIME and self.narrowest_left is not None and self.narrowest is not None and                    self.narrowest < MIN_EDGE_DISTANCE and self.narrowest_left > self.narrowest + NARROW_ALLOWANCE
     self.undoing_for = self.undoing_for + dt if self.undoing else 0.0
     if self.undoing and self.narrowest is not None:
       self.moving, self.wanted_for = False, 0.0
@@ -217,10 +332,8 @@ class KeepRight:
 
     error = None
     if right is not None and self.left_unseen_for <= LEFT_MEMORY and self.road_width >= MIN_ROAD_WIDTH:
-      share, extra = EDGE_DISTANCE
-      target = float(np.clip(share * self.road_width + extra, *EDGE_DISTANCE_RANGE))
-      two_way = float(np.interp(self.road_width, (MIDDLE_ROAD_WIDTH, TWO_WAY_ROAD_WIDTH), (0.0, 1.0)))
-      error = right - two_way * target - (1.0 - two_way) * 0.5 * self.road_width - FAST_DISTANCE * max(0.0, v_ego - FAST_SPEED)
+      target = target_edge_distance(self.road_width, v_ego)
+      error = right - target
     if error is not None and error <= STOP_ERROR:
       self.moving, self.wanted_for = False, 0.0
       return 0.0
