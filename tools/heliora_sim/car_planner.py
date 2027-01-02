@@ -25,6 +25,53 @@ import numpy as np
 from tools.heliora_sim.perception import MISS_P, RANGE_M, actor_class, weather_bin
 from tools.heliora_sim.physics import DT_MODEL, MODEL_Y_LENGTH_M, EgoState, TrafficActor
 
+
+class _Default(dict):
+  def __init__(self, value) -> None:
+    super().__init__()
+    self.value = value
+
+  def __missing__(self, _key):
+    return self.value
+
+
+class _SimMessages(dict):
+  """SubMaster fields the planner and FSDRuntime read. A plain dict raises inside the overlay.
+
+  Missing alive made _tesla_sides log every tick and treat Tesla blind-spot warnings as unknown.
+  Missing carControl made the green-light check raise. Both exceptions are caught, so the suite
+  still finished, but stderr filled with tracebacks.
+  """
+
+  def __init__(self) -> None:
+    super().__init__()
+    self.seen = _Default(True)
+    self.alive = _Default(False)
+    self.valid = _Default(True)
+    self.logMonoTime = _Default(0)
+    self.recv_frame = _Default(0)
+
+  @property
+  def data(self) -> "_SimMessages":
+    return self
+
+
+def _planner_messages(*, radar, model, car_state, controls, selfdrive, vehicle, car_control) -> _SimMessages:
+  sm = _SimMessages()
+  sm["radarState"] = radar
+  sm["modelV2"] = model
+  sm["carState"] = car_state
+  sm["controlsState"] = controls
+  sm["selfdriveState"] = selfdrive
+  sm["vehicleParameters"] = vehicle
+  sm["carControl"] = car_control
+  for service in ("radarState", "modelV2", "carState", "controlsState", "selfdriveState", "vehicleParameters", "carControl"):
+    sm.seen[service] = True
+    sm.alive[service] = True
+    sm.valid[service] = True
+  return sm
+
+
 LATENCY_FRAMES = 3  # 0.15 s, the middle of the vehicle latency band
 IN_PATH_M = 1.6
 MIN_CLOSING_LAT_V = 0.25  # m/s, below this a neighbour is not predicted to cut in
@@ -172,15 +219,16 @@ class CarPlannerDriver:
         else:
           radar.leadTwo = lead
 
-    self.planner.update({
-      'radarState': radar,
-      'modelV2': model,
-      'carState': car.CarState(vEgo=float(ego.v), aEgo=float(ego.a), standstill=ego.v < 0.01,
-                               vCruise=float(v_cruise * 3.6), gearShifter='drive'),
-      'controlsState': log.ControlsState(longControlState=LongCtrlState.pid),
-      'selfdriveState': log.SelfdriveState(personality=log.LongitudinalPersonality.standard),
-      'vehicleParameters': log.VehicleParameters(),
-    })
+    self.planner.update(_planner_messages(
+      radar=radar,
+      model=model,
+      car_state=car.CarState(vEgo=float(ego.v), aEgo=float(ego.a), standstill=ego.v < 0.01,
+                             vCruise=float(v_cruise * 3.6), gearShifter='drive'),
+      controls=log.ControlsState(longControlState=LongCtrlState.pid),
+      selfdrive=log.SelfdriveState(personality=log.LongitudinalPersonality.standard),
+      vehicle=log.VehicleParameters(),
+      car_control=car.CarControl(enabled=True),
+    ))
     return float(self.planner.output_a_target), bool(self.planner.output_should_stop)
 
 

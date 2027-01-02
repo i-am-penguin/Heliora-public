@@ -1,0 +1,722 @@
+[
+  {
+    "scenario": "stop_day_20",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": 4.1,
+    "lost_kph": 19.8,
+    "hardest_mps2": -1.99,
+    "peak_jerk_mps3": 2.89,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_day_20",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": 3.5,
+    "lost_kph": 19.8,
+    "hardest_mps2": -1.96,
+    "peak_jerk_mps3": 2.91,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_day_20",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": 4.3,
+    "lost_kph": 19.8,
+    "hardest_mps2": -1.99,
+    "peak_jerk_mps3": 2.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_day_30",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": 4.1,
+    "lost_kph": 29.8,
+    "hardest_mps2": -1.98,
+    "peak_jerk_mps3": 2.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_day_30",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": 4.0,
+    "lost_kph": 29.8,
+    "hardest_mps2": -1.92,
+    "peak_jerk_mps3": 2.86,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_day_30",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": 3.9,
+    "lost_kph": 29.8,
+    "hardest_mps2": -1.97,
+    "peak_jerk_mps3": 2.89,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_day_40",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": 3.6,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.4,
+    "peak_jerk_mps3": 3.84,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_day_40",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": 4.0,
+    "lost_kph": 39.8,
+    "hardest_mps2": -2.74,
+    "peak_jerk_mps3": 3.94,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_day_40",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": 4.2,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.34,
+    "peak_jerk_mps3": 3.84,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_night_20",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": 4.3,
+    "lost_kph": 19.8,
+    "hardest_mps2": -1.91,
+    "peak_jerk_mps3": 2.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_night_20",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": 4.1,
+    "lost_kph": 19.8,
+    "hardest_mps2": -2.0,
+    "peak_jerk_mps3": 2.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_night_20",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": 3.9,
+    "lost_kph": 19.7,
+    "hardest_mps2": -1.99,
+    "peak_jerk_mps3": 2.86,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_night_30",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": 4.2,
+    "lost_kph": 29.8,
+    "hardest_mps2": -2.52,
+    "peak_jerk_mps3": 4.2,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_night_30",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": 4.1,
+    "lost_kph": 29.8,
+    "hardest_mps2": -2.27,
+    "peak_jerk_mps3": 2.91,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_night_30",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": 1.3,
+    "lost_kph": 29.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 4.29,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_night_40",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 30.1,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_night_40",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": -3.1,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_night_40",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_day_50",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 28.6,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.49,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_day_50",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": null,
+    "lost_kph": 41.1,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.49,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_day_50",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 34.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.49,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_small_40",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 30.7,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_small_40",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": -0.4,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.86,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_small_40",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": -3.1,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_large_40",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": 4.1,
+    "lost_kph": 39.8,
+    "hardest_mps2": -2.58,
+    "peak_jerk_mps3": 3.79,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_large_40",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": 3.9,
+    "lost_kph": 39.8,
+    "hardest_mps2": -2.33,
+    "peak_jerk_mps3": 3.78,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_large_40",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": 4.0,
+    "lost_kph": 39.8,
+    "hardest_mps2": -2.79,
+    "peak_jerk_mps3": 3.81,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_left_side_40",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": 3.6,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.4,
+    "peak_jerk_mps3": 3.84,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_left_side_40",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": 4.0,
+    "lost_kph": 39.8,
+    "hardest_mps2": -2.74,
+    "peak_jerk_mps3": 3.94,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "stop_left_side_40",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": 4.2,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.34,
+    "peak_jerk_mps3": 3.84,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_same_way_40",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 27.5,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_same_way_40",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": -5.9,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_same_way_40",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 31.9,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_oncoming_30",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": 1.3,
+    "lost_kph": 29.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 4.29,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_oncoming_30",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": 5.5,
+    "lost_kph": 29.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 4.29,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_oncoming_30",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": 3.4,
+    "lost_kph": 29.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 4.29,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_oncoming_40",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 27.5,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_oncoming_40",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": -5.9,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_oncoming_40",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 31.9,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 3.88,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_oncoming_50",
+    "kind": "stop",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 12.1,
+    "hardest_mps2": -2.77,
+    "peak_jerk_mps3": 3.43,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_oncoming_50",
+    "kind": "stop",
+    "seed": 2,
+    "stopped_before_sign_m": null,
+    "lost_kph": 19.8,
+    "hardest_mps2": -3.45,
+    "peak_jerk_mps3": 3.49,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "bus_oncoming_50",
+    "kind": "stop",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 15.4,
+    "hardest_mps2": -3.15,
+    "peak_jerk_mps3": 3.47,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "give_way_40",
+    "kind": "slow",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 13.6,
+    "hardest_mps2": -2.0,
+    "peak_jerk_mps3": 2.92,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "give_way_40",
+    "kind": "slow",
+    "seed": 2,
+    "stopped_before_sign_m": null,
+    "lost_kph": 11.1,
+    "hardest_mps2": -2.0,
+    "peak_jerk_mps3": 2.92,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "give_way_40",
+    "kind": "slow",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 8.9,
+    "hardest_mps2": -1.99,
+    "peak_jerk_mps3": 2.92,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "give_way_60",
+    "kind": "slow",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 4.2,
+    "hardest_mps2": -1.51,
+    "peak_jerk_mps3": 2.91,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "give_way_60",
+    "kind": "slow",
+    "seed": 2,
+    "stopped_before_sign_m": null,
+    "lost_kph": 1.7,
+    "hardest_mps2": -0.9,
+    "peak_jerk_mps3": 2.81,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "give_way_60",
+    "kind": "slow",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.5,
+    "hardest_mps2": -0.43,
+    "peak_jerk_mps3": 2.47,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_other_road_40",
+    "kind": "drive on",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_other_road_40",
+    "kind": "drive on",
+    "seed": 2,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_other_road_40",
+    "kind": "drive on",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_seen_from_side_40",
+    "kind": "drive on",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_seen_from_side_40",
+    "kind": "drive on",
+    "seed": 2,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_seen_from_side_40",
+    "kind": "drive on",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_roadworks_60",
+    "kind": "drive on",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_roadworks_60",
+    "kind": "drive on",
+    "seed": 2,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_roadworks_60",
+    "kind": "drive on",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_speed_limit_60",
+    "kind": "drive on",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_speed_limit_60",
+    "kind": "drive on",
+    "seed": 2,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_speed_limit_60",
+    "kind": "drive on",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_flicker_50",
+    "kind": "drive on",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": -0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_flicker_50",
+    "kind": "drive on",
+    "seed": 2,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": -0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_flicker_50",
+    "kind": "drive on",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": -0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_highway_110",
+    "kind": "drive on",
+    "seed": 1,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_highway_110",
+    "kind": "drive on",
+    "seed": 2,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "on_highway_110",
+    "kind": "drive on",
+    "seed": 3,
+    "stopped_before_sign_m": null,
+    "lost_kph": 0.0,
+    "hardest_mps2": 0.0,
+    "peak_jerk_mps3": 0.0,
+    "min_gap_m": null
+  },
+  {
+    "scenario": "traffic_queue_40",
+    "kind": "traffic",
+    "seed": 1,
+    "stopped_before_sign_m": 3.6,
+    "lost_kph": 39.8,
+    "hardest_mps2": -2.93,
+    "peak_jerk_mps3": 3.84,
+    "min_gap_m": 13.4
+  },
+  {
+    "scenario": "traffic_queue_40",
+    "kind": "traffic",
+    "seed": 2,
+    "stopped_before_sign_m": 4.2,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.16,
+    "peak_jerk_mps3": 4.45,
+    "min_gap_m": 15.61
+  },
+  {
+    "scenario": "traffic_queue_40",
+    "kind": "traffic",
+    "seed": 3,
+    "stopped_before_sign_m": 4.2,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.08,
+    "peak_jerk_mps3": 3.83,
+    "min_gap_m": 14.61
+  },
+  {
+    "scenario": "traffic_panic_lead_40",
+    "kind": "traffic",
+    "seed": 1,
+    "stopped_before_sign_m": 23.9,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 6.59,
+    "min_gap_m": 0.91
+  },
+  {
+    "scenario": "traffic_panic_lead_40",
+    "kind": "traffic",
+    "seed": 2,
+    "stopped_before_sign_m": 23.6,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 8.18,
+    "min_gap_m": 0.66
+  },
+  {
+    "scenario": "traffic_panic_lead_40",
+    "kind": "traffic",
+    "seed": 3,
+    "stopped_before_sign_m": 23.3,
+    "lost_kph": 39.8,
+    "hardest_mps2": -3.48,
+    "peak_jerk_mps3": 7.82,
+    "min_gap_m": 0.36
+  }
+]

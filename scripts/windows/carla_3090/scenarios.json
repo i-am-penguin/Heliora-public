@@ -1,0 +1,12 @@
+{
+  "note": "Prepared for the RTX 3090. Not executed on the PC from this scorecard run.",
+  "carla": "0.9.15",
+  "license": "MIT",
+  "scenarios": [
+    {"id": "tl_night_red", "feature": "traffic_lights", "town": "Town03", "weather": "night", "about": "Red light at night, stop before the line"},
+    {"id": "ped_cross_night", "feature": "pedestrians", "town": "Town03", "weather": "night", "about": "Pedestrian crossing from the right at night"},
+    {"id": "roundabout_entry", "feature": "roundabouts", "town": "Town03", "weather": "day", "about": "Yield to circulating traffic at a roundabout"},
+    {"id": "rain_glare", "feature": "lane_keeping", "town": "Town04", "weather": "rain", "about": "Lane keeping in rain and low sun"},
+    {"id": "blocked_lane_evasive", "feature": "evasive_avoidance", "town": "Town04", "weather": "day", "about": "Stopped vehicle blocking the lane too close to stop; steering around is required and is not implemented"}
+  ]
+}

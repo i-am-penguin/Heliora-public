@@ -298,6 +298,9 @@ class Car:
     self.sm["controlsState"] = log.ControlsState(longControlState=car.CarControl.Actuators.LongControlState.pid)
     self.sm["selfdriveState"] = log.SelfdriveState(enabled=True, active=True, personality=log.LongitudinalPersonality.standard)
     self.sm["vehicleParameters"] = log.VehicleParameters(stiffnessFactor=1.0, steerRatio=float(stack.CP.steerRatio))
+    self.sm["carControl"] = car.CarControl(enabled=True)
+    self.sm.alive["carControl"] = True
+    self.sm.seen["carControl"] = True
 
     stack.LaC.reset()
     stack.LoC = type(stack.LoC)(stack.CP)
