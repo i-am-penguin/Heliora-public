@@ -154,6 +154,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HelioraOnroadBlockers", {CLEAR_ON_MANAGER_START, STRING, ""}},  // why the device is offroad, comma separated
     {"HelioraLongitudinalSafety", {PERSISTENT, BOOL, "0"}},
     {"HelioraObjectDetector", {PERSISTENT, BOOL, "0"}},
+    {"HelioraEarlyRoadworks", {PERSISTENT, BOOL, "0"}},  // early gentle slowing for confirmed roadworks; needs the object detector
 
 
     // Heliora UAE localization

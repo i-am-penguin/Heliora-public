@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 
 from openpilot.common.realtime import DT_MDL
+from openpilot.selfdrive.controls.lib.early_roadworks import doubtful_cone
 
 CLASSES = ("cone", "debris")
 MIN_PROB = 0.55  # as for everybody else in helioraObjectTracks
@@ -68,6 +69,8 @@ class Obstacle:
   seen_t: float
   looks: int = 1
   stands: bool = False  # it is clear that this doesn't move
+  last_s: float = 0.0
+  last_travelled: float = 0.0
 
   @property
   def half_width(self) -> float:
@@ -95,6 +98,7 @@ class RoadObstacles:
     self.zone_until = -math.inf  # as far as we had driven
     self._last_look: dict[int, tuple[float, float]] = {}
     self._accel = 0.0
+    self.early = getattr(self, "early", False)
 
   def update(self, object_tracks: Any, v_ego: float, path_x: Any = (), path_y: Any = ()) -> None:
     """``path_y`` is what to measure the side from: our path, or the middle of the lane, + = right as in modelV2."""
@@ -134,6 +138,7 @@ class RoadObstacles:
     o.y_std = max(STEADY_ERROR * min(o.y_std, y_std), math.sqrt((1.0 - share) ** 2 * o.y_std ** 2 + share ** 2 * y_std ** 2))
     o.looks += o.seen_t < self.t  # two boxes in one look are one look
     o.seen_t = self.t
+    o.last_s, o.last_travelled = s, self.travelled
     driven = self.travelled - o.first_travelled
     o.stands = cls == "cone" or (driven > MOVING_SIGMAS * s_std and abs(s - o.first_s) < MOVING_SHARE * driven)
 
@@ -151,7 +156,10 @@ class RoadObstacles:
 
   @property
   def in_way(self) -> list[Obstacle]:
-    return [o for o in self.sure if self.ahead(o) > -1.0 and o.chance_in_way() > SURE_IN_WAY]
+    sure = [o for o in self.sure if self.ahead(o) > -1.0 and o.chance_in_way() > SURE_IN_WAY]
+    if self.early:
+      sure = [o for o in sure if not doubtful_cone(self, o)]
+    return sure
 
   @property
   def in_zone(self) -> bool:
@@ -174,6 +182,9 @@ class RoadObstacles:
     out = math.inf
     for o in self.found:
       d, chance = self.ahead(o), o.chance_in_way()
+      if self.early:
+        if doubtful_cone(self, o):
+          chance = min(chance, SURE_IN_WAY)
       if self._looks(o) < MIN_LOOKS:
         chance = min(chance, SURE_IN_WAY)
       if not o.stands or d < -1.0 or chance < MAYBE_IN_WAY:
@@ -184,7 +195,12 @@ class RoadObstacles:
         continue
       need = v_ego ** 2 / (2.0 * max(d - STOP_GAP_M, 1.0))
       if need > START_DECEL:
-        out = min(out, -min(need, MAX_DECEL if chance > SURE_IN_WAY else MAYBE_DECEL))
+        limit = MAX_DECEL if chance > SURE_IN_WAY else MAYBE_DECEL
+        # At very low speed, don't brake on and off for a cone whose estimated position clears the side of the car.
+        # The MPC still sees it as a lead, and anything closer to the middle keeps the existing braking.
+        if self.early and v_ego < 3.0 and o.cls == "cone" and abs(o.y) >= 1.20:
+          limit = min(limit, 0.5)
+        out = min(out, -min(need, limit))
     return out
 
   def speed_cap(self, v_cruise: float) -> float:

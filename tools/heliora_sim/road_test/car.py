@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import atexit
 import math
+import os
 import zlib
 from collections import deque
 from types import SimpleNamespace
@@ -286,6 +287,14 @@ class Car:
     v0 = sc.v_kph / 3.6
     self.v_cruise = (sc.set_kph or sc.v_kph) / 3.6
     self.planner = LongitudinalPlanner(stack.CP, init_v=v0)
+    if os.environ.get("HELIORA_ROAD_TEST_EARLY_ROADWORKS") == "1" and "HelioraObjectDetector" in self.options:
+      # Exercise the optional planner with older x86 params libraries too. Detector settings stay unchanged.
+      self.planner.early_roadworks_enabled = bool(stack.CP.openpilotLongitudinalControl)
+      original_refresh = self.planner.update_uae_params
+      def refresh_with_early_roadworks():
+        original_refresh()
+        self.planner.early_roadworks_enabled = bool(stack.CP.openpilotLongitudinalControl)
+      self.planner.update_uae_params = refresh_with_early_roadworks
     self.planner.a_cruise = 0.0
     self.radard = RadarD()
     self.camera = Camera(sc)

@@ -44,6 +44,10 @@ DESCRIPTIONS = {
     "about to step into it, and for cones and debris in its path. " +
     "Falls back to stock lead vehicles if the detector is unavailable."
   ),
+  "HelioraEarlyRoadworks": tr_noop(
+    "Slow down earlier and gently for cones, barrels, tapers and debris that the road object detector has confirmed in your path. " +
+    "Requires the road object detector and works only when openpilot controls the speed. The accelerator always overrides."
+  ),
   "HelioraStopSigns": tr_noop(
     "Stop at stop signs that the road camera sees. The car stays stopped until you tap the accelerator. " +
     "It also slows for give way signs, and stops for a school bus with its stop sign out. " +
@@ -109,6 +113,12 @@ class TogglesLayout(Widget):
         "warning.png",
         False,
       ),
+      "HelioraEarlyRoadworks": (
+        lambda: tr("Slow Early for Roadworks"),
+        DESCRIPTIONS["HelioraEarlyRoadworks"],
+        "warning.png",
+        False,
+      ),
       "HelioraStopSigns": (
         lambda: tr("Stop at Stop Signs"),
         DESCRIPTIONS["HelioraStopSigns"],
@@ -167,7 +177,13 @@ class TogglesLayout(Widget):
     )
     self._initial_cruise_speed.set_visible(lambda: ui_state.CP is not None and ui_state.has_longitudinal_control and not ui_state.CP.pcmCruise)
     self._locked_toggles = set()
-    for param, (title, desc, icon, needs_restart) in self._toggle_defs.items():
+    for param, (title, desc, icon, needs_restart) in list(self._toggle_defs.items()):
+      if param == "HelioraEarlyRoadworks":
+        try:
+          self._params.get_bool(param)
+        except UnknownKeyName:  # prebuilt params library from before this option
+          del self._toggle_defs[param]
+          continue
       toggle = toggle_item(
         title,
         desc,
