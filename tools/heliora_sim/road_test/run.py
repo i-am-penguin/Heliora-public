@@ -103,13 +103,17 @@ def main() -> int:
   p.add_argument("--record", action="store_true")
   p.add_argument("--out", type=Path, help="write every result to this JSON file")
   p.add_argument("-v", "--verbose", action="store_true")
+  p.add_argument("--early-roadworks", action="store_true", help="enable optional early roadworks slowing in detector and options modes")
+  p.add_argument("--seed", type=int, default=0, help="camera noise seed")
   args = p.parse_args()
+  if args.early_roadworks:
+    os.environ["HELIORA_ROAD_TEST_EARLY_ROADWORKS"] = "1"
 
   if args.record:
     record(args.only, args.workers)
     return 0
   names = [sc.name for sc in all_scenarios() if args.only in sc.name or args.only == sc.family]
-  rows = run_many(names, args.mode, args.workers)
+  rows = run_many(names, args.mode, args.workers, seed=args.seed)
   for r in rows:
     if r["problems"] or args.verbose:
       c = r["car"]

@@ -1,4 +1,5 @@
 from openpilot.cereal import log
+from openpilot.common.params import UnknownKeyName
 
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle
@@ -75,6 +76,18 @@ class DrivingLayoutMici(NavScroller):
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
+
+    # Only with a params library that knows this option. Older prebuilt libraries leave it off.
+    try:
+      ui_state.params.get_bool("HelioraEarlyRoadworks")
+    except UnknownKeyName:
+      pass
+    else:
+      roadworks_toggle = BigParamControl("slow early for roadworks", "HelioraEarlyRoadworks",
+                                         description="Slow down earlier and gently for confirmed cones, barrels, tapers and debris.\n" +
+                                                     "Requires the road object detector. The accelerator always overrides.")
+      self._scroller.add_widgets([roadworks_toggle])
+      self._refresh_toggles += (("HelioraEarlyRoadworks", roadworks_toggle),)
 
     enable_openpilot.set_enabled(lambda: not ui_state.engaged)
     always_on_dm_toggle.set_enabled(not ui_state.params.get_bool("AlwaysOnDMLock"))

@@ -15,6 +15,7 @@ from openpilot.selfdrive.controls.lib.free_road_speed import FreeRoadSpeed
 from openpilot.selfdrive.controls.lib.heliora_longitudinal_safety import HelioraLongitudinalSafety, TESLA_ACCEL_MIN, TESLA_ACCEL_MAX
 from openpilot.selfdrive.controls.lib.lead_check import Lead, LeadAccelCheck
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
+from openpilot.selfdrive.controls.lib.early_roadworks import EarlyRoadworks
 from openpilot.selfdrive.controls.lib.road_obstacles import CAP_DECEL, RoadObstacles
 from openpilot.selfdrive.controls.lib.smooth_braking import BrakeJerkLimiter, EarlyBrake, StandstillHold, lead_urgency, present_leads, required_decel
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
@@ -110,6 +111,8 @@ class LongitudinalPlanner:
     self.seen_signs: list[SeenSign] | None = None  # set by plannerd when a new camera result arrives
     self.seen_signs_age = 0.0
     self.free_road = FreeRoadSpeed(dt)  # plannerd gives it the road edges
+    self.early_roadworks = EarlyRoadworks(dt)
+    self.early_roadworks_enabled = False
 
   def update_uae_params(self):
     try:
@@ -138,6 +141,10 @@ class LongitudinalPlanner:
       self.stop_signs_enabled = self.params.get_bool("HelioraStopSigns") and self.CP.openpilotLongitudinalControl
     except UnknownKeyName:  # prebuilt params library from before this option
       self.stop_signs_enabled = False
+    try:
+      self.early_roadworks_enabled = self.params.get_bool("HelioraEarlyRoadworks") and self.CP.openpilotLongitudinalControl
+    except UnknownKeyName:  # prebuilt params library from before this option
+      self.early_roadworks_enabled = False
 
   def update_stop_signs(self, sm, v_ego, a_prev, path, engaged, fsd_out):
     """Upper limit on acceleration, and whether to stay stopped."""
@@ -223,6 +230,7 @@ class LongitudinalPlanner:
       self.heliora_long_safety.reset()
       self.speed_bumps.reset()
       self.free_road.reset()
+      self.early_roadworks.reset()
 
     self.heliora_long_safety.refresh_param(self._heliora_params)
     self.mpc.heliora_long_safety_enabled = self.heliora_long_safety.enabled
@@ -249,6 +257,7 @@ class LongitudinalPlanner:
       object_tracks = None
     path = sm['modelV2'].position
     crossing = self.crossing_users.update(object_tracks, v_ego, path.x, path.y)
+    self.road_obstacles.early = self.early_roadworks_enabled and not reset_state and not sm['carState'].gasPressed
     self.road_obstacles.update(object_tracks, v_ego, path.x, path.y)
     obstacle_leads = [Lead(max(0.0, self.road_obstacles.ahead(o)), 0.0, 0.0) for o in self.road_obstacles.in_way]
     mpc_extra_leads = (*crossing, *obstacle_leads)
@@ -317,6 +326,11 @@ class LongitudinalPlanner:
 
     a_crossing, wait = self.update_crossing_traffic(sm, object_tracks, v_ego, min(a for a, _, _ in candidates), not reset_state)
     candidates.append((a_crossing, LongitudinalPlanSource.cruise, wait))
+
+    if self.early_roadworks_enabled or self.early_roadworks.a != float('inf'):
+      active = self.early_roadworks_enabled and not reset_state and not sm['carState'].gasPressed
+      a_roadworks = self.early_roadworks.update(self.road_obstacles, v_ego, active)
+      candidates.append((a_roadworks, LongitudinalPlanSource.cruise, False))
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     if rear_cross_decel < 0.0:
